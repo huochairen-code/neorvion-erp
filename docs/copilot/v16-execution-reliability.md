@@ -211,3 +211,11 @@ UNVERIFIED：
 - Knowledge `client_request_id` 可空；旧客户端不传则无幂等。
 - 复合 FK 在脏数据上会升级失败：先跑迁移文件头注释中的 SELECT，人工处理后再 upgrade。
 - 默认 `intent_v15_mode=DISABLED` 未改。
+
+## 17. V16 Final 收尾（相对 `56f4223`）
+
+- 租约续约改为 Lua CAS：仅当 Key 不存在或 `instance_id` 仍是当前 Worker 才 SET。
+- `probe_lease` 区分 alive / missing / unavailable；Redis 故障不得把 RUNNING 当孤儿。
+- 重试路径把 `history_cutoff_message_id` 写入契约；`fail_before_run` 若已有 AgentRun 一并结束。
+- 旧执行者在消息已离开 RUNNING 后不再写入 tool/evidence。
+- 连贯学习指南：`docs/copilot/v16-learning-guide.md`。

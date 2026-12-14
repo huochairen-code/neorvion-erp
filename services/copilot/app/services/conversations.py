@@ -99,7 +99,7 @@ class ConversationService:
 
     async def get(self, conversation_id: int) -> ConversationDetailOut:
         from app.services.chat_reconcile import reconcile_session
-        from app.services.chat_run import hub, lease_alive
+        from app.services.chat_run import execution_claimed
 
         row = await self.repo.get(conversation_id)
         if row is None:
@@ -180,9 +180,7 @@ class ConversationService:
         live_map: dict[int, bool] = {}
         for item in messages:
             if item.role == "assistant" and item.status == MessageStatus.RUNNING.value:
-                live_map[item.id] = hub.is_live(self.context.tenant_id, item.id) or await lease_alive(
-                    self.context.tenant_id, item.id
-                )
+                live_map[item.id] = await execution_claimed(self.context.tenant_id, item.id)
         debug_execution = settings.debug_execution_enabled()
         return ConversationDetailOut(
             **self._out(row).model_dump(),
@@ -354,16 +352,14 @@ class ConversationService:
 
         from app.models.agent_trace import AgentRun
         from app.services.chat_reconcile import interrupt_message_without_run, interrupt_run
-        from app.services.chat_run import hub, lease_alive, request_cancel
+        from app.services.chat_run import execution_claimed, request_cancel
 
         message = await self.require_message(conversation_id, message_id)
         if message.role != "assistant":
             raise AppError("只能取消助手生成任务", code=42294, status_code=422)
         if message.status != MessageStatus.RUNNING.value:
             return {"status": message.status, "cancel_requested": False, "message_id": message.id}
-        alive = hub.is_live(self.context.tenant_id, message.id) or await lease_alive(
-            self.context.tenant_id, message.id
-        )
+        alive = await execution_claimed(self.context.tenant_id, message.id, run=None)
         await request_cancel(self.context.tenant_id, message.id)
         run = await self.session.scalar(
             select(AgentRun).where(

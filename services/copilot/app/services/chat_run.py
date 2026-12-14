@@ -136,9 +136,24 @@ class ChatRunHub:
 
 hub = ChatRunHub()
 
+# 仅当 Key 不存在，或 JSON 中的 instance_id 仍是当前 Worker 时才续约。
+# 防止旧 Worker 在 Lease 过期、新执行者接手后，把别人的租约覆盖回去。
+_LEASE_CAS = """
+local current = redis.call('GET', KEYS[1])
+if not current then
+  redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[3])
+  return 1
+end
+if string.find(current, ARGV[2], 1, true) then
+  redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[3])
+  return 1
+end
+return 0
+"""
 
-async def touch_lease(run: ChatLiveRun, agent_run_id: int | None = None) -> None:
-    """刷新 Redis 租约；失败时不影响 PostgreSQL 心跳路径。"""
+
+async def touch_lease(run: ChatLiveRun, agent_run_id: int | None = None) -> bool:
+    """按 owner 续约。返回 False 表示租约已属于其他 Worker。Redis 故障时返回 True，改走 PostgreSQL 心跳。"""
     ttl = max(30, settings.chat_lease_seconds)
     body = json.dumps(
         {
@@ -151,22 +166,63 @@ async def touch_lease(run: ChatLiveRun, agent_run_id: int | None = None) -> None
             "heartbeat_at": datetime.now(UTC).isoformat(),
         }
     )
+    owner_token = f'"instance_id": "{WORKER_INSTANCE_ID}"'
     try:
-        await async_redis().set(_lease_key(run.tenant_id, run.message_id), body, ex=ttl)
+        kept = await async_redis().eval(
+            _LEASE_CAS,
+            1,
+            _lease_key(run.tenant_id, run.message_id),
+            body,
+            owner_token,
+            str(ttl),
+        )
+        return int(kept or 0) == 1
     except (RedisError, RuntimeError):
         logger.warning(
             "chat lease redis unavailable tenant_id=%s message_id=%s",
             run.tenant_id,
             run.message_id,
         )
+        return True
 
 
-async def lease_alive(tenant_id: int, message_id: int) -> bool:
+async def probe_lease(tenant_id: int, message_id: int) -> str:
+    """查看租约：alive / missing / unavailable。Redis 故障不得当成任务已死。"""
     try:
         value = await async_redis().get(_lease_key(tenant_id, message_id))
     except (RedisError, RuntimeError):
+        return "unavailable"
+    return "alive" if value else "missing"
+
+
+async def lease_alive(tenant_id: int, message_id: int) -> bool:
+    """仅在明确看到租约时为 True。补偿逻辑应使用 probe_lease，避免 Redis 故障误杀。"""
+    return await probe_lease(tenant_id, message_id) == "alive"
+
+
+def postgres_lease_valid(run: Any) -> bool:
+    """AgentRun.lease_until 仍在未来，说明最近一次 PostgreSQL 心跳成功。"""
+    until = getattr(run, "lease_until", None)
+    if until is None:
         return False
-    return bool(value)
+    if until.tzinfo is None:
+        until = until.replace(tzinfo=UTC)
+    return until > datetime.now(UTC)
+
+
+async def execution_claimed(tenant_id: int, message_id: int, run: Any | None = None) -> bool:
+    """本进程 Hub、Redis 租约或 PostgreSQL lease_until 任一有效，则不得当孤儿回收。"""
+    if hub.is_live(tenant_id, message_id):
+        return True
+    status = await probe_lease(tenant_id, message_id)
+    if status == "alive":
+        return True
+    if status == "unavailable":
+        # Redis 故障时不能证明任务已死，避免把仍在跑的 Graph 标成 INTERRUPTED。
+        return True
+    if run is not None and postgres_lease_valid(run):
+        return True
+    return False
 
 
 async def append_event_stream(run: ChatLiveRun, seq: int, event: str, data: dict) -> None:
@@ -680,7 +736,12 @@ async def _execute(
                     if not owned:
                         live.cancel.set()
                         return
-                    await touch_lease(live, int(runtime.agent_run_id) if runtime.agent_run_id else None)
+                    kept = await touch_lease(
+                        live, int(runtime.agent_run_id) if runtime.agent_run_id else None
+                    )
+                    if not kept:
+                        live.cancel.set()
+                        return
                     await asyncio.sleep(max(1.0, settings.chat_heartbeat_seconds))
             except asyncio.CancelledError:
                 return

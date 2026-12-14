@@ -491,6 +491,7 @@ async def chat_stream(
                         intent_resolution=intent_resolution,
                         original_message=payload.message or "",
                         skip_intent=True,
+                        history_cutoff_message_id=turn.history_cutoff_message_id,
                     )
                     logger.info("PREPARED_CONTEXT %s", prepared.diagnostic_log())
                     await start_persistent_run(

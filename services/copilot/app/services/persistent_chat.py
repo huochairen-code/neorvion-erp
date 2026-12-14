@@ -27,6 +27,8 @@ class PersistentTurn:
     history: list[ModelMessage]
     duplicate_answer: str | None = None
     existing_running: bool = False
+    history_cutoff_message_id: int | None = None
+    client_request_id: str = ""
 
 
 class PersistentChatService:
@@ -61,6 +63,7 @@ class PersistentChatService:
                         duplicate.request_id,
                         [],
                         existing_running=True,
+                        client_request_id=client_request_id,
                     )
                 if duplicate.status != MessageStatus.COMPLETED.value:
                     raise AppError(
@@ -69,12 +72,18 @@ class PersistentChatService:
                         status_code=409,
                     )
                 return PersistentTurn(
-                    conversation_id, duplicate.id, duplicate.request_id, [], duplicate.content
+                    conversation_id,
+                    duplicate.id,
+                    duplicate.request_id,
+                    [],
+                    duplicate.content,
+                    client_request_id=client_request_id,
                 )
             if await self.repo.running_message(conversation_id) is not None:
                 raise AppError("该会话已有生成任务", code=40980, status_code=409)
+            cutoff: int | None = None
             if retry_of_message_id is not None:
-                history, assistant = await self._prepare_retry(
+                history, assistant, cutoff = await self._prepare_retry(
                     conversation_id, content, client_request_id, request_id, retry_of_message_id
                 )
             else:
@@ -95,7 +104,14 @@ class PersistentChatService:
             # 让后续详情/聊天请求表现为无期限等待；取消异常也需要走同一清理路径。
             await self.session.rollback()
             raise
-        return PersistentTurn(conversation_id, assistant.id, request_id, history)
+        return PersistentTurn(
+            conversation_id,
+            assistant.id,
+            request_id,
+            history,
+            history_cutoff_message_id=cutoff,
+            client_request_id=client_request_id,
+        )
 
     async def _prepare_retry(
         self,
@@ -104,7 +120,7 @@ class PersistentChatService:
         client_request_id: str,
         request_id: str,
         retry_of_message_id: int,
-    ) -> tuple[list[ModelMessage], object]:
+    ) -> tuple[list[ModelMessage], object, int]:
         from sqlalchemy import select
 
         from app.models.conversation import ToolRun
@@ -152,13 +168,26 @@ class PersistentChatService:
         assistant = await self.repo.begin_retry_assistant(
             conversation_id, client_request_id, request_id, retry_of_message_id
         )
-        return history, assistant
+        return history, assistant, source.id
 
     async def fail_before_run(self, turn: PersistentTurn, code: int) -> None:
-        """Skill 选择或加载在 AgentRun 建立前失败时，收敛已创建的助手占位消息。"""
+        """预检或后台启动失败时收敛助手占位；若 AgentRun 已创建则一并结束，避免永久 RUNNING。"""
+        from sqlalchemy import select
+
+        from app.models.agent_trace import AgentRun
+
         await self.repo.finish_message(
             turn.message_id, content="", status=MessageStatus.FAILED.value, error_code=code
         )
+        run = await self.session.scalar(
+            select(AgentRun).where(
+                AgentRun.tenant_id == self.repo.tenant_id,
+                AgentRun.message_id == turn.message_id,
+                AgentRun.status == "RUNNING",
+            )
+        )
+        if run is not None:
+            await self.repo.finish_agent_run(run.id, status="FAILED", error_code=code)
         await self.session.commit()
 
     async def complete_without_run(self, turn: PersistentTurn, answer: str, runtime: AgentRuntime | None = None) -> bool:
@@ -339,6 +368,9 @@ class PersistentChatService:
         name = str(event.get("event") or "message")
         raw = event.get("data")
         data = raw if isinstance(raw, dict) else {}
+        if name.startswith("tool_") or name == "evidence":
+            if not await self.still_running(turn):
+                return
         if name.startswith("tool_"):
             await self.repo.record_tool_event(turn.conversation_id, turn.message_id, name, data)
             await self.session.commit()

@@ -57,17 +57,17 @@ async def test_orphan_like_message_180_is_not_alive() -> None:
         started_at=datetime(2026, 11, 27, 13, 11, 40, tzinfo=UTC),
     )
 
-    async def no_lease(_tenant_id: int, _message_id: int) -> bool:
-        return False
+    async def missing(_tenant_id: int, _message_id: int) -> str:
+        return "missing"
 
-    import app.services.chat_reconcile as reconcile
+    import app.services.chat_run as chat_run
 
-    original = reconcile.lease_alive
-    reconcile.lease_alive = no_lease
+    original = chat_run.probe_lease
+    chat_run.probe_lease = missing
     try:
         assert await run_is_alive(run) is False
     finally:
-        reconcile.lease_alive = original
+        chat_run.probe_lease = original
 
 
 @pytest.mark.asyncio
@@ -87,19 +87,19 @@ async def test_debug_mode_holds_same_instance_only_when_hub_still_has_the_task(m
         started_at=datetime.now(UTC) - timedelta(hours=12),
     )
 
-    async def no_lease(_tenant_id: int, _message_id: int) -> bool:
-        return False
+    async def missing(_tenant_id: int, _message_id: int) -> str:
+        return "missing"
 
-    import app.services.chat_reconcile as reconcile
+    import app.services.chat_run as chat_run
 
-    original = reconcile.lease_alive
-    reconcile.lease_alive = no_lease
+    original = chat_run.probe_lease
+    chat_run.probe_lease = missing
     try:
         assert await run_is_alive(run) is True
         hub.drop(7, 53)
         assert await run_is_alive(run) is False
     finally:
-        reconcile.lease_alive = original
+        chat_run.probe_lease = original
 
 
 @pytest.mark.asyncio
@@ -114,17 +114,17 @@ async def test_legacy_running_without_lease_fields_is_not_alive() -> None:
         started_at=datetime(2026, 11, 27, 13, 11, 40, tzinfo=UTC),
     )
 
-    async def no_lease(_tenant_id: int, _message_id: int) -> bool:
-        return False
+    async def missing(_tenant_id: int, _message_id: int) -> str:
+        return "missing"
 
-    import app.services.chat_reconcile as reconcile
+    import app.services.chat_run as chat_run
 
-    original = reconcile.lease_alive
-    reconcile.lease_alive = no_lease
+    original = chat_run.probe_lease
+    chat_run.probe_lease = missing
     try:
         assert await run_is_alive(run) is False
     finally:
-        reconcile.lease_alive = original
+        chat_run.probe_lease = original
 
 
 @pytest.mark.asyncio
@@ -133,17 +133,17 @@ async def test_registered_run_without_task_is_treated_as_starting() -> None:
     hub.register(live)
     run = SimpleNamespace(status="RUNNING", tenant_id=7, message_id=180, worker_instance_id=None)
 
-    async def no_lease(_tenant_id: int, _message_id: int) -> bool:
-        return False
+    async def missing(_tenant_id: int, _message_id: int) -> str:
+        return "missing"
 
-    import app.services.chat_reconcile as reconcile
+    import app.services.chat_run as chat_run
 
-    original = reconcile.lease_alive
-    reconcile.lease_alive = no_lease
+    original = chat_run.probe_lease
+    chat_run.probe_lease = missing
     try:
         assert await run_is_alive(run) is True
     finally:
-        reconcile.lease_alive = original
+        chat_run.probe_lease = original
 
 
 @pytest.mark.asyncio
@@ -158,17 +158,17 @@ async def test_debug_mode_does_not_hold_previous_process_instance(monkeypatch) -
         started_at=datetime.now(UTC) - timedelta(hours=12),
     )
 
-    async def no_lease(_tenant_id: int, _message_id: int) -> bool:
-        return False
+    async def missing(_tenant_id: int, _message_id: int) -> str:
+        return "missing"
 
-    import app.services.chat_reconcile as reconcile
+    import app.services.chat_run as chat_run
 
-    original = reconcile.lease_alive
-    reconcile.lease_alive = no_lease
+    original = chat_run.probe_lease
+    chat_run.probe_lease = missing
     try:
         assert await run_is_alive(run) is False
     finally:
-        reconcile.lease_alive = original
+        chat_run.probe_lease = original
 
 
 def test_duplicate_running_request_resubscribes_instead_of_409() -> None:

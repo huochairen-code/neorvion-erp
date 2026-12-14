@@ -17,7 +17,7 @@ from app.core.config import settings
 from app.db.session import engine, open_tenant_session
 from app.models.agent_trace import AgentRun, AgentTaskRun
 from app.models.conversation import Message, MessageStatus, ToolRun, ToolRunStatus
-from app.services.chat_run import WORKER_INSTANCE_ID, hub, lease_alive
+from app.services.chat_run import WORKER_INSTANCE_ID, execution_claimed, hub
 
 logger = logging.getLogger(__name__)
 
@@ -62,19 +62,14 @@ class SubscribeSnapshot:
 
 
 async def run_is_alive(run: AgentRun) -> bool:
-    """只有当前进程 Hub 或 Redis 租约能证明执行者仍在。
+    """Hub、Redis 租约或 PostgreSQL lease_until 能证明执行者仍在。
 
-    历史 RUNNING 行可能缺少 worker_instance_id / heartbeat_at / lease_until，
-    缺失这些字段不能当作存活，也不能因为 Debug Mode 或同进程残留而永久跳过。
-    断点暂停时任务仍登记在 Hub 且 task 未 done，会被视为存活。
+    Redis 故障不得当成已死。历史 RUNNING 行缺少 worker_instance_id / heartbeat_at /
+    lease_until 时不能当作存活。断点暂停时任务仍在 Hub 且 task 未 done，视为存活。
     """
     if getattr(run, "status", None) != "RUNNING":
         return False
-    if hub.is_live(run.tenant_id, run.message_id):
-        return True
-    if await lease_alive(run.tenant_id, run.message_id):
-        return True
-    return False
+    return await execution_claimed(run.tenant_id, run.message_id, run)
 
 
 async def settle_running_message(
@@ -91,7 +86,7 @@ async def settle_running_message(
         )
     )
     if run is None:
-        if hub.is_live(message.tenant_id, message.id) or await lease_alive(message.tenant_id, message.id):
+        if await execution_claimed(message.tenant_id, message.id):
             return message, "unknown", "preflight_active"
         created = message.created_at or datetime.now(UTC)
         if created.tzinfo is None:
@@ -223,7 +218,7 @@ async def reconcile_session(session: AsyncSession, tenant_id: int, user_id: int 
             )
         )
         if run is None:
-            if hub.is_live(tenant_id, message.id) or await lease_alive(tenant_id, message.id):
+            if await execution_claimed(tenant_id, message.id):
                 continue
             age = datetime.now(UTC) - (message.created_at or datetime.now(UTC))
             if age.total_seconds() < max(15, settings.chat_heartbeat_seconds * 2):
@@ -304,7 +299,7 @@ async def recover_running_messages_without_run(limit: int = 100) -> None:
                 select(Message).where(Message.tenant_id == int(tenant_id), Message.id == int(message_id))
             )
             if message is not None and message.status == MessageStatus.RUNNING.value:
-                if hub.is_live(int(tenant_id), int(message_id)) or await lease_alive(int(tenant_id), int(message_id)):
+                if await execution_claimed(int(tenant_id), int(message_id)):
                     continue
                 await interrupt_message_without_run(session, message, reason="missing_agent_run")
                 await session.commit()

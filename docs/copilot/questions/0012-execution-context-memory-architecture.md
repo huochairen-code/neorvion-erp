@@ -1,7 +1,7 @@
 # 0012：Agent 执行可靠性与上下文一致性（V16）
 
-- 状态：源码修复，待真实服务验收
-- 日期：2026-12-10
+- 状态：V16 源码收尾完成；真实 PG / 浏览器 / 多 Worker 仍 BLOCKED
+- 日期：2026-12-15（开工复查 2026-12-10）
 - 范围：Copilot 执行上下文交接、Session 边界、Chat 存活、SSE 恢复、历史证据安全、数据库约束、Knowledge 会话正确性
 - 关联：[0006](0006-context-memory-management.md)、[0011](0011-pending-context-isolation-and-capability-matching.md)、[审查报告](../../architecture/agent-memory-and-context-management.md)
 - 版本文档：[v16-execution-reliability.md](../v16-execution-reliability.md)
@@ -73,4 +73,12 @@ SSE 路由把装饰器绑在辅助函数上，浏览器订阅的 URL 根本进�
 
 源码已按第 3 节范围落地。第 2 节表格是开工时的源码复查，不是修复后的代码。对照与测试见 [v16-execution-reliability.md](../v16-execution-reliability.md)。
 
-真实 PostgreSQL 迁移、浏览器 F5、多 Worker、真实模型/ERP 联调仍待验收。
+真实 PostgreSQL 迁移、浏览器 F5、多 Worker、真实模型/ERP 联调仍待验收。不得把单元测试通过写成生产验收通过。
+
+## 6. 最终收尾（2026-12-15）
+
+第 2 节表格保留开工时的源码复查，不在原表上改写为“已修复”，以免丢掉审查证据。
+
+本轮在已合并 V16 主体之上补了：契约确认参数交接、心跳 Session 隔离、Hub 按 request_id 隔离、Redis CAS 跨 loop 重建、Knowledge STREAMING 孤儿扫描。对照、T01～T20 与验收结论见 [v16-execution-reliability.md](../v16-execution-reliability.md)。
+
+V16 可以结束开发。V17 业务 Task 模型不是本问题的收尾条件。

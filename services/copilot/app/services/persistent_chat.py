@@ -368,9 +368,9 @@ class PersistentChatService:
         name = str(event.get("event") or "message")
         raw = event.get("data")
         data = raw if isinstance(raw, dict) else {}
-        if name.startswith("tool_") or name == "evidence":
-            if not await self.still_running(turn):
-                return
+        writes = name in {"done", "evidence"} or name.startswith(("tool_", "agent_", "model_call_"))
+        if writes and not await self.still_running(turn):
+            return
         if name.startswith("tool_"):
             await self.repo.record_tool_event(turn.conversation_id, turn.message_id, name, data)
             await self.session.commit()

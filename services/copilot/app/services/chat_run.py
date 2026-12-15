@@ -446,14 +446,27 @@ class ChatRunAuth:
 
 
 async def ensure_live_run(turn: Any, auth: ChatRunAuth, *, generation: int = 1) -> ChatLiveRun:
-    """预检开始前登记 Hub 与租约，避免 Intent/Skill 窗口被当成无 Run 孤儿。"""
+    """预检开始前登记 Hub 与租约，避免 Intent/Skill 窗口被当成无 Run 孤儿。
+
+    只复用同一 request_id 且仍活着的 Run。不同请求、已取消或已关闭的条目必须丢掉，
+    否则测试夹具或重试会把旧 Hub 上的 cancel/seq 带到新任务。
+    """
     async with _start_lock:
         existing = hub.get(auth.context.tenant_id, turn.message_id)
-        if existing is not None and hub.is_live(auth.context.tenant_id, turn.message_id):
+        same_request = existing is not None and existing.request_id == turn.request_id
+        if (
+            same_request
+            and not existing.closed
+            and not existing.cancel.is_set()
+            and hub.is_live(auth.context.tenant_id, turn.message_id)
+        ):
             return existing
-        if existing is not None and existing.closed and existing.request_id == turn.request_id:
+        if same_request and existing.closed:
             return existing
         if existing is not None:
+            if not existing.closed:
+                existing.cancel.set()
+                existing.close()
             hub.drop(auth.context.tenant_id, turn.message_id)
         live = ChatLiveRun(
             tenant_id=auth.context.tenant_id,
@@ -505,7 +518,21 @@ async def start_persistent_run(
     """在独立租户会话中执行 Intent/Skill/Graph；测试也必须重建 Runtime，不得传原 HTTP Runtime。"""
     async with _start_lock:
         current = live or hub.get(auth.context.tenant_id, turn.message_id)
-        if current is None or current.closed:
+        stale = (
+            current is not None
+            and (
+                current.closed
+                or current.cancel.is_set()
+                or current.request_id != turn.request_id
+            )
+        )
+        if stale:
+            if current is not None and not current.closed:
+                current.cancel.set()
+                current.close()
+            hub.drop(auth.context.tenant_id, turn.message_id)
+            current = None
+        if current is None:
             current = ChatLiveRun(
                 tenant_id=auth.context.tenant_id,
                 user_id=auth.context.user_id,
@@ -515,7 +542,7 @@ async def start_persistent_run(
                 execution_generation=getattr(prepared_context, "execution_generation", 1) or 1,
             )
             hub.register(current)
-        current.phase = "running"
+        # 保持 preparing：预检心跳在 Runtime 重建期间仍需续租，避免出现无心跳空窗。
         logger.info(
             "RUN_STARTED tenant_id=%s message_id=%s request_id=%s instance=%s generation=%s",
             current.tenant_id,
@@ -524,8 +551,21 @@ async def start_persistent_run(
             WORKER_INSTANCE_ID,
             current.execution_generation,
         )
-        if settings.is_test:
-            await _execute(
+    # 锁只保护 Hub 登记。Graph 执行不得占着 _start_lock，否则心跳/重入会互相卡住。
+    if settings.is_test:
+        await _execute(
+            current,
+            turn,
+            auth,
+            reservation,
+            prepared_context,
+            skip_intent,
+            intent_resolution,
+            workflow,
+        )
+    else:
+        current.task = asyncio.create_task(
+            _execute(
                 current,
                 turn,
                 auth,
@@ -534,22 +574,10 @@ async def start_persistent_run(
                 skip_intent,
                 intent_resolution,
                 workflow,
-            )
-        else:
-            current.task = asyncio.create_task(
-                _execute(
-                    current,
-                    turn,
-                    auth,
-                    reservation,
-                    prepared_context,
-                    skip_intent,
-                    intent_resolution,
-                    workflow,
-                ),
-                name=f"chat-run-{turn.message_id}",
-            )
-        return current
+            ),
+            name=f"chat-run-{turn.message_id}",
+        )
+    return current
 
 
 async def _execute(
@@ -723,16 +751,28 @@ async def _execute(
         last_snapshot = 0.0
 
         async def owned_heartbeat() -> None:
+            """独立短事务续租。禁止与 Graph 共用 AsyncSession，否则 LLM 等待期间会并发 commit。"""
+            from app.repositories.conversations import ConversationRepository
+
             try:
                 while not live.closed:
                     owned = True
                     if runtime.agent_run_id:
-                        owned = await service.repo.heartbeat_agent_run(
-                            int(runtime.agent_run_id),
-                            event_seq=live.seq,
-                            progress=False,
-                        )
-                        await session.commit()
+                        heartbeat_session = open_run_session(auth.context.tenant_id)
+                        try:
+                            repo = ConversationRepository(
+                                heartbeat_session,
+                                auth.context.tenant_id,
+                                auth.context.user_id,
+                            )
+                            owned = await repo.heartbeat_agent_run(
+                                int(runtime.agent_run_id),
+                                event_seq=live.seq,
+                                progress=False,
+                            )
+                            await heartbeat_session.commit()
+                        finally:
+                            await heartbeat_session.close()
                     if not owned:
                         live.cancel.set()
                         return
@@ -776,10 +816,20 @@ async def _execute(
         if not completed:
             from app.services.conversations import ConversationService
 
-            snapshot = await ConversationService(session, auth.context).prepare_subscribe(
-                turn.conversation_id, turn.message_id
-            )
-            if snapshot.status != MessageStatus.RUNNING.value:
+            try:
+                snapshot = await ConversationService(session, auth.context).prepare_subscribe(
+                    turn.conversation_id, turn.message_id
+                )
+            except AppError as exc:
+                # 假会话或消息已不存在时，不能把补快照的 404 伪装成模型失败。
+                logger.info(
+                    "terminal snapshot unavailable tenant_id=%s message_id=%s code=%s",
+                    live.tenant_id,
+                    live.message_id,
+                    exc.code,
+                )
+                snapshot = None
+            if snapshot is not None and snapshot.status != MessageStatus.RUNNING.value:
                 seq = live.publish("done", snapshot.to_event() | {"conversation_id": turn.conversation_id})
                 await append_event_stream(live, seq, "done", snapshot.to_event())
                 completed = True

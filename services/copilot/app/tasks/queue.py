@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from typing import Any, cast
 
@@ -11,7 +12,16 @@ _client: Redis | None = None
 
 
 def redis_client() -> Redis:
+    """进程内复用 Redis 连接。事件循环已关闭或已更换时必须重建，不能把旧 Future 挂到新 loop。"""
     global _client
+    if _client is not None:
+        try:
+            running = asyncio.get_running_loop()
+        except RuntimeError:
+            running = None
+        pool_loop = getattr(getattr(_client, "connection_pool", None), "_loop", None)
+        if running is None or (pool_loop is not None and (pool_loop.is_closed() or pool_loop is not running)):
+            _client = None
     if _client is None:
         _client = Redis.from_url(settings.workflow_redis_url, decode_responses=True)
     return _client

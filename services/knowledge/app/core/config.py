@@ -82,6 +82,8 @@ class Settings(BaseSettings):
     rrf_k: int = 60
     chat_history_turns: int = 4
     chat_max_context_chars: int = 6000
+    chat_streaming_orphan_seconds: int = 600
+    chat_reconcile_interval_seconds: int = 30
     eval_max_cases: int = 200
     eval_token_budget: int = 200000
     eval_prompt_token_usd: float = 0.0
@@ -148,6 +150,10 @@ class Settings(BaseSettings):
     @property
     def is_production(self) -> bool:
         return self.app_env.lower() in {"prod", "production"}
+
+    @property
+    def is_test(self) -> bool:
+        return self.app_env.lower() in {"test", "testing"}
 
     @property
     def cors_origin_list(self) -> list[str]:

@@ -119,6 +119,8 @@ async def resume_after_sale(
     await db.commit()
     # 只给本次新 Run 构造明确且有来源的参数，保留持久化的原始用户消息。
     runtime.effective_task = _effective_task(f"{origin}\n用户本次补充：{text}", period)
+    runtime.confirmed_inputs = {"start_date": period[0].isoformat(), "end_date": period[1].isoformat()}
+    runtime.source_message_ids = [origin_id]
     return None
 
 
@@ -135,6 +137,7 @@ async def request_after_sale_time(
     period = parse_business_range(text, SkillInputCollector.business_today())
     if period is not None:
         runtime.effective_task = _effective_task(text, period)
+        runtime.confirmed_inputs = {"start_date": period[0].isoformat(), "end_date": period[1].isoformat()}
         return None
     if conversation_id is None or message_id is None:
         return IntentClarification(_PROMPT, {"status": "COLLECTING", "pending": True, "missing_slots": ["start_date", "end_date"], "status_text": "等待补充售后申请时间范围"})

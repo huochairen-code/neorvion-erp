@@ -5,7 +5,7 @@ import time
 import uuid
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from dataclasses import dataclass, field
-from typing import cast
+from typing import Any, cast
 
 from langgraph.graph import END, START, StateGraph
 from langgraph.runtime import Runtime
@@ -61,6 +61,8 @@ class AgentRuntime:
     termination_status: str | None = None
     termination_code: int | None = None
     effective_task: str | None = None
+    confirmed_inputs: dict[str, Any] = field(default_factory=dict)
+    source_message_ids: list[int] = field(default_factory=list)
     business_goal_unfulfilled: bool = False
 
 

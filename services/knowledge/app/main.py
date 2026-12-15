@@ -1,3 +1,4 @@
+import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -10,14 +11,33 @@ from app.core.exceptions import register_exception_handlers
 from app.core.logging import setup_logging
 from app.core.request_id import REQUEST_ID_HEADER, RequestIdMiddleware
 from app.db.session import engine
+from app.services.chat_reconcile import reconcile_stale_streaming
+
+
+async def _chat_reconcile_loop() -> None:
+    await reconcile_stale_streaming()
+    while True:
+        await asyncio.sleep(max(10, settings.chat_reconcile_interval_seconds))
+        await reconcile_stale_streaming()
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     setup_logging()
     settings.require_runtime_secrets()
-    yield
-    await engine.dispose()
+    reconcile_task = None
+    if not settings.is_test:
+        reconcile_task = asyncio.create_task(_chat_reconcile_loop(), name="knowledge-chat-reconcile")
+    try:
+        yield
+    finally:
+        if reconcile_task is not None:
+            reconcile_task.cancel()
+            try:
+                await reconcile_task
+            except asyncio.CancelledError:
+                pass
+        await engine.dispose()
 
 
 def create_app() -> FastAPI:

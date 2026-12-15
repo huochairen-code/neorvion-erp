@@ -217,3 +217,52 @@ def test_same_question_text_keeps_distinct_history_turns() -> None:
     assert texts.count("库存策略是什么") == 3
     assert "第一轮回答" in texts
     assert "第二轮回答" in texts
+
+
+@pytest.mark.asyncio
+async def test_complete_assistant_does_not_overwrite_failed_status() -> None:
+    row = SimpleNamespace(
+        id=8,
+        tenant_id=7,
+        status=MessageStatus.FAILED.value,
+        content="旧正文",
+        retrieval_strategy=None,
+        usage=None,
+        latency_ms=None,
+    )
+    session = SimpleNamespace(get=AsyncMock(return_value=row), commit=AsyncMock(), add=lambda *_args: None)
+    service = ChatService(session, _context())
+    await service._complete_assistant(8, "新答案", [], "HYBRID", None, 12)
+    assert row.status == MessageStatus.FAILED.value
+    assert row.content == "旧正文"
+    session.commit.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_fail_stale_streaming_skips_fresh_message(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.services import chat_reconcile
+
+    fresh = SimpleNamespace(
+        tenant_id=7,
+        id=4,
+        role=MessageRole.ASSISTANT.value,
+        status=MessageStatus.STREAMING.value,
+        created_at=datetime.now(UTC),
+    )
+
+    class Session:
+        async def scalar(self, _statement):
+            return fresh
+
+        async def execute(self, *_args, **_kwargs):
+            raise AssertionError("未过期 STREAMING 不得写入 FAILED")
+
+        async def commit(self):
+            raise AssertionError("未过期 STREAMING 不得提交")
+
+        async def close(self):
+            return None
+
+    monkeypatch.setattr(chat_reconcile, "open_tenant_session", lambda _tenant_id: Session())
+    await chat_reconcile.fail_stale_streaming(7, 4)
+    assert fresh.status == MessageStatus.STREAMING.value

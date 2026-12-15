@@ -166,9 +166,9 @@ def capture_prepared_context(
     intent_payload = None
     if intent_resolution is not None and hasattr(intent_resolution, "model_dump"):
         intent_payload = intent_resolution.model_dump(mode="json")
-    confirmed = {}
+    confirmed = dict(runtime.confirmed_inputs or {})
     if runtime.effective_task:
-        confirmed["effective_task"] = True
+        confirmed.setdefault("effective_task", True)
     return PreparedExecutionContext(
         request_id=str(auth.request_id),
         client_request_id=str(getattr(turn, "client_request_id", "") or ""),
@@ -179,6 +179,7 @@ def capture_prepared_context(
         original_message=original_message,
         effective_task=runtime.effective_task,
         confirmed_inputs=confirmed,
+        source_message_ids=list(runtime.source_message_ids or []),
         intent_resolution=intent_payload,
         skill_mode=str(auth.skill_mode or "AUTO"),
         explicit_skill_key=auth.skill_key,
@@ -210,6 +211,8 @@ def capture_prepared_context(
 def apply_constraint_intersection(runtime: AgentRuntime, prepared: PreparedExecutionContext) -> None:
     """把预检约束作为收窄条件应用到当前 Runtime，不得扩大治理白名单。"""
     runtime.effective_task = prepared.effective_task
+    runtime.confirmed_inputs = dict(prepared.confirmed_inputs)
+    runtime.source_message_ids = list(prepared.source_message_ids)
     runtime.preflight_events = list(prepared.preflight_events)
     runtime.agent_name = prepared.agent_name
     runtime.agent_task_id = prepared.agent_task_id

@@ -55,6 +55,32 @@ def _runtime(*, tools: frozenset[str] | None = None) -> AgentRuntime:
     )
 
 
+@pytest.mark.asyncio
+async def test_ensure_live_run_drops_foreign_request_hub() -> None:
+    from app.services.chat_run import ChatLiveRun, ChatRunAuth, ensure_live_run, hub
+
+    old = ChatLiveRun(
+        tenant_id=7, user_id=11, conversation_id=1, message_id=90, request_id="old-req"
+    )
+    hub.register(old)
+    turn = SimpleNamespace(conversation_id=1, message_id=90, request_id="new-req")
+    auth = ChatRunAuth(
+        context=_auth().context,
+        access_token="secret-token",
+        jwt_audiences=frozenset(),
+        request_id="new-req",
+        skill_mode="AUTO",
+        skill_key=None,
+        user_message="哪个销售订单金额最大？",
+    )
+    live = await ensure_live_run(turn, auth)
+    assert live is not old
+    assert live.request_id == "new-req"
+    assert old.cancel.is_set()
+    assert hub.get(7, 90) is live
+    live.close()
+
+
 def test_start_persistent_run_does_not_accept_bound_runtime() -> None:
     from app.services.chat_run import start_persistent_run
 
@@ -249,6 +275,35 @@ async def test_touch_lease_redis_down_falls_back_to_postgres_path(monkeypatch) -
     )
     live = ChatLiveRun(tenant_id=7, user_id=11, conversation_id=1, message_id=9, request_id="req")
     assert await touch_lease(live) is True
+
+
+def test_prepared_context_copies_confirmed_inputs_and_source_messages() -> None:
+    runtime = _runtime()
+    runtime.confirmed_inputs = {"start_date": "2026-11-15", "end_date": "2026-12-14"}
+    runtime.source_message_ids = [230]
+    turn = SimpleNamespace(conversation_id=3, message_id=90, client_request_id="cid")
+    prepared = capture_prepared_context(
+        turn=turn,
+        auth=_auth(),
+        runtime=runtime,
+        skill_session=None,
+        intent_resolution=None,
+        original_message="最近30days",
+    )
+    assert prepared.confirmed_inputs["start_date"] == "2026-11-15"
+    assert prepared.source_message_ids == [230]
+    rebuilt = AgentRuntime(
+        tools=ToolRuntime(
+            tenant=_auth().context,
+            access_token="new-token",
+            erp_audience_authorized=True,
+            allowed_tools=frozenset({"list_after_sales"}),
+        )
+    )
+    apply_constraint_intersection(rebuilt, prepared)
+    assert rebuilt.effective_task == prepared.effective_task
+    assert rebuilt.confirmed_inputs["end_date"] == "2026-12-14"
+    assert rebuilt.source_message_ids == [230]
 
 
 def test_retry_cutoff_is_captured_on_prepared_context() -> None:

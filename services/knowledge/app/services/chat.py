@@ -375,6 +375,8 @@ class ChatService:
         # 消息不存在或不属于当前租户时直接放弃，避免串写
         if row is None or row.tenant_id != self.context.tenant_id:
             return
+        if row.status != MessageStatus.STREAMING.value:
+            return
         # 开始时 content 为空、status=STREAMING；这里改成完整答案并标记完成
         row.content = content
         row.status = MessageStatus.COMPLETED.value
@@ -410,6 +412,8 @@ class ChatService:
         row = await self.session.get(Message, message_id)
         if row is None or row.tenant_id != self.context.tenant_id:
             return
+        if row.status != MessageStatus.STREAMING.value:
+            return
         row.status = MessageStatus.FAILED.value
         row.error_message = message
         await self.session.commit()
@@ -417,6 +421,8 @@ class ChatService:
     async def _cancel_assistant(self, message_id: int, content: str) -> None:
         row = await self.session.get(Message, message_id)
         if row is None or row.tenant_id != self.context.tenant_id:
+            return
+        if row.status != MessageStatus.STREAMING.value:
             return
         row.status = MessageStatus.CANCELLED.value
         row.content = content

@@ -4228,3 +4228,13 @@ flowchart TD
 - 前端：Copilot 89、Knowledge 22、Shell 33。
 - 未执行：Alembic upgrade、浏览器 E2E、多 Worker、真实模型/ERP/IAM 联调、生产迁移。
 - 不得把 skipped Postgres 或 mock 单测计为生产验收。
+
+### 22.4 V16 最终收尾（2026-12-15）
+
+本节只追加。详细验收见 `docs/copilot/v16-execution-reliability.md`。
+
+源码层本轮补齐：售后 `confirmed_inputs`/`source_message_ids` 真正写入契约；心跳改用独立 `AsyncSession`；Hub 只复用同一 `request_id`；Graph 不再占着启动锁；Redis 客户端在事件循环更换后重建；Knowledge STREAMING 增加启动/定时孤儿扫描，且 `complete` 不得覆盖非 STREAMING。
+
+本机验证：Copilot pytest 268 passed / 16 skipped；Knowledge 167 passed；真实 Redis 租约 CAS 通过；Copilot 前端 89、Knowledge 前端 22。`COPILOT_TEST_DATABASE_URL` 未配置故 Postgres 集成仍 skip。未做浏览器 E2E、双进程 Worker、真实 LLM/ERP 写。
+
+结论：V16 执行可靠性可以结束开发，不阻塞 V17。普通 Chat 无 Checkpointer、重启不从模型 token 续跑，属于设计边界。

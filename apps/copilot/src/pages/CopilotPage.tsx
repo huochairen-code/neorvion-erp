@@ -103,8 +103,8 @@ export function CopilotPage() {
   }, [routeConversationId, selected, setSelected]);
 
   useEffect(() => {
-    if (selected != null && location.pathname !== `/chat/${selected}`) {
-      navigate(`/chat/${selected}`, { replace: location.pathname === '/chat' });
+    if (selected != null && location.pathname === '/chat') {
+      navigate(`/chat/${selected}`, { replace: true });
     }
   }, [location.pathname, navigate, selected]);
 
@@ -112,7 +112,6 @@ export function CopilotPage() {
     mutationFn: () => createConversation(),
     onSuccess: (row) => {
       void query.invalidateQueries({ queryKey: ['tenant', tenantId, 'copilot-conversations'] });
-      setSelected(row.id);
       navigate(`/chat/${row.id}`);
     },
   });
@@ -228,9 +227,11 @@ export function CopilotPage() {
       if (runRef.current === guard) {
         setRunning(false);
         setController(null);
-        void query.invalidateQueries({
-          queryKey: ['tenant', tenantId, 'copilot-conversation', selected],
-        });
+        if (!abort.signal.aborted && terminalRef.current) {
+          void query.invalidateQueries({
+            queryKey: ['tenant', tenantId, 'copilot-conversation', selected],
+          });
+        }
       }
     });
     return () => {
@@ -297,7 +298,8 @@ export function CopilotPage() {
     ) {
       return;
     }
-    if (isHeartbeatEvent(item.event)) {
+    if (isHeartbeatEvent(item.event) || item.event === 'run_status') {
+      lastProgressRef.current = Date.now();
       setConnection((state) =>
         state === 'WAITING_TOO_LONG' || state === 'RECONNECT_FAILED' ? state : 'CONNECTED',
       );
@@ -310,7 +312,6 @@ export function CopilotPage() {
     const data = item.data;
     const messageId = Number(data.message_id ?? 0);
     if (messageId > 0) liveMessageIdRef.current = messageId;
-    if (item.event === 'run_status') return;
     if (item.event === 'replay_gap') {
       setAnalysisStatus('部分实时事件已过期，已按当前答案快照继续');
       return;
@@ -521,6 +522,7 @@ export function CopilotPage() {
     const retrying = retryOfMessageId != null && retryOfMessageId > 0;
     const user = pendingUserMessage(text, guard);
     const fromIndex = selected != null ? (detail.data?.messages.length ?? 0) : 0;
+    useCopilotStore.getState().controller?.abort();
     const abort = new AbortController();
     autoScroll.current = true;
     runRef.current = guard;
@@ -604,7 +606,16 @@ export function CopilotPage() {
         setRunning(false);
         setRetryTarget(null);
         setController(null);
-        if (!terminalRef.current) setConnection('DISCONNECTED');
+        if (!terminalRef.current) {
+          setConnection('DISCONNECTED');
+          if (conversationId != null) {
+            const liveId = liveMessageIdRef.current;
+            if (liveId != null && liveId > 0) {
+              resetReconnectBudget(reconnectBudgetKey(conversationId, liveId));
+            }
+            setReconnectGeneration((value) => value + 1);
+          }
+        }
         if (conversationId != null) {
           void query.invalidateQueries({ queryKey: ['tenant', tenantId, 'copilot-conversation', conversationId] });
           void query.invalidateQueries({ queryKey: ['tenant', tenantId, 'copilot-conversations'] });

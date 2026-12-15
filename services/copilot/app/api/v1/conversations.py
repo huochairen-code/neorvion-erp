@@ -1,3 +1,4 @@
+import asyncio
 from typing import cast
 
 from fastapi import APIRouter, Header, Query, Request, Response
@@ -91,27 +92,44 @@ async def subscribe_conversation_message(
     if last_event_id and last_event_id.isdigit():
         cursor = max(cursor, int(last_event_id))
 
+    async def disconnected() -> bool:
+        return await request.is_disconnected()
+
     async def event_stream():
-        if snapshot.kind != "live":
-            yield _sse(snapshot.event_name(), snapshot.to_event() | {"conversation_id": conversation_id}, cursor)
-            return
-        terminal = False
-        async for chunk in iter_message_sse(
-            context.tenant_id,
-            context.user_id,
-            snapshot.message_id,
-            cursor,
-        ):
-            if _sse_chunk_is_terminal(chunk):
-                terminal = True
-            yield chunk
-        if not terminal:
-            follow = await _followup_subscribe_snapshot(context, conversation_id, message_id)
-            yield _sse(
-                follow.event_name(),
-                follow.to_event() | {"conversation_id": conversation_id},
+        current = snapshot
+        while True:
+            if await disconnected():
+                return
+            if current.kind == "unknown":
+                yield _sse(
+                    current.event_name(),
+                    current.to_event() | {"conversation_id": conversation_id},
+                    cursor,
+                )
+                await asyncio.sleep(settings.chat_heartbeat_seconds)
+                current = await _followup_subscribe_snapshot(context, conversation_id, message_id)
+                continue
+            if current.kind != "live":
+                yield _sse(
+                    current.event_name(),
+                    current.to_event() | {"conversation_id": conversation_id},
+                    cursor,
+                )
+                return
+            terminal = False
+            async for chunk in iter_message_sse(
+                context.tenant_id,
+                context.user_id,
+                current.message_id,
                 cursor,
-            )
+                disconnected=disconnected,
+            ):
+                if _sse_chunk_is_terminal(chunk):
+                    terminal = True
+                yield chunk
+            if terminal or await disconnected():
+                return
+            current = await _followup_subscribe_snapshot(context, conversation_id, message_id)
 
     return StreamingResponse(
         event_stream(),

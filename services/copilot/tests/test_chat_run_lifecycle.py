@@ -482,6 +482,15 @@ def test_unknown_subscribe_snapshot_does_not_emit_done() -> None:
     )
     assert snapshot.event_name() == "run_status"
     assert snapshot.to_event()["subscribe_status"] == "unknown"
+    live = SubscribeSnapshot(
+        kind="live",
+        message_id=180,
+        request_id="req",
+        status="RUNNING",
+        content="",
+        live=True,
+    )
+    assert live.event_name() == "run_status"
     terminal = SubscribeSnapshot(
         kind="unavailable",
         message_id=180,

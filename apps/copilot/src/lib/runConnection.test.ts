@@ -81,6 +81,20 @@ describe('runConnection', () => {
     expect(runStatusLabel({ status: 'INTERRUPTED' })).toBe('任务已中断');
   });
 
+  it('订阅干净结束后若仍应重试则计入次数，终态后停止', async () => {
+    const subscribe = vi.fn(async () => undefined);
+    await listenWithReconnect({
+      subscribe,
+      signal: new AbortController().signal,
+      shouldRetry: () => true,
+      onState: () => undefined,
+      delay: () => 1,
+      sleep: async () => undefined,
+      maxAttempts: 3,
+    });
+    expect(subscribe).toHaveBeenCalledTimes(3);
+  });
+
   it('已消费终态后停止自动重连', async () => {
     const subscribe = vi.fn(async () => undefined);
     const states: string[] = [];

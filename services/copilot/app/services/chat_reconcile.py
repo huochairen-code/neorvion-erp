@@ -42,7 +42,9 @@ class SubscribeSnapshot:
     debug_execution: bool = False
 
     def event_name(self) -> str:
-        return "run_status" if self.kind == "unknown" else "done"
+        if self.kind in {"unknown", "live"}:
+            return "run_status"
+        return "done"
 
     def to_event(self) -> dict:
         return {

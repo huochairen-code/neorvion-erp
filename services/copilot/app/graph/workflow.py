@@ -64,6 +64,11 @@ class AgentRuntime:
     confirmed_inputs: dict[str, Any] = field(default_factory=dict)
     source_message_ids: list[int] = field(default_factory=list)
     business_goal_unfulfilled: bool = False
+    business_task_id: int | None = None
+    task_version: int | None = None
+    task_relation: str | None = None
+    inherit_entity_refs: list[dict[str, Any]] = field(default_factory=list)
+    task_public: dict[str, Any] = field(default_factory=dict)
 
 
 class CopilotWorkflow:

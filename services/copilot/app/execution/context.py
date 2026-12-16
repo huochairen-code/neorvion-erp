@@ -16,7 +16,7 @@ from app.graph.workflow import AgentRuntime
 from app.skills.chat import ChatSkillSession
 from app.skills.orchestration import MultiSkillChatSession
 
-CONTEXT_SCHEMA_VERSION = "v16"
+CONTEXT_SCHEMA_VERSION = "v17"
 
 
 class PreparedExecutionContext(BaseModel):
@@ -24,7 +24,7 @@ class PreparedExecutionContext(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    schema_version: Literal["v16"] = Field(default=CONTEXT_SCHEMA_VERSION, description="交接契约版本")
+    schema_version: Literal["v16", "v17"] = Field(default=CONTEXT_SCHEMA_VERSION, description="交接契约版本")
 
     request_id: str = Field(description="服务端稳定请求 ID")
     client_request_id: str = Field(default="", description="客户端幂等 ID，可空")
@@ -94,6 +94,13 @@ class PreparedExecutionContext(BaseModel):
         default=None,
         description="历史窗口右开截止；重试时为原助手消息 ID",
     )
+    business_task_id: int | None = Field(default=None, description="本轮确认的业务 Task；后台按此快照执行")
+    task_version: int | None = Field(default=None, description="预检时的 Task.version，切焦点不得改写本 Run")
+    task_relation: str | None = Field(default=None, description="TaskResolver 判定关系")
+    inherit_entity_refs: list[dict[str, Any]] = Field(
+        default_factory=list,
+        description="允许继承的定位实体；不含旧审批授权或过期库存金额",
+    )
     execution_generation: int = Field(default=1, description="fencing token，迟到 Worker 不得覆盖更新代")
     prepared_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     skip_intent: bool = Field(default=True, description="HTTP 已完成预检时后台不得重跑 Intent")
@@ -118,6 +125,9 @@ class PreparedExecutionContext(BaseModel):
             "max_tool_calls": self.max_tool_calls,
             "execution_generation": self.execution_generation,
             "history_cutoff_message_id": self.history_cutoff_message_id,
+            "business_task_id": self.business_task_id,
+            "task_version": self.task_version,
+            "task_relation": self.task_relation,
             "skip_intent": self.skip_intent,
         }
 
@@ -203,8 +213,13 @@ def capture_prepared_context(
         blocked_tools=sorted(tools.blocked_tools or ()) if tools is not None else [],
         preflight_events=list(runtime.preflight_events),
         history_cutoff_message_id=history_cutoff_message_id,
+        business_task_id=getattr(runtime, "business_task_id", None) or getattr(turn, "business_task_id", None),
+        task_version=getattr(runtime, "task_version", None) or getattr(turn, "task_version", None),
+        task_relation=getattr(runtime, "task_relation", None),
+        inherit_entity_refs=list(getattr(runtime, "inherit_entity_refs", None) or []),
         execution_generation=execution_generation,
         skip_intent=skip_intent,
+        user_message_id=getattr(turn, "user_message_id", None),
     )
 
 
@@ -213,6 +228,10 @@ def apply_constraint_intersection(runtime: AgentRuntime, prepared: PreparedExecu
     runtime.effective_task = prepared.effective_task
     runtime.confirmed_inputs = dict(prepared.confirmed_inputs)
     runtime.source_message_ids = list(prepared.source_message_ids)
+    runtime.business_task_id = prepared.business_task_id
+    runtime.task_version = prepared.task_version
+    runtime.task_relation = prepared.task_relation
+    runtime.inherit_entity_refs = list(prepared.inherit_entity_refs)
     runtime.preflight_events = list(prepared.preflight_events)
     runtime.agent_name = prepared.agent_name
     runtime.agent_task_id = prepared.agent_task_id

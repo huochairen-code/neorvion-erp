@@ -245,23 +245,46 @@ class PendingSkillInvocation(TimestampMixin, TenantMixin, Base):
             ondelete="RESTRICT",
             name="fk_pending_skill_version_skill",
         ),
+        ForeignKeyConstraint(
+            ["tenant_id", "user_id", "conversation_id", "business_task_id"],
+            [
+                "copilot_business_tasks.tenant_id",
+                "copilot_business_tasks.user_id",
+                "copilot_business_tasks.conversation_id",
+                "copilot_business_tasks.id",
+            ],
+            ondelete="SET NULL",
+            name="fk_pending_skill_business_task",
+        ),
         CheckConstraint(
             "status IN ('COLLECTING_INPUT','READY','CANCELLED','EXPIRED')",
             name="ck_pending_skill_status",
         ),
         Index(
-            "uq_pending_skill_active_conversation",
+            "uq_pending_skill_active_task",
+            "tenant_id",
+            "user_id",
+            "conversation_id",
+            "business_task_id",
+            unique=True,
+            postgresql_where=text("status = 'COLLECTING_INPUT' AND business_task_id IS NOT NULL"),
+        ),
+        Index(
+            "uq_pending_skill_active_legacy",
             "tenant_id",
             "user_id",
             "conversation_id",
             unique=True,
-            postgresql_where=text("status = 'COLLECTING_INPUT'"),
+            postgresql_where=text("status = 'COLLECTING_INPUT' AND business_task_id IS NULL"),
         ),
         Index("ix_pending_skill_expiry", "status", "expires_at"),
     )
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
     user_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     conversation_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    business_task_id: Mapped[int | None] = mapped_column(
+        BigInteger, comment="所属业务 Task；收集字段是 Task 参数的 Skill Schema 投影"
+    )
     skill_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     skill_version_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     status: Mapped[str] = mapped_column(String(24), nullable=False, server_default="COLLECTING_INPUT")

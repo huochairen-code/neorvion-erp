@@ -12,6 +12,10 @@ class ConversationRename(BaseModel):
     title: str = Field(min_length=1, max_length=128, description="新的会话标题")
 
 
+class BusinessTaskFocusIn(BaseModel):
+    expected_version: int | None = Field(default=None, ge=1)
+
+
 class ConversationMessageIn(BaseModel):
     client_request_id: str = Field(
         min_length=8, max_length=64, description="客户端生成的幂等请求 ID"
@@ -26,6 +30,21 @@ class ConversationMessageIn(BaseModel):
         gt=0,
         description="对已终止的助手消息发起新的执行尝试；不创建新的用户消息",
     )
+    business_task_id: int | None = Field(
+        default=None,
+        gt=0,
+        description="显式引用的业务 Task；服务端校验归属",
+    )
+    reply_to_message_id: int | None = Field(
+        default=None,
+        gt=0,
+        description="回复的历史消息 ID，用于跨任务引用",
+    )
+    task_action: Literal["new", "continue", "cancel", "update"] | None = Field(
+        default=None,
+        description="显式任务动作；缺省由服务端判定",
+    )
+    expected_task_version: int | None = Field(default=None, ge=1)
 
     @model_validator(mode="after")
     def validate_skill_selection(self) -> "ConversationMessageIn":
@@ -115,6 +134,7 @@ class MessageOut(BaseModel):
     status: str = Field(description="本轮生成状态")
     request_id: str = Field(description="服务端生成的稳定运行 ID")
     retry_of_message_id: int | None = Field(default=None, description="重新执行关联的原助手消息 ID")
+    business_task_id: int | None = Field(default=None, description="所属业务 Task；历史消息可为空")
     created_at: datetime
     updated_at: datetime
     tool_runs: list[ToolRunOut] = Field(default_factory=list)
@@ -154,10 +174,27 @@ class ConversationOut(BaseModel):
     status: str
     created_at: datetime
     updated_at: datetime
+    active_task_id: int | None = Field(default=None, description="当前焦点业务 Task")
+
+
+class BusinessTaskOut(BaseModel):
+    id: int
+    status: str
+    goal: str
+    task_type: str
+    version: int
+    missing_params: list[str] = Field(default_factory=list)
+    confirmed_params: dict = Field(default_factory=dict)
+    entity_refs: list[dict] = Field(default_factory=list)
+    expires_at: datetime | None = None
+    created_at: datetime
+    updated_at: datetime
 
 
 class ConversationDetailOut(ConversationOut):
     messages: list[MessageOut]
+    tasks: list[BusinessTaskOut] = Field(default_factory=list)
+    active_task: BusinessTaskOut | None = None
 
 
 class ConversationListOut(BaseModel):

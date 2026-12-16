@@ -1,5 +1,5 @@
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { IntentStatusCard } from './IntentStatusCard';
 
 describe('IntentStatusCard', () => {
@@ -22,5 +22,25 @@ describe('IntentStatusCard', () => {
     );
     expect(html).toContain('取消本次补充');
     expect(html).toContain('待补：supplier');
+  });
+
+  it('renders candidate tasks for clarification', () => {
+    const html = renderToStaticMarkup(
+      <IntentStatusCard
+        status={{
+          status_text: '需要确认当前任务',
+          relation: 'AMBIGUOUS',
+          pending: true,
+          candidates: [
+            { id: 1, status: 'ACTIVE', goal: '查订单 A', task_type: 'sales_order.query', version: 1 },
+            { id: 2, status: 'SUSPENDED', goal: '分析售后', task_type: 'after_sale.analysis', version: 2 },
+          ],
+        }}
+        onSelectTask={vi.fn()}
+        onStartNew={vi.fn()}
+      />,
+    );
+    expect(html).toContain('继续：查订单 A');
+    expect(html).toContain('开始新任务');
   });
 });

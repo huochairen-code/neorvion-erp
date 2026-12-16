@@ -14,6 +14,7 @@ from app.repositories.conversations import ConversationRepository
 from app.schemas.conversation import (
     AgentRunOut,
     AgentTaskRunOut,
+    BusinessTaskOut,
     ConversationDetailOut,
     ConversationListOut,
     ConversationOut,
@@ -182,8 +183,15 @@ class ConversationService:
             if item.role == "assistant" and item.status == MessageStatus.RUNNING.value:
                 live_map[item.id] = await execution_claimed(self.context.tenant_id, item.id)
         debug_execution = settings.debug_execution_enabled()
+        from app.business_tasks.service import BusinessTaskService
+
+        task_rows = await BusinessTaskService(self.session, self.context).candidates(conversation_id)
+        task_outs = [BusinessTaskOut.model_validate(item, from_attributes=True) for item in task_rows]
+        active_task = next((item for item in task_outs if item.id == row.active_task_id), None)
         return ConversationDetailOut(
             **self._out(row).model_dump(),
+            tasks=task_outs,
+            active_task=active_task,
             messages=[
                 MessageOut(
                     **{
@@ -193,6 +201,7 @@ class ConversationService:
                         "status": item.status,
                         "request_id": item.request_id,
                         "retry_of_message_id": item.retry_of_message_id,
+                        "business_task_id": getattr(item, "business_task_id", None),
                         "created_at": item.created_at,
                         "updated_at": item.updated_at,
                         "tool_runs": by_message.get(item.id, []),

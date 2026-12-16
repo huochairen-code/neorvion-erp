@@ -48,6 +48,18 @@ class Conversation(TimestampMixin, TenantMixin, Base):
     __table_args__ = (
         UniqueConstraint("tenant_id", "id", name="uq_copilot_conversations_tenant_id"),
         UniqueConstraint("tenant_id", "user_id", "id", name="uq_copilot_conversations_owner"),
+        ForeignKeyConstraint(
+            ["tenant_id", "user_id", "id", "active_task_id"],
+            [
+                "copilot_business_tasks.tenant_id",
+                "copilot_business_tasks.user_id",
+                "copilot_business_tasks.conversation_id",
+                "copilot_business_tasks.id",
+            ],
+            ondelete="SET NULL",
+            name="fk_copilot_conversations_active_task",
+            use_alter=True,
+        ),
         Index("ix_copilot_conversations_owner_updated", "tenant_id", "user_id", "updated_at"),
         CheckConstraint("status IN ('ACTIVE', 'DELETED')", name="ck_copilot_conversations_status"),
     )
@@ -59,6 +71,9 @@ class Conversation(TimestampMixin, TenantMixin, Base):
     )
     status: Mapped[str] = mapped_column(String(16), nullable=False, server_default="ACTIVE")
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    active_task_id: Mapped[int | None] = mapped_column(
+        BigInteger, comment="当前焦点业务 Task；不是唯一可运行任务"
+    )
 
 
 class Message(TimestampMixin, TenantMixin, Base):
@@ -76,10 +91,29 @@ class Message(TimestampMixin, TenantMixin, Base):
             name="fk_copilot_messages_conversation_owner",
         ),
         UniqueConstraint("tenant_id", "conversation_id", "id", name="uq_copilot_messages_conversation_id"),
+        UniqueConstraint(
+            "tenant_id",
+            "user_id",
+            "conversation_id",
+            "id",
+            name="uq_copilot_messages_owner_id",
+        ),
         ForeignKeyConstraint(
             ["tenant_id", "retry_of_message_id"],
             ["copilot_messages.tenant_id", "copilot_messages.id"],
             name="fk_copilot_messages_retry_tenant",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "user_id", "conversation_id", "business_task_id"],
+            [
+                "copilot_business_tasks.tenant_id",
+                "copilot_business_tasks.user_id",
+                "copilot_business_tasks.conversation_id",
+                "copilot_business_tasks.id",
+            ],
+            ondelete="RESTRICT",
+            name="fk_copilot_messages_business_task",
+            use_alter=True,
         ),
         UniqueConstraint(
             "tenant_id",
@@ -92,6 +126,13 @@ class Message(TimestampMixin, TenantMixin, Base):
             "ix_copilot_messages_conversation_created", "tenant_id", "conversation_id", "created_at"
         ),
         Index("ix_copilot_messages_running", "tenant_id", "conversation_id", "status"),
+        Index(
+            "ix_copilot_messages_business_task",
+            "tenant_id",
+            "conversation_id",
+            "business_task_id",
+            "id",
+        ),
         CheckConstraint("role IN ('user', 'assistant')", name="ck_copilot_messages_role"),
         CheckConstraint(
             "status IN ('RUNNING', 'COMPLETED', 'FAILED', 'CANCELLED', 'INTERRUPTED', 'TIMED_OUT')",
@@ -108,6 +149,9 @@ class Message(TimestampMixin, TenantMixin, Base):
     client_request_id: Mapped[str] = mapped_column(String(64), nullable=False)
     request_id: Mapped[str] = mapped_column(String(64), nullable=False, server_default="")
     retry_of_message_id: Mapped[int | None] = mapped_column(BigInteger)
+    business_task_id: Mapped[int | None] = mapped_column(
+        BigInteger, comment="所属业务 Task；历史消息允许为空"
+    )
     snapshot_event_seq: Mapped[int] = mapped_column(nullable=False, server_default="0")
     protocol_data: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONB)
     error_code: Mapped[int | None] = mapped_column()

@@ -368,7 +368,7 @@ Redis Stream 可丢（TTL/maxlen）→ PG `content` + `snapshot_event_seq` 仍�
 
 ## 3.10 当前架构不能解决的问题
 
-- 把「最近30天」理解成业务 Task 并跨会话跟踪 → V17  
+- 把「最近30天」理解成业务 Task 并跨会话跟踪 → **V17 已在 Copilot 会话内落地**（见 [v17-business-task-memory.md](v17-business-task-memory.md)）；跨会话长期记忆仍不是 V17
 - 全局 Token Budget / 历史摘要 → V18  
 - 用户偏好长期记忆 → V19+  
 - 换进程从已提交 Graph 步骤恢复 → 普通 Chat 未接 Checkpointer，也无恢复调度；即使补上 Checkpointer，也不能恢复已经丢失的远端模型 token 连接
@@ -540,7 +540,7 @@ uv run --directory services/copilot pytest tests/test_postgres_integration.py te
 # 附录 C：版本边界
 
 允许：修执行缺陷、状态收敛、并发、幂等、SSE、交接、事务、必要迁移与 Redis、测试与文档。  
-不允许提前做：V17 Task 模型、V18 Context Builder、V19～V21 长期记忆、普通 Chat PostgresSaver。
+V16 冻结时不允许提前做：V17 Task 模型、V18 Context Builder、V19～V21 长期记忆、普通 Chat PostgresSaver。V17 现已另文交付，见 [v17-business-task-memory.md](v17-business-task-memory.md)。
 
 ---
 

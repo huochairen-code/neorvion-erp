@@ -64,6 +64,10 @@ export async function streamChat(input: {
   skillMode: 'AUTO' | 'MANUAL' | 'NONE';
   skillKey?: string;
   retryOfMessageId?: number;
+  businessTaskId?: number;
+  replyToMessageId?: number;
+  taskAction?: 'new' | 'continue' | 'cancel' | 'update';
+  expectedTaskVersion?: number;
 }) {
   await openSse(
     `${apiBase()}/api/v1/conversations/${input.conversationId}/messages`,
@@ -76,6 +80,10 @@ export async function streamChat(input: {
         skill_mode: input.skillMode,
         skill_key: input.skillMode === 'MANUAL' ? input.skillKey : undefined,
         retry_of_message_id: input.retryOfMessageId,
+        business_task_id: input.retryOfMessageId ? undefined : input.businessTaskId,
+        reply_to_message_id: input.replyToMessageId,
+        task_action: input.retryOfMessageId ? undefined : input.taskAction,
+        expected_task_version: input.expectedTaskVersion,
       }),
     },
     input.onEvent,

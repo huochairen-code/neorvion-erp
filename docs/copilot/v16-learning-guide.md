@@ -33,7 +33,7 @@
 | 历史 tool 时效标记 | 已实现且已验证 | `historical_observation` |
 | Knowledge cutoff / 幂等 | 已实现且已验证 | `test_v16_chat_session.py` |
 | Graph 进程重启后续跑 | **未实现** | 普通 Chat 无 PostgresSaver |
-| Business Task / Query Rewrite / 长期记忆 | **不属于 V16** | V17/V18 |
+| Business Task / Query Rewrite / 长期记忆 | **不属于 V16** | Task 见 [v17-business-task-memory.md](v17-business-task-memory.md)；Query Rewrite/长期记忆仍是后续 |
 | 多 Worker 真进程竞争 | **未验证** | 无双进程 E2E |
 | 真 LLM + ERP 本轮联调 | **BLOCKED** | 见文末 |
 | `COPILOT_TEST_DATABASE_URL` PG 集成 | **BLOCKED** | 未配置 `_test` 库 |
@@ -295,7 +295,7 @@ Redis 挂了：
 
 **不是 Checkpoint：** `copilot_action_graph_checkpoints` 给高风险动作工作流。普通 Chat 的 `PreparedExecutionContext` 只保证「下一阶段用对输入」，不保证「从工具循环第 3 步继续」。
 
-**以后要变成 Harness：** 在契约上长出 Business Task（V17）、统一 Context Envelope（V18）、独立执行 Worker + 可恢复 Checkpoint。不要把这些说成已经有了。
+**以后要变成 Harness：** Business Task 见 V17；统一 Context Envelope（V18）、独立执行 Worker + 可恢复 Checkpoint 仍未做。不要把 V18/Checkpoint 说成已经有了。
 
 **Knowledge：** 持久问答有 `conversation_id` 和 `messages`。召回调优是无状态 HTTP，刷新页面结果在前端内存里消失是预期。不要给所有评测功能硬加会话。
 

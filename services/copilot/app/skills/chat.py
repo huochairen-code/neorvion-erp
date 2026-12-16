@@ -244,14 +244,18 @@ async def prepare_chat_skill(
     explicit_skill_key: str | None = None,
     selector_adapter: ChatAdapter | None = None,
     intent_resolution: IntentResolution | None = None,
+    business_task_id: int | None = None,
+    allow_pending_resume: bool = True,
 ) -> ChatSkillSession | MultiSkillChatSession | PendingSkillPrompt | None:
     """按 Metadata→Instructions→按需 Resources 三层加载，创建不重复计费的 Chat SkillRun。"""
     mode = skill_mode.upper()
     if mode not in {"AUTO", "MANUAL", "NONE"}:
         raise AppError("Skill 选择模式无效", code=42296, status_code=422)
     if mode == "NONE":
-        if conversation_id is not None and settings.skill_pending_enabled:
-            await PendingSkillService(db, context).cancel_active(conversation_id, request_id)
+        if conversation_id is not None and settings.skill_pending_enabled and business_task_id is not None:
+            await PendingSkillService(db, context).cancel_active(
+                conversation_id, request_id, business_task_id=business_task_id
+            )
         return None
     if not settings.skill_chat_enabled:
         if mode == "MANUAL":
@@ -260,10 +264,12 @@ async def prepare_chat_skill(
     if mode == "MANUAL" and explicit_skill_key is None:
         raise AppError("手动 Skill 模式必须指定 Skill", code=42296, status_code=422)
     resumed: ResumedSkillInput | ResumedSkillPlan | None = None
-    if conversation_id is not None and settings.skill_pending_enabled:
+    if conversation_id is not None and settings.skill_pending_enabled and allow_pending_resume:
         verified_order_id = None
         code_match = re.fullmatch(r"SO\d+", task.strip(), re.I)
-        if code_match and await PendingSkillService(db, context).needs_order_id(conversation_id, request_id):
+        if code_match and await PendingSkillService(db, context).needs_order_id(
+            conversation_id, request_id, business_task_id=business_task_id
+        ):
             try:
                 verified_order_id = await _lookup_order_number(code_match.group(0), request_id, runtime)
             except AppError as exc:
@@ -271,7 +277,11 @@ async def prepare_chat_skill(
                     raise
                 return PendingSkillPrompt(exc.message, {"status": "COLLECTING_INPUT", "missing_fields": ["order_id"]})
         pending_result = await PendingSkillService(db, context).resume(
-            conversation_id, task, request_id, verified_order_id=verified_order_id
+            conversation_id,
+            task,
+            request_id,
+            verified_order_id=verified_order_id,
+            business_task_id=business_task_id,
         )
         if isinstance(pending_result, PendingSkillPrompt):
             return pending_result
@@ -395,6 +405,7 @@ async def prepare_chat_skill(
                     missing,
                     request_id,
                     _selection_snapshot(selection) | {"origin_task": task},
+                    business_task_id=business_task_id,
                 )
             collected_inputs = values
         return await prepare_multi_skill(
@@ -431,6 +442,7 @@ async def prepare_chat_skill(
                 collected.clarification or "请补充必填参数。",
                 request_id,
                 _selection_snapshot(selection) | {"origin_task": task},
+                business_task_id=business_task_id,
             )
         if mode != "MANUAL" and routing_plan is not None:
             return None

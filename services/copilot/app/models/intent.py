@@ -42,6 +42,17 @@ class IntentContext(TimestampMixin, TenantMixin, Base):
             ondelete="CASCADE",
             name="fk_copilot_intent_context_conversation_owner",
         ),
+        ForeignKeyConstraint(
+            ["tenant_id", "user_id", "conversation_id", "business_task_id"],
+            [
+                "copilot_business_tasks.tenant_id",
+                "copilot_business_tasks.user_id",
+                "copilot_business_tasks.conversation_id",
+                "copilot_business_tasks.id",
+            ],
+            ondelete="SET NULL",
+            name="fk_copilot_intent_context_business_task",
+        ),
         Index("ix_copilot_intent_contexts_expiry", "status", "expires_at"),
         CheckConstraint(
             "status IN ('IDLE','COLLECTING','READY','CANCELLED','EXPIRED')",
@@ -52,6 +63,9 @@ class IntentContext(TimestampMixin, TenantMixin, Base):
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
     user_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     conversation_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    business_task_id: Mapped[int | None] = mapped_column(
+        BigInteger, comment="当前槽位绑定的业务 Task；参数权威在 Task 表"
+    )
     status: Mapped[str] = mapped_column(String(16), nullable=False, server_default="IDLE")
     intent_key: Mapped[str | None] = mapped_column(String(64))
     collected_slots: Mapped[dict[str, Any]] = mapped_column(

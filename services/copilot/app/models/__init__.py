@@ -8,6 +8,7 @@ from app.models.action_execution import (
 )
 from app.models.action_proposal import ActionProposal, ProposalRevision, ProposalValidation
 from app.models.agent_trace import AgentRun, AgentTaskRun
+from app.models.business_task import BusinessTask
 from app.models.conversation import Conversation, Evidence, Message, ToolRun
 from app.models.ecosystem import (
     McpServer,
@@ -70,6 +71,7 @@ __all__ = [
     "WorkflowStepAttempt",
     "AgentRun",
     "AgentTaskRun",
+    "BusinessTask",
     "AgentEvaluationDataset",
     "AgentEvaluationCase",
     "AgentEvaluationDatasetVersion",

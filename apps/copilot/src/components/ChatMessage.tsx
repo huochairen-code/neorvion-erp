@@ -2,7 +2,7 @@ import { memo } from 'react';
 import { SafeMarkdown } from '@/components/SafeMarkdown';
 import { ToolRunCard } from '@/components/ToolRunCard';
 import { EvidenceCard } from '@/components/EvidenceCard';
-import type { Message } from '@/types';
+import type { Message, TaskCandidate } from '@/types';
 import { AgentExecutionPanel } from '@/components/AgentExecutionPanel';
 import { SkillRunCard } from '@/components/SkillRunCard';
 import { IntentStatusCard } from '@/components/IntentStatusCard';
@@ -21,6 +21,8 @@ export const ChatMessage = memo(function ChatMessage({
   onReconnect,
   onCancelRun,
   onViewRun,
+  onSelectTask,
+  onStartNewTask,
 }: {
   message: Message;
   onCancelIntent?: () => void;
@@ -28,6 +30,8 @@ export const ChatMessage = memo(function ChatMessage({
   onReconnect?: () => void;
   onCancelRun?: () => void;
   onViewRun?: () => void;
+  onSelectTask?: (task: TaskCandidate) => void;
+  onStartNewTask?: () => void;
 }) {
   const isUser = message.role === 'user';
   const retryAllowed = canRetryMessage(message);
@@ -79,7 +83,14 @@ export const ChatMessage = memo(function ChatMessage({
             ) : null}
             {hint ? <div className="mb-2 text-xs text-[color:var(--nv-text-secondary)]">{hint}</div> : null}
             <div id={showDetails ? `copilot-run-detail-${message.id}` : undefined}>
-              {!interrupted ? <IntentStatusCard status={message.intent_status} onCancel={onCancelIntent} /> : null}
+              {!interrupted ? (
+                <IntentStatusCard
+                  status={message.intent_status}
+                  onCancel={onCancelIntent}
+                  onSelectTask={onSelectTask}
+                  onStartNew={onStartNewTask}
+                />
+              ) : null}
               {!interrupted ? <SkillRunCard runs={message.skill_runs ?? []} /> : null}
               {!interrupted ? <AgentExecutionPanel runs={visibleRuns} toolRuns={message.tool_runs} /> : null}
               {!interrupted && message.tool_runs.length ? <ToolRunCard runs={message.tool_runs} /> : null}

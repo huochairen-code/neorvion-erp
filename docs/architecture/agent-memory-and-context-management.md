@@ -4238,3 +4238,42 @@ flowchart TD
 本机验证：Copilot pytest 268 passed / 16 skipped；Knowledge 167 passed；真实 Redis 租约 CAS 通过；Copilot 前端 89、Knowledge 前端 22。`COPILOT_TEST_DATABASE_URL` 未配置故 Postgres 集成仍 skip。未做浏览器 E2E、双进程 Worker、真实 LLM/ERP 写。
 
 结论：V16 执行可靠性可以结束开发，不阻塞 V17。普通 Chat 无 Checkpointer、重启不从模型 token 续跑，属于设计边界。
+
+## 23. V17 实施状态（2026-12-16）
+
+本节**只追加**，不改写第 1～22 节原文。第 2 节「普通 Chat 没有统一业务 task_id」、第 3 节「任务级历史查询 NOT_IMPLEMENTED」以本节为准。完整说明见 `docs/copilot/v17-business-task-memory.md`。
+
+未做、明确留给后续版本：Context Envelope / 完整 Token Budget / Query Rewrite（V18）、长期记忆（V19～V21）、普通 Chat 的 PostgresSaver、Redis 任务缓存、Knowledge Task、独立任务管理后台。
+
+仓库根目录没有 `AGENTS.md`，也没有 `docs/architecture/agent-memory-evolution-roadmap.md`。版本节奏见 `docs/copilot/roadmap.md`。
+
+### 23.1 对照
+
+| 审查时状态 | V17 源码处理 | 实现状态 | 验证状态 |
+|---|---|---|---|
+| 普通 Chat 无业务 Task | `copilot_business_tasks` + Conversation/Message/AgentRun/Pending/IntentContext 关联 | IMPLEMENTED | 单元；真实 upgrade UNVERIFIED |
+| 历史只按会话 | `recent_completed_messages` 按 `business_task_id` 过滤 | IMPLEMENTED | 单元 sanitize；真模型 UNVERIFIED |
+| 售后/Pending 抢最近等待 | `_prepare_with_intent` 先 TaskResolver；NEW_TASK 不 resume | IMPLEMENTED | 单元 + 替身 HTTP；真售后 E2E UNVERIFIED |
+| active 焦点=唯一任务 | `active_task_id` 只表示焦点；切焦点不取消 | IMPLEMENTED | 单元；浏览器 UNVERIFIED |
+| Redis 当记忆 | 未新增任务 Key | IMPLEMENTED（有意不做） | 静态 |
+
+### 23.2 当前调用链（V17 之后）
+
+```mermaid
+flowchart TD
+    HTTP["chat_stream HTTP"] --> Prep["_prepare_with_intent"]
+    Prep --> Task["TaskResolver + BusinessTaskService.apply"]
+    Task --> Hist["rebuild_task_history"]
+    Hist --> After["售后 resume 或 request"]
+    After --> Intent["resolve_chat_intent V15 开关"]
+    Intent --> Skill["prepare_chat_skill 按 task_id"]
+    Skill --> Capture["PreparedExecutionContext v17"]
+    Capture --> BG["后台独立 Session + AgentRun.task_version"]
+```
+
+### 23.3 本轮测试与阻塞
+
+- Copilot pytest：286 passed，17 skipped（含 `COPILOT_TEST_DATABASE_URL` 未配置时的 V17 PG 集成）。
+- Copilot 前端 vitest：91 passed；`tsc -b` 通过。
+- 未执行：Alembic upgrade、浏览器 E2E、真实模型/ERP/IAM、生产迁移。
+- 不得把 skipped Postgres 或 mock 单测计为生产验收。

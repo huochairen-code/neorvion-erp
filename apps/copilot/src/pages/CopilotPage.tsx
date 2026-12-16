@@ -5,7 +5,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { cancelChatRun, streamChat, subscribeChatRun } from '@/api/chat';
 import { discoverRunnableSkills } from '@/api/ecosystem';
-import { createConversation, getConversation } from '@/api/conversations';
+import { cancelConversationTask, createConversation, focusConversationTask, getConversation } from '@/api/conversations';
 import { listProposals } from '@/api/proposals';
 import { ChatComposer } from '@/components/ChatComposer';
 import { ChatEmptyState } from '@/components/ChatEmptyState';
@@ -36,7 +36,7 @@ import {
 } from '@/lib/runConnection';
 import { createStreamFrameQueue, shouldApplyStreamEvent, type StreamFrameQueue } from '@/lib/streamUi';
 import { useCopilotStore } from '@/store';
-import type { AgentRun, ConversationDetail, Evidence, IntentStatus, Message, SkillRunSummary, StreamEvent, ToolRun } from '@/types';
+import type { AgentRun, BusinessTask, ConversationDetail, Evidence, IntentStatus, Message, SkillRunSummary, StreamEvent, TaskCandidate, ToolRun } from '@/types';
 
 function requestId() {
   return crypto.randomUUID().replaceAll('-', '');
@@ -64,6 +64,9 @@ export function CopilotPage() {
   const [agentRun, setAgentRun] = useState<AgentRun | null>(null);
   const [skillRuns, setSkillRuns] = useState<SkillRunSummary[]>([]);
   const [intentStatus, setIntentStatus] = useState<IntentStatus | null>(null);
+  const [activeTask, setActiveTask] = useState<BusinessTask | null>(null);
+  const [taskAction, setTaskAction] = useState<'new' | 'continue' | 'cancel' | 'update' | undefined>();
+  const [explicitTaskId, setExplicitTaskId] = useState<number | undefined>();
   const [error, setError] = useState('');
   const [running, setRunning] = useState(false);
   const [skillMode, setSkillMode] = useState<'AUTO' | 'MANUAL' | 'NONE'>('NONE');
@@ -120,6 +123,9 @@ export function CopilotPage() {
     queryFn: ({ signal }) => getConversation(selected!, signal),
     enabled: selected != null,
   });
+  useEffect(() => {
+    setActiveTask(detail.data?.active_task ?? null);
+  }, [detail.data?.active_task, selected]);
   const proposals = useQuery({
     queryKey: ['tenant', tenantId, 'action-proposals', selected],
     queryFn: ({ signal }) => listProposals(signal, selected!),
@@ -413,7 +419,45 @@ export function CopilotPage() {
         agents: Array.isArray(data.agents) ? data.agents.map(String) : [],
         skills: Array.isArray(data.skills) ? data.skills.map(String) : [],
         mode: data.mode ? String(data.mode) : undefined,
+        relation: data.relation ? String(data.relation) : undefined,
+        business_task_id: data.business_task_id == null ? null : Number(data.business_task_id),
+        candidates: Array.isArray(data.candidates)
+          ? data.candidates.map((row) => ({
+              id: Number((row as TaskCandidate).id),
+              status: String((row as TaskCandidate).status ?? ''),
+              goal: String((row as TaskCandidate).goal ?? ''),
+              task_type: String((row as TaskCandidate).task_type ?? ''),
+              version: Number((row as TaskCandidate).version ?? 1),
+            }))
+          : undefined,
       });
+    }
+    if (item.event === 'task_resolved') {
+      setIntentStatus((value) => ({
+        ...(value ?? {}),
+        status_text: String(data.status_text ?? data.clarification ?? value?.status_text ?? ''),
+        relation: String(data.relation ?? ''),
+        business_task_id: data.business_task_id == null ? null : Number(data.business_task_id),
+        pending: String(data.relation ?? '') === 'AMBIGUOUS',
+        clarification: data.clarification ? String(data.clarification) : value?.clarification ?? null,
+        candidates: Array.isArray(data.candidates)
+          ? data.candidates.map((row) => ({
+              id: Number((row as TaskCandidate).id),
+              status: String((row as TaskCandidate).status ?? ''),
+              goal: String((row as TaskCandidate).goal ?? ''),
+              task_type: String((row as TaskCandidate).task_type ?? ''),
+              version: Number((row as TaskCandidate).version ?? 1),
+            }))
+          : value?.candidates,
+      }));
+      const taskId = data.business_task_id == null ? null : Number(data.business_task_id);
+      if (taskId) {
+        setActiveTask((current) =>
+          current && current.id === taskId
+            ? { ...current, version: Number(data.task_version ?? current.version) }
+            : current,
+        );
+      }
     }
     if (item.event === 'analysis_status') setAnalysisStatus(String(data.message ?? ''));
     if (item.event === 'agent_route')
@@ -515,7 +559,11 @@ export function CopilotPage() {
     }
   };
 
-  const send = async (retryText?: string, retryOfMessageId?: number) => {
+  const send = async (
+    retryText?: string,
+    retryOfMessageId?: number,
+    extras?: { businessTaskId?: number; taskAction?: 'new' | 'continue' | 'cancel' | 'update' },
+  ) => {
     const text = (retryText ?? input).trim();
     if (!text || running || sendInFlightRef.current) return;
     const guard = requestId();
@@ -585,7 +633,12 @@ export function CopilotPage() {
         skillMode,
         skillKey,
         retryOfMessageId: retrying ? retryOfMessageId : undefined,
+        businessTaskId: retrying ? undefined : extras?.businessTaskId ?? explicitTaskId,
+        taskAction: retrying ? undefined : extras?.taskAction ?? taskAction,
+        expectedTaskVersion: retrying ? undefined : activeTask?.version,
       });
+      setTaskAction(undefined);
+      setExplicitTaskId(undefined);
     } catch (cause) {
       if (!abort.signal.aborted) setError(cause instanceof Error ? cause.message : '生成失败');
       if (conversationId == null) {
@@ -630,8 +683,48 @@ export function CopilotPage() {
   return (
     <div className="relative flex h-full min-h-0 flex-col">
       {selected && detail.data?.title && visible.length > 0 ? (
-        <header className="flex h-12 shrink-0 items-center justify-center border-b border-[color:var(--nv-border)] bg-[color-mix(in_srgb,var(--nv-bg-container)_70%,transparent)] px-16 text-sm font-medium text-[color:var(--nv-text-primary)] backdrop-blur">
+        <header className="flex h-12 shrink-0 items-center justify-center gap-3 border-b border-[color:var(--nv-border)] bg-[color-mix(in_srgb,var(--nv-bg-container)_70%,transparent)] px-16 text-sm font-medium text-[color:var(--nv-text-primary)] backdrop-blur">
           <span className="truncate">{detail.data.title}</span>
+          {activeTask ? (
+            <span className="max-w-[40%] truncate rounded-full bg-[var(--nv-bg-selected)] px-2 py-0.5 text-[11px] font-normal text-[color:var(--nv-text-secondary)]">
+              {activeTask.status === 'WAITING_INPUT' ? '等待补充' : '当前任务'} · {activeTask.goal.slice(0, 24) || activeTask.task_type}
+            </span>
+          ) : null}
+          {(detail.data.tasks ?? []).length > 1 ? (
+            <select
+              className="max-w-[180px] rounded-lg border border-[color:var(--nv-border)] bg-transparent px-2 py-1 text-[11px] font-normal"
+              value={activeTask?.id ?? ''}
+              onChange={(event) => {
+                const taskId = Number(event.target.value);
+                if (!selected || !taskId) return;
+                void focusConversationTask(selected, taskId).then((task) => {
+                  setActiveTask(task);
+                  void query.invalidateQueries({ queryKey: ['tenant', tenantId, 'copilot-conversation', selected] });
+                });
+              }}
+            >
+              {(detail.data.tasks ?? []).map((task) => (
+                <option key={task.id} value={task.id}>
+                  {task.status} · {task.goal.slice(0, 20) || task.task_type}
+                </option>
+              ))}
+            </select>
+          ) : null}
+          {activeTask && (activeTask.status === 'WAITING_INPUT' || activeTask.status === 'ACTIVE') ? (
+            <button
+              type="button"
+              className="text-[11px] font-normal text-rose-500 hover:underline"
+              onClick={() => {
+                if (!selected) return;
+                void cancelConversationTask(selected, activeTask.id, activeTask.version).then((task) => {
+                  setActiveTask(task.status === 'CANCELLED' ? null : task);
+                  void query.invalidateQueries({ queryKey: ['tenant', tenantId, 'copilot-conversation', selected] });
+                });
+              }}
+            >
+              关闭任务
+            </button>
+          ) : null}
         </header>
       ) : null}
       <section
@@ -658,7 +751,9 @@ export function CopilotPage() {
                     ? { ...message, interrupt_reason: message.interrupt_reason ?? 'cancel_requested' }
                     : message
                 }
-                onCancelIntent={message.id < 0 && intentStatus?.pending ? () => void send('取消') : undefined}
+                onCancelIntent={message.id < 0 && intentStatus?.pending ? () => void send('取消', undefined, { taskAction: 'cancel' }) : undefined}
+                onSelectTask={(task) => void send(lastMessage || '继续这个任务', undefined, { businessTaskId: task.id, taskAction: 'continue' })}
+                onStartNewTask={() => void send(lastMessage, undefined, { taskAction: 'new' })}
                 onRetry={
                   canRetryMessage(message)
                     ? () => {

@@ -251,6 +251,12 @@ async def chat(
                         explicit_skill_key=payload.skill_key,
                         selector_adapter=workflow.adapter,
                         recent_messages=_history_dicts(turn.history),
+                        turn=turn,
+                        requested_task_id=payload.business_task_id,
+                        reply_to_message_id=payload.reply_to_message_id,
+                        task_action=payload.task_action,
+                        expected_task_version=payload.expected_task_version,
+                        retry_of_message_id=payload.retry_of_message_id,
                     )
                 except AppError as exc:
                     await service.fail_before_run(turn, exc.code)
@@ -271,6 +277,7 @@ async def chat(
                         request_id=turn.request_id,
                         skill=skill_session.public_data if isinstance(skill_session, PendingSkillPrompt) else None,
                         intent=_intent_payload_for_prompt(skill_session, intent_resolution),
+                        task=runtime.task_public or None,
                     )
                 )
             answer = ""
@@ -429,7 +436,25 @@ async def chat_stream(
                         explicit_skill_key=payload.skill_key,
                         selector_adapter=workflow.adapter,
                         recent_messages=_history_dicts(turn.history),
+                        turn=turn,
+                        requested_task_id=payload.business_task_id,
+                        reply_to_message_id=payload.reply_to_message_id,
+                        task_action=payload.task_action,
+                        expected_task_version=payload.expected_task_version,
+                        retry_of_message_id=payload.retry_of_message_id,
                     )
+                    if runtime.task_public:
+                        yield _sse(
+                            "task_resolved",
+                            runtime.task_public
+                            | {
+                                "request_id": turn.request_id,
+                                "conversation_id": turn.conversation_id,
+                                "message_id": turn.message_id,
+                                "business_task_id": runtime.business_task_id,
+                                "task_version": runtime.task_version,
+                            },
+                        )
                     if not await _preflight_active(service, turn, context):
                         from app.services.conversations import ConversationService
 
@@ -713,6 +738,12 @@ async def _prepare_with_intent(
     explicit_skill_key: str | None,
     selector_adapter,
     recent_messages: list[dict[str, str]],
+    turn=None,
+    requested_task_id: int | None = None,
+    reply_to_message_id: int | None = None,
+    task_action: str | None = None,
+    expected_task_version: int | None = None,
+    retry_of_message_id: int | None = None,
 ) -> tuple[PreparedSkill, IntentResolution | None]:
     from app.intent.flags import intent_mode
 
@@ -723,12 +754,113 @@ async def _prepare_with_intent(
     )
     from app.intent.after_sale import request_after_sale_time, resume_after_sale
 
-    if skill_mode != "MANUAL" and explicit_skill_key is None:
+    task_relation = None
+    business_task_id = None
+    task_row = None
+    allow_pending_resume = True
+    if conversation_id is not None and turn is not None:
+        from app.business_tasks.service import BusinessTaskService
+
+        task_service = BusinessTaskService(cast(AsyncSession, db), context)
+        task_resolution, task_row = await task_service.resolve_and_apply(
+            conversation_id=conversation_id,
+            text=text,
+            request_id=request_id,
+            user_message_id=turn.user_message_id,
+            assistant_message_id=turn.message_id,
+            retry_of_message_id=retry_of_message_id or turn.retry_of_message_id,
+            requested_task_id=requested_task_id,
+            reply_to_message_id=reply_to_message_id,
+            task_action=task_action,
+            expected_task_version=expected_task_version,
+            adapter=selector_adapter,
+        )
+        task_relation = task_resolution.relation
+        runtime.task_relation = task_relation
+        runtime.task_public = task_resolution.public_payload()
+        runtime.inherit_entity_refs = [item.as_dict() for item in task_resolution.inherit_entities]
+        if task_resolution.relation == "AMBIGUOUS":
+            await db.commit()
+            payload = task_resolution.public_payload() | {"pending": True, "status_text": "需要确认当前任务"}
+            return IntentClarification(
+                task_resolution.clarification or "请选择要继续的任务，或说明要开始新的查询。",
+                payload,
+            ), None
+        if task_resolution.relation == "CANCEL_TASK":
+            from app.skills.pending import PendingSkillService
+
+            if task_row is not None:
+                await PendingSkillService(cast(AsyncSession, db), context).cancel_active(
+                    conversation_id, request_id, business_task_id=task_row.id
+                )
+            await db.commit()
+            return IntentClarification(
+                task_resolution.clarification or "已取消该任务。",
+                task_resolution.public_payload() | {"pending": False, "status": "CANCELLED"},
+            ), None
+        from app.services.persistent_chat import PersistentChatService
+
+        if task_row is not None:
+            business_task_id = task_row.id
+            runtime.business_task_id = task_row.id
+            runtime.task_version = task_row.version
+            turn.business_task_id = task_row.id
+            turn.task_version = task_row.version
+            turn.legacy_unassigned = False
+            if task_resolution.inherit_entities:
+                runtime.confirmed_inputs = {
+                    **runtime.confirmed_inputs,
+                    **{item.kind: item.value for item in task_resolution.inherit_entities if item.trusted},
+                }
+                refs = "、".join(f"{item.kind}={item.value}" for item in task_resolution.inherit_entities if item.trusted)
+                if refs and not runtime.effective_task:
+                    runtime.effective_task = (
+                        f"{text}\n当前任务可继承的定位实体：{refs}。"
+                        "库存、金额和订单状态必须重新查询，不得使用历史工具结果；不得继承旧审批授权。"
+                    )
+            extra_ids = [item for item in task_resolution.source_message_ids if item]
+            await PersistentChatService(cast(AsyncSession, db), context, None).rebuild_task_history(  # type: ignore[arg-type]
+                turn, extra_message_ids=extra_ids
+            )
+        elif turn.retry_of_message_id and task_resolution.reason == "retry_legacy_unassigned":
+            turn.legacy_unassigned = True
+            await PersistentChatService(cast(AsyncSession, db), context, None).rebuild_task_history(turn)  # type: ignore[arg-type]
+        recent_messages = _history_dicts(turn.history)
+        allow_pending_resume = task_relation in {"CONTINUE_TASK", "SUPPLEMENT_INPUT", "UPDATE_TASK", "SWITCH_TASK"}
+        logger.info(
+            "task_resolved request_id=%s relation=%s task_id=%s reason=%s",
+            request_id, task_relation, business_task_id, task_resolution.reason,
+        )
+        await db.commit()
+
+    resume_after_sale_ok = (
+        skill_mode != "MANUAL"
+        and explicit_skill_key is None
+        and task_relation in {None, "CONTINUE_TASK", "SUPPLEMENT_INPUT", "UPDATE_TASK", "SWITCH_TASK"}
+    )
+    if resume_after_sale_ok:
         restored = await resume_after_sale(
             cast(AsyncSession, db), context, conversation_id, text, request_id, runtime,
         )
+        if restored is None and task_row is not None:
+            from app.intent.after_sale import resume_after_sale_from_task
+
+            restored = resume_after_sale_from_task(task_row, text, runtime)
         if restored is not None:
             return restored, None
+        if runtime.confirmed_inputs.get("start_date") and runtime.business_task_id is not None:
+            from app.business_tasks.service import BusinessTaskService
+            from app.models.business_task import BusinessTask
+
+            ready = await db.get(BusinessTask, runtime.business_task_id)
+            if ready is not None and ready.tenant_id == context.tenant_id and ready.user_id == context.user_id:
+                await BusinessTaskService(cast(AsyncSession, db), context).mark_ready(
+                    ready, confirmed=dict(runtime.confirmed_inputs)
+                )
+                runtime.task_version = ready.version
+                if turn is not None:
+                    turn.task_version = ready.version
+                await db.commit()
         text = runtime.effective_task or text
     resolution = await resolve_chat_intent(
         db=cast(AsyncSession, db),
@@ -743,12 +875,23 @@ async def _prepare_with_intent(
         explicit_skill_key=explicit_skill_key,
     )
     apply_resolution_to_runtime(runtime, resolution)
-    if skill_mode != "MANUAL" and explicit_skill_key is None:
+    after_sale_request_ok = skill_mode != "MANUAL" and explicit_skill_key is None and task_relation in {None, "NEW_TASK"}
+    if after_sale_request_ok:
         required = await request_after_sale_time(
             cast(AsyncSession, db), context, conversation_id, message_id,
             text, request_id, runtime,
         )
         if required is not None:
+            if conversation_id is not None and runtime.business_task_id is not None:
+                from app.business_tasks.service import BusinessTaskService
+                from app.models.business_task import BusinessTask
+
+                task_row = await db.get(BusinessTask, runtime.business_task_id)
+                if task_row is not None:
+                    await BusinessTaskService(cast(AsyncSession, db), context).mark_waiting(
+                        task_row, missing=list(required.public_data.get("missing_slots") or ["start_date", "end_date"])
+                    )
+                    await db.commit()
             return required, resolution
     from app.intent.query import describe_query
 
@@ -756,7 +899,9 @@ async def _prepare_with_intent(
         if conversation_id is not None:
             from app.skills.pending import PendingSkillService
 
-            await PendingSkillService(cast(AsyncSession, db), context).cancel_active(conversation_id, request_id)
+            await PendingSkillService(cast(AsyncSession, db), context).cancel_active(
+                conversation_id, request_id, business_task_id=runtime.business_task_id
+            )
         return IntentClarification("好的，已停止这项查询。", {"status": "CANCELLED_QUERY", "status_text": "查询已取消", "pending": False}), resolution
     if should_clarify_without_run(resolution):
         return clarification_response(resolution), resolution
@@ -772,6 +917,8 @@ async def _prepare_with_intent(
         explicit_skill_key=explicit_skill_key,
         selector_adapter=selector_adapter,
         intent_resolution=resolution,
+        business_task_id=runtime.business_task_id,
+        allow_pending_resume=allow_pending_resume,
     )
     if skill_session is None:
         from app.agents.registry import build_agent_registry
@@ -791,4 +938,17 @@ async def _prepare_with_intent(
                     "当前已授权的查询工具无法完成全量金额排名；请联系管理员配置对应的只读能力。",
                     {"status": "CAPABILITY_UNAVAILABLE", "status_text": "缺少可用的全量排名查询能力", "pending": False, "required_tool": required},
                 ), resolution
+    if isinstance(skill_session, PendingSkillPrompt) and runtime.business_task_id is not None:
+        from app.business_tasks.service import BusinessTaskService
+        from app.models.business_task import BusinessTask
+
+        waiting = await db.get(BusinessTask, runtime.business_task_id)
+        if waiting is not None and waiting.tenant_id == context.tenant_id and waiting.user_id == context.user_id:
+            await BusinessTaskService(cast(AsyncSession, db), context).mark_waiting(
+                waiting, missing=list(skill_session.public_data.get("missing_fields") or [])
+            )
+            runtime.task_version = waiting.version
+            if turn is not None:
+                turn.task_version = waiting.version
+            await db.commit()
     return skill_session, resolution

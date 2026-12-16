@@ -61,7 +61,7 @@ class FakeRepo:
         self.events = []
         self.finished = []
 
-    async def begin_agent_run(self, conversation_id, message_id, request_id):
+    async def begin_agent_run(self, conversation_id, message_id, request_id, **_kwargs):
         return SimpleNamespace(id=91)
 
     async def get_owned_message(self, conversation_id, message_id):

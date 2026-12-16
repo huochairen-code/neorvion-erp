@@ -12,6 +12,8 @@ from app.knowledge.client import get_knowledge_client
 from app.schemas.chat import ChatRequest
 from app.schemas.common import ApiResponse, ok
 from app.schemas.conversation import (
+    BusinessTaskFocusIn,
+    BusinessTaskOut,
     ConversationCreate,
     ConversationDetailOut,
     ConversationListOut,
@@ -155,6 +157,42 @@ async def cancel_conversation_message(
     return ok(await ConversationService(cast(AsyncSession, db), context).cancel_message(conversation_id, message_id))
 
 
+@router.post("/{conversation_id}/tasks/{task_id}/focus", summary="切换当前焦点任务，不取消旧任务")
+async def focus_conversation_task(
+    conversation_id: int,
+    task_id: int,
+    context: CopilotContext,
+    db: DbSession,
+):
+    from app.business_tasks.service import BusinessTaskService
+
+    service = BusinessTaskService(cast(AsyncSession, db), context)
+    task = await service.focus(conversation_id, task_id)
+    await db.commit()
+    return ok(BusinessTaskOut.model_validate(task, from_attributes=True))
+
+
+@router.post("/{conversation_id}/tasks/{task_id}/cancel", summary="取消等待中的业务任务，不撤销已发生的 ERP 操作")
+async def cancel_conversation_task(
+    conversation_id: int,
+    task_id: int,
+    context: CopilotContext,
+    db: DbSession,
+    payload: BusinessTaskFocusIn | None = None,
+):
+    from app.business_tasks.service import BusinessTaskService
+    from app.skills.pending import PendingSkillService
+
+    service = BusinessTaskService(cast(AsyncSession, db), context)
+    expected = payload.expected_version if payload is not None else None
+    task = await service.cancel(conversation_id, task_id, expected)
+    await PendingSkillService(cast(AsyncSession, db), context).cancel_active(
+        conversation_id, f"task-cancel-{task.id}", business_task_id=task.id
+    )
+    await db.commit()
+    return ok(BusinessTaskOut.model_validate(task, from_attributes=True))
+
+
 @router.post("/{conversation_id}/messages", summary="发送消息（SSE）")
 async def send_conversation_message(
     conversation_id: int,
@@ -172,6 +210,10 @@ async def send_conversation_message(
             skill_mode=payload.skill_mode,
             skill_key=payload.skill_key,
             retry_of_message_id=payload.retry_of_message_id,
+            business_task_id=payload.business_task_id,
+            reply_to_message_id=payload.reply_to_message_id,
+            task_action=payload.task_action,
+            expected_task_version=payload.expected_task_version,
         ),
         request,
         context,

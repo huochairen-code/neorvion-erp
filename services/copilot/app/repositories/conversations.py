@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import func, select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -94,8 +94,15 @@ class ConversationRepository:
         *,
         before_id: int | None = None,
         limit: int = 80,
+        business_task_id: int | None = None,
+        extra_message_ids: list[int] | None = None,
+        legacy_unassigned: bool = False,
     ) -> list[Message]:
-        """有界历史窗口。调用方负责补齐 turn，不能在 SQL 里拆开 tool 协议。"""
+        """有界历史窗口。调用方负责补齐 turn，不能在 SQL 里拆开 tool 协议。
+
+        business_task_id 只纳入该任务消息；extra_message_ids 用于显式跨任务引用。
+        legacy_unassigned 仅用于重试无归属历史，不把其他任务参数混入。
+        """
         filters = [
             Message.tenant_id == self.tenant_id,
             Message.user_id == self.user_id,
@@ -104,6 +111,16 @@ class ConversationRepository:
         ]
         if before_id is not None:
             filters.append(Message.id < before_id)
+        extra = [item for item in (extra_message_ids or []) if item]
+        if legacy_unassigned:
+            filters.append(Message.business_task_id.is_(None))
+        elif business_task_id is not None:
+            if extra:
+                filters.append(
+                    or_(Message.business_task_id == business_task_id, Message.id.in_(extra))
+                )
+            else:
+                filters.append(Message.business_task_id == business_task_id)
         rows = list(
             (
                 await self.session.scalars(
@@ -116,20 +133,23 @@ class ConversationRepository:
         )
         rows.reverse()
         if rows and rows[0].role != "user":
-            extra = await self.session.scalar(
-                select(Message)
-                .where(
-                    Message.tenant_id == self.tenant_id,
-                    Message.user_id == self.user_id,
-                    Message.conversation_id == conversation_id,
-                    Message.status == MessageStatus.COMPLETED.value,
-                    Message.role == "user",
-                    Message.id < rows[0].id,
-                )
-                .order_by(Message.id.desc())
+            lead_filters = [
+                Message.tenant_id == self.tenant_id,
+                Message.user_id == self.user_id,
+                Message.conversation_id == conversation_id,
+                Message.status == MessageStatus.COMPLETED.value,
+                Message.role == "user",
+                Message.id < rows[0].id,
+            ]
+            if legacy_unassigned:
+                lead_filters.append(Message.business_task_id.is_(None))
+            elif business_task_id is not None:
+                lead_filters.append(Message.business_task_id == business_task_id)
+            lead = await self.session.scalar(
+                select(Message).where(*lead_filters).order_by(Message.id.desc())
             )
-            if extra is not None:
-                rows = [extra, *rows]
+            if lead is not None:
+                rows = [lead, *rows]
         return rows
 
     async def tool_runs(self, conversation_id: int) -> list[ToolRun]:
@@ -226,7 +246,13 @@ class ConversationRepository:
         )
 
     async def begin_agent_run(
-        self, conversation_id: int, message_id: int, request_id: str
+        self,
+        conversation_id: int,
+        message_id: int,
+        request_id: str,
+        *,
+        business_task_id: int | None = None,
+        task_version: int | None = None,
     ) -> AgentRun:
         now = datetime.now(UTC)
         from app.services.chat_run import WORKER_INSTANCE_ID
@@ -236,6 +262,8 @@ class ConversationRepository:
             user_id=self.user_id,
             conversation_id=conversation_id,
             message_id=message_id,
+            business_task_id=business_task_id,
+            task_version=task_version,
             request_id=request_id,
             graph_type="PENDING",
             status="RUNNING",

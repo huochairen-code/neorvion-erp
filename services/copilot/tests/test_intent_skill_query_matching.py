@@ -234,10 +234,10 @@ async def test_pending_business_order_number_uses_authorized_lookup_not_numeric_
         return httpx.Response(200, json={"code": 0, "data": {"items": [{"id": 123, "order_no": "SO2026000004"}], "total": 1, "page": 1, "page_size": 2, "has_more": False}})
 
     erp = ErpApiClient(base_url="https://erp.test", connect_timeout=1, read_timeout=1, transport=httpx.MockTransport(handler))
-    async def needs(self, conversation_id, request_id):
+    async def needs(self, conversation_id, request_id, **_kwargs):
         return True
 
-    async def resume(self, conversation_id, task, request_id, *, verified_order_id=None):
+    async def resume(self, conversation_id, task, request_id, *, verified_order_id=None, **_kwargs):
         assert verified_order_id == 123
         return PendingSkillPrompt("继续执行", {"status": "READY"})
 
@@ -470,6 +470,28 @@ def test_existing_pending_auto_chat_entry_switches_to_rank(
     )
 
     class Session:
+        def __init__(self):
+            self._conversation = SimpleNamespace(id=12, tenant_id=7, user_id=11, active_task_id=None)
+
+        async def get(self, model, ident):
+            if getattr(model, "__tablename__", "") == "copilot_conversations":
+                self._conversation.id = ident
+                return self._conversation
+            return getattr(self, "_task", None)
+
+        def add(self, item):
+            if getattr(item, "id", None) is None:
+                item.id = 101
+            if getattr(item, "version", None) is None:
+                item.version = 1
+            self._task = item
+
+        async def flush(self):
+            pass
+
+        async def scalars(self, _statement):
+            return SimpleNamespace(all=lambda: [])
+
         async def scalar(self, _statement):
             if "copilot_intent_contexts" in str(_statement):
                 return None
@@ -479,7 +501,10 @@ def test_existing_pending_auto_chat_entry_switches_to_rank(
             pass
 
         async def execute(self, _statement):
-            return SimpleNamespace(rowcount=0)
+            return SimpleNamespace(rowcount=1)
+
+        async def refresh(self, _item):
+            pass
 
         async def close(self):
             pass
@@ -544,7 +569,7 @@ def test_existing_pending_auto_chat_entry_switches_to_rank(
         assert "已过期" not in response.text
         assert "请补充销售订单主键" not in response.text
         assert "SO2026000001" in response.text
-    expected = {"NONE": "COLLECTING_INPUT", "ACTIVE": "CANCELLED", "EXPIRED": "EXPIRED"}
+    expected = {"NONE": "COLLECTING_INPUT", "ACTIVE": "COLLECTING_INPUT", "EXPIRED": "COLLECTING_INPUT"}
     assert row.status == expected[pending_status]
     assert tool_calls == ["total_amount"] * repeats
     assert adapter.calls == 2 * repeats
@@ -570,6 +595,28 @@ def test_actual_review_request_still_collects_order_id_at_chat_entry(
     entry = SkillCatalogEntry(3, 19, "sales-order-review", "销售订单审查", "订单审查", 2, {})
 
     class EmptySession:
+        def __init__(self):
+            self._conversation = SimpleNamespace(id=12, tenant_id=7, user_id=11, active_task_id=None)
+
+        async def get(self, model, ident):
+            if getattr(model, "__tablename__", "") == "copilot_conversations":
+                self._conversation.id = ident
+                return self._conversation
+            return getattr(self, "_task", None)
+
+        def add(self, item):
+            if getattr(item, "id", None) is None:
+                item.id = 101
+            if getattr(item, "version", None) is None:
+                item.version = 1
+            self._task = item
+
+        async def flush(self):
+            pass
+
+        async def scalars(self, _statement):
+            return SimpleNamespace(all=lambda: [])
+
         async def scalar(self, _statement):
             return None
 
@@ -577,7 +624,10 @@ def test_actual_review_request_still_collects_order_id_at_chat_entry(
             pass
 
         async def execute(self, _statement):
-            return SimpleNamespace(rowcount=0)
+            return SimpleNamespace(rowcount=1)
+
+        async def refresh(self, _item):
+            pass
 
         async def close(self):
             pass
@@ -610,7 +660,7 @@ def test_actual_review_request_still_collects_order_id_at_chat_entry(
             }, "required": ["order_id"]},
         ))
 
-    async def create(self, conversation_id, entry, values, missing, clarification, request_id, selection_snapshot):
+    async def create(self, conversation_id, entry, values, missing, clarification, request_id, selection_snapshot, business_task_id=None):
         assert missing == ("order_id",)
         return PendingSkillPrompt(clarification, {"pending_id": 41, "missing_fields": list(missing)})
 

@@ -3,6 +3,26 @@ export interface Evidence {citation_id:string;source_type:'ERP'|'KNOWLEDGE';reso
 export interface AgentTaskRun {agent_name:string;task_id:string;status:string;duration_ms:number|null;model_calls:number;tool_calls:number;evidence_count:number;error_code:number|null}
 export interface AgentRun {id:number|string;graph_type:string;status:string;route_reason:string|null;total_duration_ms:number|null;tasks:AgentTaskRun[]}
 export interface SkillRunSummary {id:number;skill_id:number;skill_key:string;skill_name:string;skill_version:number;status:string;selection_method:string|null;selection_reason?:string|null;plan_id?:number|null;plan_step_key?:string|null;missing_fields?:string[];loaded_resources:string[];safe_error:string|null}
+export interface BusinessTask {
+  id: number
+  status: string
+  goal: string
+  task_type: string
+  version: number
+  missing_params?: string[]
+  confirmed_params?: Record<string, unknown>
+  entity_refs?: Array<Record<string, unknown>>
+  expires_at?: string | null
+  created_at: string
+  updated_at: string
+}
+export interface TaskCandidate {
+  id: number
+  status: string
+  goal: string
+  task_type: string
+  version: number
+}
 export interface IntentStatus {
   resolution_id?: string
   status_text?: string
@@ -15,6 +35,9 @@ export interface IntentStatus {
   agents?: string[]
   skills?: string[]
   mode?: string
+  relation?: string
+  business_task_id?: number | null
+  candidates?: TaskCandidate[]
 }
 export type ConnectionState = 'CONNECTING' | 'CONNECTED' | 'RECONNECTING' | 'RECONNECT_FAILED' | 'DISCONNECTED' | 'WAITING_TOO_LONG'
 export interface Message {
@@ -24,6 +47,7 @@ export interface Message {
   status: string
   request_id: string
   retry_of_message_id?: number | null
+  business_task_id?: number | null
   created_at: string
   updated_at: string
   tool_runs: ToolRun[]
@@ -45,8 +69,12 @@ export interface Message {
   connection_attempt?: number
   connection_max_attempts?: number
 }
-export interface Conversation {id:number;title:string;status:string;created_at:string;updated_at:string}
-export interface ConversationDetail extends Conversation {messages:Message[]}
+export interface Conversation {id:number;title:string;status:string;created_at:string;updated_at:string;active_task_id?:number|null}
+export interface ConversationDetail extends Conversation {
+  messages: Message[]
+  tasks?: BusinessTask[]
+  active_task?: BusinessTask | null
+}
 export interface ConversationList {items:Conversation[];total:number;page:number;page_size:number}
 export interface StreamEvent {event:string;data:Record<string,unknown>}
 export type ActionType = 'PURCHASE_ORDER_CREATE'|'SALES_ORDER_CREATE'|'INVENTORY_TRANSFER_CREATE';

@@ -49,14 +49,22 @@ class PendingSkillService:
         self.context = context
         self.collector = SkillInputCollector()
 
-    async def needs_order_id(self, conversation_id: int, request_id: str) -> bool:
-        """只读检查当前用户会话的 Pending，避免普通订单号查询发生额外 ERP 调用。"""
-        row = await self.session.scalar(select(PendingSkillInvocation).where(
+    def _collecting(self, conversation_id: int, business_task_id: int | None = None):
+        filters = [
             PendingSkillInvocation.tenant_id == self.context.tenant_id,
             PendingSkillInvocation.user_id == self.context.user_id,
             PendingSkillInvocation.conversation_id == conversation_id,
             PendingSkillInvocation.status == "COLLECTING_INPUT",
-        ))
+        ]
+        if business_task_id is not None:
+            filters.append(PendingSkillInvocation.business_task_id == business_task_id)
+        return select(PendingSkillInvocation).where(*filters)
+
+    async def needs_order_id(
+        self, conversation_id: int, request_id: str, *, business_task_id: int | None = None
+    ) -> bool:
+        """只读检查当前任务的 Pending，避免普通订单号查询发生额外 ERP 调用。"""
+        row = await self.session.scalar(self._collecting(conversation_id, business_task_id))
         return bool(row and row.last_client_request_id != request_id[:64] and "order_id" in row.missing_fields
                     and row.expires_at > datetime.now(UTC) and await self._has_completed_prompt(row))
 
@@ -104,18 +112,11 @@ class PendingSkillService:
             row.status = "CANCELLED"
             await self.session.commit()
 
-    async def cancel_active(self, conversation_id: int, request_id: str) -> bool:
-        """NONE/MANUAL 新任务可显式终止旧参数收集，避免把无关消息套入旧 Skill。"""
-        row = await self.session.scalar(
-            select(PendingSkillInvocation)
-            .where(
-                PendingSkillInvocation.tenant_id == self.context.tenant_id,
-                PendingSkillInvocation.user_id == self.context.user_id,
-                PendingSkillInvocation.conversation_id == conversation_id,
-                PendingSkillInvocation.status == "COLLECTING_INPUT",
-            )
-            .with_for_update()
-        )
+    async def cancel_active(
+        self, conversation_id: int, request_id: str, *, business_task_id: int | None = None
+    ) -> bool:
+        """仅取消指定业务 Task 的参数收集；切焦点不得调用此方法去杀旧任务。"""
+        row = await self.session.scalar(self._collecting(conversation_id, business_task_id).with_for_update())
         if row is None:
             return False
         row.status = "CANCELLED"
@@ -124,18 +125,15 @@ class PendingSkillService:
         return True
 
     async def resume(
-        self, conversation_id: int, task: str, request_id: str, *, verified_order_id: int | None = None
+        self,
+        conversation_id: int,
+        task: str,
+        request_id: str,
+        *,
+        verified_order_id: int | None = None,
+        business_task_id: int | None = None,
     ) -> ResumedSkillInput | ResumedSkillPlan | PendingSkillPrompt | None:
-        row = await self.session.scalar(
-            select(PendingSkillInvocation)
-            .where(
-                PendingSkillInvocation.tenant_id == self.context.tenant_id,
-                PendingSkillInvocation.user_id == self.context.user_id,
-                PendingSkillInvocation.conversation_id == conversation_id,
-                PendingSkillInvocation.status == "COLLECTING_INPUT",
-            )
-            .with_for_update()
-        )
+        row = await self.session.scalar(self._collecting(conversation_id, business_task_id).with_for_update())
         if row is None:
             return None
         if not await self._has_completed_prompt(row):
@@ -241,6 +239,7 @@ class PendingSkillService:
         missing: dict[str, tuple[str, ...]],
         request_id: str,
         selection_snapshot: dict[str, Any],
+        business_task_id: int | None = None,
     ) -> PendingSkillPrompt:
         first = entries[0]
         labels = [f"{key}.{field}" for key, fields in missing.items() for field in fields]
@@ -250,6 +249,7 @@ class PendingSkillService:
             tenant_id=self.context.tenant_id,
             user_id=self.context.user_id,
             conversation_id=conversation_id,
+            business_task_id=business_task_id,
             skill_id=first.skill_id,
             skill_version_id=first.version_id,
             status="COLLECTING_INPUT",
@@ -355,12 +355,14 @@ class PendingSkillService:
         clarification: str,
         request_id: str,
         selection_snapshot: dict[str, Any],
+        business_task_id: int | None = None,
     ) -> PendingSkillPrompt:
         now = datetime.now(UTC)
         row = PendingSkillInvocation(
             tenant_id=self.context.tenant_id,
             user_id=self.context.user_id,
             conversation_id=conversation_id,
+            business_task_id=business_task_id,
             skill_id=entry.skill_id,
             skill_version_id=entry.version_id,
             status="COLLECTING_INPUT",
@@ -384,4 +386,5 @@ class PendingSkillService:
             "status": row.status,
             "missing_fields": list(row.missing_fields),
             "expires_at": row.expires_at.isoformat(),
+            "business_task_id": getattr(row, "business_task_id", None),
         }

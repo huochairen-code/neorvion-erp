@@ -29,6 +29,11 @@ class PersistentTurn:
     existing_running: bool = False
     history_cutoff_message_id: int | None = None
     client_request_id: str = ""
+    user_message_id: int | None = None
+    business_task_id: int | None = None
+    task_version: int | None = None
+    retry_of_message_id: int | None = None
+    legacy_unassigned: bool = False
 
 
 class PersistentChatService:
@@ -36,6 +41,7 @@ class PersistentChatService:
         self, session: AsyncSession, context: TenantContext, workflow: MultiAgentWorkflow
     ) -> None:
         self.session = session
+        self.context = context
         self.repo = ConversationRepository(session, context.tenant_id, context.user_id)
         self.workflow = workflow
 
@@ -64,6 +70,7 @@ class PersistentChatService:
                         [],
                         existing_running=True,
                         client_request_id=client_request_id,
+                        business_task_id=duplicate.business_task_id,
                     )
                 if duplicate.status != MessageStatus.COMPLETED.value:
                     raise AppError(
@@ -78,19 +85,22 @@ class PersistentChatService:
                     [],
                     duplicate.content,
                     client_request_id=client_request_id,
+                    business_task_id=duplicate.business_task_id,
                 )
             if await self.repo.running_message(conversation_id) is not None:
                 raise AppError("该会话已有生成任务", code=40980, status_code=409)
             cutoff: int | None = None
+            user_message_id: int | None = None
             if retry_of_message_id is not None:
-                history, assistant, cutoff = await self._prepare_retry(
+                history, assistant, cutoff, user_message_id = await self._prepare_retry(
                     conversation_id, content, client_request_id, request_id, retry_of_message_id
                 )
             else:
                 history = await self._history_for_prompt(conversation_id)
-                _, assistant = await self.repo.begin_turn(
+                user, assistant = await self.repo.begin_turn(
                     conversation_id, content, client_request_id, request_id
                 )
+                user_message_id = user.id
                 history.append({"role": "user", "content": content})
             conversation.updated_at = __import__("datetime").datetime.now(
                 __import__("datetime").UTC
@@ -111,6 +121,8 @@ class PersistentChatService:
             history,
             history_cutoff_message_id=cutoff,
             client_request_id=client_request_id,
+            user_message_id=user_message_id,
+            retry_of_message_id=retry_of_message_id,
         )
 
     async def _prepare_retry(
@@ -120,7 +132,7 @@ class PersistentChatService:
         client_request_id: str,
         request_id: str,
         retry_of_message_id: int,
-    ) -> tuple[list[ModelMessage], object, int]:
+        ) -> tuple[list[ModelMessage], object, int, int]:
         from sqlalchemy import select
 
         from app.models.conversation import ToolRun
@@ -162,13 +174,18 @@ class PersistentChatService:
         question = user.content
         if content.strip() != question.strip():
             raise AppError("重新发送必须使用原始用户消息", code=40984, status_code=409)
-        history = await self._history_for_prompt(conversation_id, before_id=source.id)
+        history = await self._history_for_prompt(
+            conversation_id,
+            before_id=source.id,
+            business_task_id=user.business_task_id,
+            legacy_unassigned=user.business_task_id is None,
+        )
         if not history or history[-1].get("role") != "user" or history[-1].get("content") != question:
             history.append({"role": "user", "content": question})
         assistant = await self.repo.begin_retry_assistant(
             conversation_id, client_request_id, request_id, retry_of_message_id
         )
-        return history, assistant, source.id
+        return history, assistant, source.id, user.id
 
     async def fail_before_run(self, turn: PersistentTurn, code: int) -> None:
         """预检或后台启动失败时收敛助手占位；若 AgentRun 已创建则一并结束，避免永久 RUNNING。"""
@@ -222,15 +239,46 @@ class PersistentChatService:
         return message.status == MessageStatus.RUNNING.value
 
     async def _history_for_prompt(
-        self, conversation_id: int, *, before_id: int | None = None
+        self,
+        conversation_id: int,
+        *,
+        before_id: int | None = None,
+        business_task_id: int | None = None,
+        extra_message_ids: list[int] | None = None,
+        legacy_unassigned: bool = False,
     ) -> list[ModelMessage]:
-        rows = await self.repo.recent_completed_messages(conversation_id, before_id=before_id)
+        rows = await self.repo.recent_completed_messages(
+            conversation_id,
+            before_id=before_id,
+            business_task_id=business_task_id,
+            extra_message_ids=extra_message_ids,
+            legacy_unassigned=legacy_unassigned,
+        )
         knowledge_ids = {
             item.message_id
             for item in await self.repo.evidences(conversation_id)
             if item.source_type == "KNOWLEDGE" and (before_id is None or item.message_id < before_id)
         }
         return self._build_history(rows, knowledge_message_ids=knowledge_ids)
+
+    async def rebuild_task_history(self, turn: PersistentTurn, extra_message_ids: list[int] | None = None) -> None:
+        """任务确定后再按选定 Task 过滤执行历史；当前用户句始终保留。"""
+        history = await self._history_for_prompt(
+            turn.conversation_id,
+            before_id=turn.history_cutoff_message_id,
+            business_task_id=turn.business_task_id,
+            extra_message_ids=extra_message_ids,
+            legacy_unassigned=turn.legacy_unassigned,
+        )
+        if turn.user_message_id is not None:
+            user = await self.repo.get_owned_message(turn.conversation_id, turn.user_message_id)
+            if user is not None and (
+                not history
+                or history[-1].get("role") != "user"
+                or history[-1].get("content") != user.content
+            ):
+                history.append({"role": "user", "content": user.content})
+        turn.history = history
 
     @staticmethod
     def _build_history(rows, *, knowledge_message_ids: set[int] | None = None) -> list[ModelMessage]:
@@ -276,7 +324,11 @@ class PersistentChatService:
         runtime.protocol_messages = []
         runtime.disconnected = disconnected
         agent_run = await self.repo.begin_agent_run(
-            turn.conversation_id, turn.message_id, turn.request_id
+            turn.conversation_id,
+            turn.message_id,
+            turn.request_id,
+            business_task_id=turn.business_task_id,
+            task_version=turn.task_version,
         )
         await self.session.commit()
         runtime.agent_run_id = agent_run.id
@@ -418,6 +470,7 @@ class PersistentChatService:
                 status="DEGRADED" if data.get("degraded") else "SUCCEEDED",
                 usage=raw_usage if isinstance(raw_usage, dict) else None,
             )
+            await self._remember_task_run(turn, agent_run_id)
             await self.session.commit()
             if skill_session is not None:
                 yield {
@@ -428,6 +481,22 @@ class PersistentChatService:
                 }
                 yield {"event": "message", "data": self._ids(turn) | {"delta": str(data.get("answer") or "")}}
         yield {"event": name, "data": enriched}
+
+    async def _remember_task_run(self, turn: PersistentTurn, agent_run_id: int) -> None:
+        """Run 完成后只记录引用。版本已变则忽略，避免迟到结果覆盖新任务状态。"""
+        if turn.business_task_id is None or turn.task_version is None:
+            return
+        from app.business_tasks.service import BusinessTaskService
+        from app.models.business_task import BusinessTask
+
+        task = await self.session.get(BusinessTask, turn.business_task_id)
+        if task is None or task.tenant_id != self.context.tenant_id or task.user_id != self.context.user_id:
+            return
+        if task.conversation_id != turn.conversation_id:
+            return
+        await BusinessTaskService(self.session, self.context).remember_run(
+            task, agent_run_id, turn.task_version
+        )
 
     @staticmethod
     def _ids(turn: PersistentTurn) -> dict:

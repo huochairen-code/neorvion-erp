@@ -38,6 +38,25 @@ class ChatRequest(BaseModel):
         gt=0,
         description="对已终止助手消息发起新执行尝试，关联原用户消息且不重复插入",
     )
+    business_task_id: int | None = Field(
+        default=None,
+        gt=0,
+        description="显式引用的业务 Task；服务端校验归属，不信任客户端 ID",
+    )
+    reply_to_message_id: int | None = Field(
+        default=None,
+        gt=0,
+        description="回复的历史消息；用于跨任务引用，不自动继承审批授权",
+    )
+    task_action: Literal["new", "continue", "cancel", "update"] | None = Field(
+        default=None,
+        description="显式任务动作；缺省由 TaskResolver 判定。旧客户端可省略",
+    )
+    expected_task_version: int | None = Field(
+        default=None,
+        ge=1,
+        description="客户端已知的任务版本，用于拒绝迟到覆盖",
+    )
 
     @model_validator(mode="after")
     def validate_context(self) -> "ChatRequest":
@@ -91,3 +110,4 @@ class ChatResponse(BaseModel):
     request_id: str | None = None
     skill: dict | None = Field(default=None, description="自动选择的 Skill 与运行标识；未选择时为空")
     intent: dict | None = Field(default=None, description="意图识别摘要；未启用或未识别时为空")
+    task: dict | None = Field(default=None, description="本轮业务 Task 判定；无会话模式为空")

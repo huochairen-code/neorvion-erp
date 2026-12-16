@@ -72,6 +72,9 @@ async def resume_after_sale(
     row = await store.load(conversation_id)
     if row is None or row.intent_key != _KEY:
         return None
+    current_task = getattr(runtime, "business_task_id", None)
+    if current_task is not None and row.business_task_id not in {None, current_task}:
+        return None
     supplement = SkillInputCollector.is_date_supplement(text)
     if row.status != "COLLECTING":
         if row.status == "EXPIRED" and supplement:
@@ -124,6 +127,39 @@ async def resume_after_sale(
     return None
 
 
+def resume_after_sale_from_task(task, text: str, runtime: AgentRuntime) -> IntentClarification | None:
+    """IntentContext 仍是会话级投影。切回售后任务时，以 Task.missing_params 为权威补参。"""
+    if task is None or not str(getattr(task, "task_type", "")).startswith("after_sale"):
+        return None
+    missing = list(getattr(task, "missing_params", None) or [])
+    if not any(item.rsplit(".", 1)[-1] in {"start_date", "end_date"} for item in missing):
+        return None
+    if getattr(task, "status", None) not in {"WAITING_INPUT", "ACTIVE", "SUSPENDED"}:
+        return None
+    if not SkillInputCollector.is_date_supplement(text):
+        return None
+    period = parse_business_range(text, SkillInputCollector.business_today())
+    if period is None:
+        return IntentClarification(
+            _PROMPT,
+            {
+                "status": "COLLECTING",
+                "pending": True,
+                "missing_slots": ["start_date", "end_date"],
+                "status_text": "等待补充售后申请时间范围",
+            },
+        )
+    origin = str(getattr(task, "goal", "") or text)
+    runtime.effective_task = _effective_task(f"{origin}\n用户本次补充：{text}", period)
+    runtime.confirmed_inputs = {
+        "start_date": period[0].isoformat(),
+        "end_date": period[1].isoformat(),
+    }
+    origin_id = getattr(task, "origin_message_id", None)
+    runtime.source_message_ids = [origin_id] if origin_id else []
+    return None
+
+
 async def request_after_sale_time(
     db: AsyncSession, context: TenantContext, conversation_id: int | None,
     message_id: int | None, text: str, request_id: str, runtime: AgentRuntime,
@@ -148,6 +184,7 @@ async def request_after_sale_time(
         db.add(row)
     row.status = "COLLECTING"
     row.intent_key = _KEY
+    row.business_task_id = getattr(runtime, "business_task_id", None)
     row.collected_slots = {}
     row.missing_slots = ["start_date", "end_date"]
     row.entities = []  # 仅清理旧任务的实体快照；会话消息与审计记录继续保留

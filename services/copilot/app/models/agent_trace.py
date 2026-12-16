@@ -9,6 +9,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKeyConstraint,
     Index,
+    Integer,
     String,
     Text,
     UniqueConstraint,
@@ -42,7 +43,24 @@ class AgentRun(TenantMixin, Base):
             name="fk_copilot_agent_runs_message",
         ),
         UniqueConstraint("tenant_id", "message_id", name="uq_copilot_agent_run_message"),
+        ForeignKeyConstraint(
+            ["tenant_id", "user_id", "conversation_id", "business_task_id"],
+            [
+                "copilot_business_tasks.tenant_id",
+                "copilot_business_tasks.user_id",
+                "copilot_business_tasks.conversation_id",
+                "copilot_business_tasks.id",
+            ],
+            ondelete="RESTRICT",
+            name="fk_copilot_agent_runs_business_task",
+        ),
         Index("ix_copilot_agent_runs_owner_started", "tenant_id", "user_id", "started_at"),
+        Index(
+            "ix_copilot_agent_runs_business_task",
+            "tenant_id",
+            "business_task_id",
+            "started_at",
+        ),
         CheckConstraint(
             "status IN ('RUNNING','SUCCEEDED','FAILED','CANCELLED','DEGRADED','INTERRUPTED','TIMED_OUT')",
             name="ck_copilot_agent_run_status",
@@ -53,6 +71,12 @@ class AgentRun(TenantMixin, Base):
     user_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     conversation_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     message_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    business_task_id: Mapped[int | None] = mapped_column(
+        BigInteger, comment="本轮执行所属业务 Task；快照，不受后续切焦点改写"
+    )
+    task_version: Mapped[int | None] = mapped_column(
+        Integer, comment="开始执行时的 Task.version，迟到结果不得覆盖更新代"
+    )
     request_id: Mapped[str] = mapped_column(String(64), nullable=False)
     graph_type: Mapped[str] = mapped_column(String(32), nullable=False, server_default="PENDING")
     status: Mapped[str] = mapped_column(String(16), nullable=False, server_default="RUNNING")

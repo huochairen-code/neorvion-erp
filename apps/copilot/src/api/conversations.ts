@@ -1,6 +1,6 @@
 import type { ApiResponse } from '@neorvion/shared';
 import { api, unwrap } from './client';
-import type { Conversation, ConversationDetail, ConversationList } from '@/types';
+import type { BusinessTask, Conversation, ConversationDetail, ConversationList } from '@/types';
 
 export const listConversations = (
   signal?: AbortSignal,
@@ -24,3 +24,13 @@ export const renameConversation = (id: number, title: string) =>
   unwrap(api.patch<ApiResponse<Conversation>>(`/api/v1/conversations/${id}`, { title }));
 
 export const deleteConversation = (id: number) => api.delete(`/api/v1/conversations/${id}`);
+
+export const focusConversationTask = (conversationId: number, taskId: number) =>
+  unwrap(api.post<ApiResponse<BusinessTask>>(`/api/v1/conversations/${conversationId}/tasks/${taskId}/focus`));
+
+export const cancelConversationTask = (conversationId: number, taskId: number, expectedVersion?: number) =>
+  unwrap(
+    api.post<ApiResponse<BusinessTask>>(`/api/v1/conversations/${conversationId}/tasks/${taskId}/cancel`, {
+      expected_version: expectedVersion,
+    }),
+  );

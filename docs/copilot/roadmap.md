@@ -1,12 +1,24 @@
 # Neorvion ERP Copilot 路线图
 
+## V18：Context Engineering 与统一上下文管理（代码完成，真实环境未验收）
+
+- 两阶段 Context Builder：Resolver 前只给种子，任务确定后再装配 `ContextEnvelope`。
+- 统一 Token Budget、任务级增量摘要、知识检索 Query Rewrite、紧凑 Context Snapshot。
+- `PreparedExecutionContext` 升级为 v18，不替代 V16 交接、不替代 V17 Task。
+- 模块视图：TaskResolver / Intent / Skill Selector / Single / Specialist / Supervisor / RAG。
+- 前端治理读权限可见上下文调试卡。未引入 Redis 上下文缓存。未做 V19 长期记忆。
+- 学习文档：[V18 实现说明](./v18-context-engineering.md)、[学习指南](./v18-learning-guide.md)、[0014](./questions/0014-context-engineering.md)。
+- [ ] Alembic `20261217_0022` 真实 upgrade/downgrade
+- [ ] 真实模型：追问改写、超长历史摘要、任务切换
+- [ ] 浏览器端到端与生产验收
+
 ## V17：业务 Task 与任务级短期记忆（代码完成，真实环境未验收）
 
 - 新增 `copilot_business_tasks`（不用规划名 `copilot_tasks`，避免与 `AgentTaskRun.task_id` 混淆）。
 - TaskResolver 判定 NEW/CONTINUE/SUPPLEMENT/SWITCH/UPDATE/CANCEL/AMBIGUOUS；持久化 Chat 默认路径先跑 Task 再跑售后/V15/Pending。
 - 任务级历史过滤、LEGACY 空 `business_task_id`、PreparedExecutionContext v17 快照、乐观锁 `version`。
 - 前端最小接入：焦点、候选澄清、请求字段、F5 从详情恢复。未建任务管理后台。
-- Redis 不新增任务缓存。Knowledge 未引入 Task。V18 Envelope/摘要未做。
+- Redis 不新增任务缓存。Knowledge 未引入 Task。V18 Envelope/摘要见上一节。
 - 学习文档：[V17 实现说明](./v17-business-task-memory.md)、[学习指南](./v17-learning-guide.md)、[0013](./questions/0013-business-task-short-term-memory.md)。
 - [ ] Alembic `20261216_0021` 真实 upgrade/downgrade
 - [ ] 真实模型 + ERP 订单/库存/售后闭环

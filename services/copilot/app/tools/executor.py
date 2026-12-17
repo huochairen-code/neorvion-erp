@@ -51,6 +51,7 @@ class ToolRuntime:
     agent_name: str | None = None
     forbid_write_tools: bool = False
     blocked_tools: frozenset[str] | None = None
+    knowledge_query: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -301,11 +302,21 @@ class ToolExecutor:
         )
 
     async def _search_knowledge(self, args: Any, runtime: ToolRuntime) -> dict[str, Any]:
-        """调用 Knowledge 既有混合检索；授权知识库 ID 仍由 Knowledge 服务复核。"""
+        """调用 Knowledge 既有混合检索；授权知识库 ID 仍由 Knowledge 服务复核。
+
+        Copilot 侧若已对残缺追问做 Query Rewrite，仅替换检索 query。
+        Knowledge 服务不再二次改写。改写文本不能当作 ERP 工具参数。
+        """
         if self.knowledge_client is None:
             raise AppError("Knowledge 工具未配置", code=50374, status_code=503)
+        payload = args.model_dump(mode="json", exclude_none=True)
+        hint = runtime.knowledge_query or {}
+        rewritten = str(hint.get("used_query") or hint.get("rewritten_query") or "").strip()
+        original = str(payload.get("query") or "")
+        if rewritten and (original == str(hint.get("original_query") or "") or len(original) < len(rewritten)):
+            payload["query"] = rewritten[:1000]
         data = await self.knowledge_client.search(
-            args.model_dump(mode="json", exclude_none=True),
+            payload,
             access_token=runtime.access_token,
             tenant_id=runtime.tenant.tenant_id,
             request_id=runtime.request_id,
@@ -346,6 +357,8 @@ class ToolExecutor:
             "strategy": data.get("strategy"),
             "rerank_applied": data.get("rerank_applied"),
             "rerank_degraded": data.get("rerank_degraded"),
+            "used_query": str(payload.get("query") or ""),
+            "rewrite_applied": bool(rewritten and payload.get("query") == rewritten),
         }
 
     async def _list_knowledge_bases(self, args: Any, runtime: ToolRuntime) -> dict[str, Any]:

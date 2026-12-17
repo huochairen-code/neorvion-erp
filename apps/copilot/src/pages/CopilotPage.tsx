@@ -6,7 +6,7 @@ import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { cancelChatRun, streamChat, subscribeChatRun } from '@/api/chat';
 import { discoverRunnableSkills } from '@/api/ecosystem';
 import { cancelConversationTask, createConversation, focusConversationTask, getConversation } from '@/api/conversations';
-import { listProposals } from '@/api/proposals';
+import { getCurrentIdentity, listProposals } from '@/api/proposals';
 import { ChatComposer } from '@/components/ChatComposer';
 import { ChatEmptyState } from '@/components/ChatEmptyState';
 import { ChatMessage } from '@/components/ChatMessage';
@@ -36,7 +36,7 @@ import {
 } from '@/lib/runConnection';
 import { createStreamFrameQueue, shouldApplyStreamEvent, type StreamFrameQueue } from '@/lib/streamUi';
 import { useCopilotStore } from '@/store';
-import type { AgentRun, BusinessTask, ConversationDetail, Evidence, IntentStatus, Message, SkillRunSummary, StreamEvent, TaskCandidate, ToolRun } from '@/types';
+import type { AgentRun, BusinessTask, ContextDebug, ConversationDetail, Evidence, IntentStatus, Message, SkillRunSummary, StreamEvent, TaskCandidate, ToolRun } from '@/types';
 
 function requestId() {
   return crypto.randomUUID().replaceAll('-', '');
@@ -64,6 +64,7 @@ export function CopilotPage() {
   const [agentRun, setAgentRun] = useState<AgentRun | null>(null);
   const [skillRuns, setSkillRuns] = useState<SkillRunSummary[]>([]);
   const [intentStatus, setIntentStatus] = useState<IntentStatus | null>(null);
+  const [contextDebug, setContextDebug] = useState<ContextDebug | null>(null);
   const [activeTask, setActiveTask] = useState<BusinessTask | null>(null);
   const [taskAction, setTaskAction] = useState<'new' | 'continue' | 'cancel' | 'update' | undefined>();
   const [explicitTaskId, setExplicitTaskId] = useState<number | undefined>();
@@ -118,6 +119,12 @@ export function CopilotPage() {
       navigate(`/chat/${row.id}`);
     },
   });
+  const identity = useQuery({
+    queryKey: ['tenant', tenantId, 'copilot-current-identity'],
+    queryFn: ({ signal }) => getCurrentIdentity(signal),
+    enabled: tenantId != null,
+  });
+  const canViewContextDebug = Boolean(identity.data?.permissions.includes('copilot:governance:read'));
   const detail = useQuery({
     queryKey: ['tenant', tenantId, 'copilot-conversation', selected],
     queryFn: ({ signal }) => getConversation(selected!, signal),
@@ -206,6 +213,7 @@ export function CopilotPage() {
     setAgentRun(live.agent_runs?.[0] ?? null);
     setSkillRuns(live.skill_runs ?? []);
     setIntentStatus(live.intent_status ?? null);
+    setContextDebug(canViewContextDebug ? live.context_debug ?? null : null);
     setRunning(true);
     setConnection('CONNECTING');
     void listenWithReconnect({
@@ -262,6 +270,7 @@ export function CopilotPage() {
       agentRun,
       skillRuns,
       intentStatus,
+      contextDebug: canViewContextDebug ? contextDebug : null,
       connectionState: connection,
       connectionAttempt: reconnectAttempt,
       connectionMaxAttempts: SSE_MAX_RECONNECT_ATTEMPTS,
@@ -280,6 +289,8 @@ export function CopilotPage() {
     tools,
     skillRuns,
     intentStatus,
+    contextDebug,
+    canViewContextDebug,
     reconnectAttempt,
   ]);
 
@@ -430,6 +441,22 @@ export function CopilotPage() {
               version: Number((row as TaskCandidate).version ?? 1),
             }))
           : undefined,
+      });
+    }
+    if (item.event === 'context_debug' && canViewContextDebug) {
+      setContextDebug({
+        schema_version: data.schema_version ? String(data.schema_version) : undefined,
+        business_task_id: data.business_task_id == null ? null : Number(data.business_task_id),
+        task_relation: data.task_relation ? String(data.task_relation) : undefined,
+        task_type: data.task_type ? String(data.task_type) : undefined,
+        history_message_count: data.history_message_count == null ? undefined : Number(data.history_message_count),
+        sources: Array.isArray(data.sources) ? data.sources.map(String) : [],
+        summary_used: Boolean(data.summary_used),
+        summary_version: data.summary_version == null ? null : Number(data.summary_version),
+        query_rewrite: data.query_rewrite && typeof data.query_rewrite === 'object' ? (data.query_rewrite as ContextDebug['query_rewrite']) : undefined,
+        token: data.token && typeof data.token === 'object' ? (data.token as ContextDebug['token']) : undefined,
+        trim_reasons: Array.isArray(data.trim_reasons) ? (data.trim_reasons as Array<Record<string, unknown>>) : [],
+        stage: data.stage ? String(data.stage) : undefined,
       });
     }
     if (item.event === 'task_resolved') {
@@ -596,6 +623,7 @@ export function CopilotPage() {
     setAgentRun(null);
     setSkillRuns([]);
     setIntentStatus(null);
+    setContextDebug(null);
     setError('');
     setPendingUser(retrying ? null : user);
     setRetryTarget(retrying ? retryOfMessageId! : null);

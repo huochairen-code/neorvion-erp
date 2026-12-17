@@ -16,7 +16,7 @@ from app.graph.workflow import AgentRuntime
 from app.skills.chat import ChatSkillSession
 from app.skills.orchestration import MultiSkillChatSession
 
-CONTEXT_SCHEMA_VERSION = "v17"
+CONTEXT_SCHEMA_VERSION = "v18"
 
 
 class PreparedExecutionContext(BaseModel):
@@ -24,7 +24,7 @@ class PreparedExecutionContext(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    schema_version: Literal["v16", "v17"] = Field(default=CONTEXT_SCHEMA_VERSION, description="交接契约版本")
+    schema_version: Literal["v16", "v17", "v18"] = Field(default=CONTEXT_SCHEMA_VERSION, description="交接契约版本")
 
     request_id: str = Field(description="服务端稳定请求 ID")
     client_request_id: str = Field(default="", description="客户端幂等 ID，可空")
@@ -101,6 +101,12 @@ class PreparedExecutionContext(BaseModel):
         default_factory=list,
         description="允许继承的定位实体；不含旧审批授权或过期库存金额",
     )
+    summary_version: int | None = Field(default=None, description="本轮使用的任务摘要版本")
+    rewritten_query: str | None = Field(default=None, description="知识检索实际使用的改写问题，不是 ERP 参数")
+    rewrite_reason: str | None = Field(default=None)
+    loaded_message_ids: list[int] = Field(default_factory=list, description="进入执行 Prompt 的历史消息 ID")
+    token_budget: dict[str, Any] = Field(default_factory=dict, description="预算拆分，不含完整 Prompt")
+    context_debug: dict[str, Any] = Field(default_factory=dict, description="可对治理读权限展示的上下文来源")
     execution_generation: int = Field(default=1, description="fencing token，迟到 Worker 不得覆盖更新代")
     prepared_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     skip_intent: bool = Field(default=True, description="HTTP 已完成预检时后台不得重跑 Intent")
@@ -128,6 +134,9 @@ class PreparedExecutionContext(BaseModel):
             "business_task_id": self.business_task_id,
             "task_version": self.task_version,
             "task_relation": self.task_relation,
+            "summary_version": self.summary_version,
+            "rewrite_triggered": bool(self.rewritten_query),
+            "loaded_message_count": len(self.loaded_message_ids),
             "skip_intent": self.skip_intent,
         }
 
@@ -217,6 +226,12 @@ def capture_prepared_context(
         task_version=getattr(runtime, "task_version", None) or getattr(turn, "task_version", None),
         task_relation=getattr(runtime, "task_relation", None),
         inherit_entity_refs=list(getattr(runtime, "inherit_entity_refs", None) or []),
+        summary_version=getattr(runtime, "summary_version", None),
+        rewritten_query=getattr(runtime, "rewritten_query", None),
+        rewrite_reason=getattr(runtime, "rewrite_reason", None),
+        loaded_message_ids=list(getattr(runtime, "loaded_message_ids", None) or []),
+        token_budget=dict(getattr(runtime, "token_budget", None) or {}),
+        context_debug=dict(getattr(runtime, "context_debug", None) or {}),
         execution_generation=execution_generation,
         skip_intent=skip_intent,
         user_message_id=getattr(turn, "user_message_id", None),
@@ -232,6 +247,12 @@ def apply_constraint_intersection(runtime: AgentRuntime, prepared: PreparedExecu
     runtime.task_version = prepared.task_version
     runtime.task_relation = prepared.task_relation
     runtime.inherit_entity_refs = list(prepared.inherit_entity_refs)
+    runtime.summary_version = prepared.summary_version
+    runtime.rewritten_query = prepared.rewritten_query
+    runtime.rewrite_reason = prepared.rewrite_reason
+    runtime.loaded_message_ids = list(prepared.loaded_message_ids)
+    runtime.token_budget = dict(prepared.token_budget)
+    runtime.context_debug = dict(prepared.context_debug)
     runtime.preflight_events = list(prepared.preflight_events)
     runtime.agent_name = prepared.agent_name
     runtime.agent_task_id = prepared.agent_task_id
@@ -247,6 +268,13 @@ def apply_constraint_intersection(runtime: AgentRuntime, prepared: PreparedExecu
     tools = runtime.tools
     if tools is None:
         return
+    if prepared.rewritten_query or prepared.rewrite_reason:
+        tools.knowledge_query = {
+            "original_query": prepared.original_message,
+            "rewritten_query": prepared.rewritten_query,
+            "used_query": prepared.rewritten_query or prepared.original_message,
+            "reason": prepared.rewrite_reason,
+        }
     if prepared.forbid_write_tools:
         tools.forbid_write_tools = True
     if prepared.blocked_tools:

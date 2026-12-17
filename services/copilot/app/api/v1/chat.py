@@ -15,6 +15,7 @@ from app.api.deps import CopilotContext, DbSession, WorkflowDep
 from app.core.config import settings
 from app.core.exceptions import AppError
 from app.erp.client import get_erp_client
+from app.execution.context import capture_prepared_context
 from app.graph.workflow import AgentRuntime
 from app.intent.integration import (
     IntentClarification,
@@ -29,7 +30,6 @@ from app.schemas.chat import ChatRequest, ChatResponse, TokenUsageOut
 from app.schemas.common import ApiResponse, ok
 from app.services.action_proposals import ActionProposalService
 from app.services.chat import ChatService
-from app.execution.context import capture_prepared_context
 from app.services.chat_run import ChatRunAuth, ensure_live_run, start_persistent_run, subscribe
 from app.services.persistent_chat import PersistentChatService
 from app.services.quotas import (
@@ -150,6 +150,7 @@ def _runtime(
             mcp_gateway=mcp_gateway,
         ),
         allow_multi_agent=governance.allow_multi_agent if governance else True,
+        emit_context_debug=_can_emit_context_debug(context),
     )
 
 
@@ -192,6 +193,7 @@ def _runtime_from_auth(
             mcp_gateway=mcp_gateway,
         ),
         allow_multi_agent=governance.allow_multi_agent if governance else True,
+        emit_context_debug=_can_emit_context_debug(auth.context),
     )
 
 
@@ -453,6 +455,16 @@ async def chat_stream(
                                 "message_id": turn.message_id,
                                 "business_task_id": runtime.business_task_id,
                                 "task_version": runtime.task_version,
+                            },
+                        )
+                    if runtime.emit_context_debug and runtime.context_debug:
+                        yield _sse(
+                            "context_debug",
+                            runtime.context_debug
+                            | {
+                                "request_id": turn.request_id,
+                                "conversation_id": turn.conversation_id,
+                                "message_id": turn.message_id,
                             },
                         )
                     if not await _preflight_active(service, turn, context):
@@ -725,6 +737,25 @@ def _history_dicts(history: list[ModelMessage]) -> list[dict[str, str]]:
     ]
 
 
+def _can_emit_context_debug(context: CopilotContext) -> bool:
+    from app.core.permissions import PermissionCode
+
+    return PermissionCode.COPILOT_GOVERNANCE_READ.value in context.permission_codes
+
+
+def _apply_envelope(runtime: AgentRuntime, envelope, context: CopilotContext) -> None:
+    """把 Envelope 的检索/预算快照写进 Runtime，供后台交接与知识检索使用。"""
+    runtime.summary_version = envelope.summary_version
+    runtime.rewritten_query = envelope.rewrite.used_query if envelope.rewrite.triggered else None
+    runtime.rewrite_reason = envelope.rewrite.reason
+    runtime.loaded_message_ids = list(envelope.loaded_message_ids)
+    runtime.token_budget = envelope.token.as_public()
+    runtime.context_debug = envelope.public_debug()
+    runtime.emit_context_debug = _can_emit_context_debug(context)
+    if runtime.tools is not None:
+        runtime.tools.knowledge_query = envelope.rewrite.model_dump(mode="json")
+
+
 async def _prepare_with_intent(
     db: DbSession,
     context: CopilotContext,
@@ -758,10 +789,22 @@ async def _prepare_with_intent(
     business_task_id = None
     task_row = None
     allow_pending_resume = True
+    context_envelope = None
     if conversation_id is not None and turn is not None:
         from app.business_tasks.service import BusinessTaskService
+        from app.context.builder import ContextBuilder, execution_messages
 
         task_service = BusinessTaskService(cast(AsyncSession, db), context)
+        seed = await ContextBuilder(cast(AsyncSession, db), context).build_resolver_seed(
+            conversation_id=conversation_id,
+            text=text,
+            current_message_id=turn.user_message_id,
+            candidates=await task_service.candidates(conversation_id),
+            focus_task_id=None,
+            request_id=request_id,
+            persist=True,
+            assistant_message_id=turn.message_id,
+        )
         task_resolution, task_row = await task_service.resolve_and_apply(
             conversation_id=conversation_id,
             text=text,
@@ -774,6 +817,7 @@ async def _prepare_with_intent(
             task_action=task_action,
             expected_task_version=expected_task_version,
             adapter=selector_adapter,
+            recent_user_texts=seed.recent_user_texts,
         )
         task_relation = task_resolution.relation
         runtime.task_relation = task_relation
@@ -798,7 +842,6 @@ async def _prepare_with_intent(
                 task_resolution.clarification or "已取消该任务。",
                 task_resolution.public_payload() | {"pending": False, "status": "CANCELLED"},
             ), None
-        from app.services.persistent_chat import PersistentChatService
 
         if task_row is not None:
             business_task_id = task_row.id
@@ -819,12 +862,38 @@ async def _prepare_with_intent(
                         "库存、金额和订单状态必须重新查询，不得使用历史工具结果；不得继承旧审批授权。"
                     )
             extra_ids = [item for item in task_resolution.source_message_ids if item]
-            await PersistentChatService(cast(AsyncSession, db), context, None).rebuild_task_history(  # type: ignore[arg-type]
-                turn, extra_message_ids=extra_ids
+            builder = ContextBuilder(cast(AsyncSession, db), context)
+            context_envelope = await builder.build_execution(
+                conversation_id=conversation_id,
+                text=text,
+                request_id=request_id,
+                task_row=task_row,
+                resolution=task_resolution,
+                before_id=turn.history_cutoff_message_id,
+                current_message_id=turn.user_message_id,
+                extra_message_ids=extra_ids,
+                persist_snapshot=True,
+                assistant_message_id=turn.message_id,
             )
+            turn.history = execution_messages(context_envelope)
+            _apply_envelope(runtime, context_envelope, context)
         elif turn.retry_of_message_id and task_resolution.reason == "retry_legacy_unassigned":
             turn.legacy_unassigned = True
-            await PersistentChatService(cast(AsyncSession, db), context, None).rebuild_task_history(turn)  # type: ignore[arg-type]
+            builder = ContextBuilder(cast(AsyncSession, db), context)
+            context_envelope = await builder.build_execution(
+                conversation_id=conversation_id,
+                text=text,
+                request_id=request_id,
+                task_row=None,
+                resolution=task_resolution,
+                before_id=turn.history_cutoff_message_id,
+                current_message_id=turn.user_message_id,
+                legacy_unassigned=True,
+                persist_snapshot=True,
+                assistant_message_id=turn.message_id,
+            )
+            turn.history = execution_messages(context_envelope)
+            _apply_envelope(runtime, context_envelope, context)
         recent_messages = _history_dicts(turn.history)
         allow_pending_resume = task_relation in {"CONTINUE_TASK", "SUPPLEMENT_INPUT", "UPDATE_TASK", "SWITCH_TASK"}
         logger.info(

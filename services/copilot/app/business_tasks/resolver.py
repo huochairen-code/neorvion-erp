@@ -425,6 +425,7 @@ class TaskResolver:
                     {"id": item.id, "goal": item.goal[:120], "type": item.task_type, "status": item.status}
                     for item in request.candidates[:8]
                 ],
+                "recent_user_texts": list(request.recent_user_texts[-4:]),
             }
             prompt = (
                 "判断用户这句话与候选业务任务的关系。"

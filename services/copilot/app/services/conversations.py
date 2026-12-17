@@ -183,6 +183,30 @@ class ConversationService:
             if item.role == "assistant" and item.status == MessageStatus.RUNNING.value:
                 live_map[item.id] = await execution_claimed(self.context.tenant_id, item.id)
         debug_execution = settings.debug_execution_enabled()
+        context_by_message: dict[int, dict] = {}
+        from app.core.permissions import PermissionCode
+
+        if PermissionCode.COPILOT_GOVERNANCE_READ.value in self.context.permission_codes:
+            from sqlalchemy import select
+
+            from app.models.context import ContextSnapshot
+
+            snapshots = list(
+                (
+                    await self.session.scalars(
+                        select(ContextSnapshot)
+                        .where(
+                            ContextSnapshot.tenant_id == self.context.tenant_id,
+                            ContextSnapshot.user_id == self.context.user_id,
+                            ContextSnapshot.conversation_id == conversation_id,
+                            ContextSnapshot.stage == "execution",
+                        )
+                        .order_by(ContextSnapshot.id.desc())
+                    )
+                ).all()
+            )
+            for item in snapshots:
+                context_by_message.setdefault(item.message_id, item.payload)
         from app.business_tasks.service import BusinessTaskService
 
         task_rows = await BusinessTaskService(self.session, self.context).candidates(conversation_id)
@@ -232,6 +256,7 @@ class ConversationService:
                         "can_reconnect": _can_reconnect(item.status),
                         "can_cancel": _can_cancel(item.status),
                         "debug_execution": debug_execution,
+                        "context_debug": context_by_message.get(item.id),
                     }
                 )
                 for item in messages

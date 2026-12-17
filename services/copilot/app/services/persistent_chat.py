@@ -96,12 +96,12 @@ class PersistentChatService:
                     conversation_id, content, client_request_id, request_id, retry_of_message_id
                 )
             else:
-                history = await self._history_for_prompt(conversation_id)
                 user, assistant = await self.repo.begin_turn(
                     conversation_id, content, client_request_id, request_id
                 )
                 user_message_id = user.id
-                history.append({"role": "user", "content": content})
+                # 第一阶段只保留当前用户句；任务确定后再由 ContextBuilder 装入任务边界历史。
+                history = [{"role": "user", "content": content}]
             conversation.updated_at = __import__("datetime").datetime.now(
                 __import__("datetime").UTC
             )
@@ -262,23 +262,38 @@ class PersistentChatService:
         return self._build_history(rows, knowledge_message_ids=knowledge_ids)
 
     async def rebuild_task_history(self, turn: PersistentTurn, extra_message_ids: list[int] | None = None) -> None:
-        """任务确定后再按选定 Task 过滤执行历史；当前用户句始终保留。"""
-        history = await self._history_for_prompt(
-            turn.conversation_id,
+        """兼容入口：任务确定后按 ContextBuilder 装配执行历史。"""
+        from app.context.builder import ContextBuilder, execution_messages
+        from app.models.business_task import BusinessTask
+
+        task_row = None
+        if turn.business_task_id is not None:
+            candidate = await self.session.get(BusinessTask, turn.business_task_id)
+            if (
+                candidate is not None
+                and candidate.tenant_id == self.context.tenant_id
+                and candidate.user_id == self.context.user_id
+                and candidate.conversation_id == turn.conversation_id
+            ):
+                task_row = candidate
+        builder = ContextBuilder(self.session, self.context)
+        envelope = await builder.build_execution(
+            conversation_id=turn.conversation_id,
+            text=next(
+                (str(item.get("content") or "") for item in reversed(turn.history) if item.get("role") == "user"),
+                "",
+            ),
+            request_id=turn.request_id,
+            task_row=task_row,
+            resolution=None,
             before_id=turn.history_cutoff_message_id,
-            business_task_id=turn.business_task_id,
+            current_message_id=turn.user_message_id,
             extra_message_ids=extra_message_ids,
             legacy_unassigned=turn.legacy_unassigned,
+            persist_snapshot=False,
+            assistant_message_id=turn.message_id,
         )
-        if turn.user_message_id is not None:
-            user = await self.repo.get_owned_message(turn.conversation_id, turn.user_message_id)
-            if user is not None and (
-                not history
-                or history[-1].get("role") != "user"
-                or history[-1].get("content") != user.content
-            ):
-                history.append({"role": "user", "content": user.content})
-        turn.history = history
+        turn.history = execution_messages(envelope)
 
     @staticmethod
     def _build_history(rows, *, knowledge_message_ids: set[int] | None = None) -> list[ModelMessage]:
@@ -286,26 +301,13 @@ class PersistentChatService:
         from app.services.history_context import sanitize_history
 
         messages, _trace = sanitize_history(rows, knowledge_message_ids=knowledge_message_ids)
-        turns: list[list[ModelMessage]] = []
-        pending: list[ModelMessage] = []
-        for item in messages:
-            if item.get("role") == "user":
-                if pending:
-                    turns.append(pending)
-                pending = [item]
-            else:
-                pending.append(item)
-        if pending:
-            turns.append(pending)
-        selected: list[list[ModelMessage]] = []
-        used = 0
-        for turn in reversed(turns):
-            size = sum(max(1, (len(str(item)) + 2) // 3) for item in turn)
-            if selected and used + size > settings.conversation_context_tokens:
-                break
-            selected.append(turn)
-            used += size
-        return [item for turn in reversed(selected) for item in turn]
+        from app.context.budget import apply_history_budget
+
+        trimmed, _reasons, _report = apply_history_budget(
+            messages,
+            budget=settings.conversation_context_tokens,
+        )
+        return trimmed
 
     async def events(
         self,

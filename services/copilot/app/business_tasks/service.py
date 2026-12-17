@@ -121,6 +121,7 @@ class BusinessTaskService:
         waiting_skill_key: str | None = None,
         waiting_missing: list[str] | None = None,
         adapter=None,
+        recent_user_texts: list[str] | None = None,
     ) -> tuple[TaskResolution, BusinessTask | None]:
         """判定本轮任务并落库。幂等重放应在外层短路，这里不再次创建 Task。"""
         conversation = await self.session.get(Conversation, conversation_id)
@@ -159,6 +160,7 @@ class BusinessTaskService:
             candidates=tuple(candidate_from_row(row) for row in rows),
             waiting_skill_key=waiting_skill_key,
             waiting_missing=tuple(waiting_missing or ()),
+            recent_user_texts=tuple(recent_user_texts or ()),
         )
         resolution = self.resolver.resolve(request)
         from app.intent.flags import intent_llm_allowed

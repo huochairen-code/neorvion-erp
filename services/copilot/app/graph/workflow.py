@@ -69,6 +69,13 @@ class AgentRuntime:
     task_relation: str | None = None
     inherit_entity_refs: list[dict[str, Any]] = field(default_factory=list)
     task_public: dict[str, Any] = field(default_factory=dict)
+    summary_version: int | None = None
+    rewritten_query: str | None = None
+    rewrite_reason: str | None = None
+    loaded_message_ids: list[int] = field(default_factory=list)
+    token_budget: dict[str, Any] = field(default_factory=dict)
+    context_debug: dict[str, Any] = field(default_factory=dict)
+    emit_context_debug: bool = False
 
 
 class CopilotWorkflow:
@@ -105,6 +112,22 @@ class CopilotWorkflow:
         ):
             raise AppError("Agent 模型调用次数已达上限", code=42978, status_code=429)
         runtime.context.model_calls += 1
+        from app.context.budget import apply_runtime_budget
+
+        packed = apply_runtime_budget(list(state["messages"]), system_prompt=self.system_prompt)
+        state = {**state, "messages": packed[0]}
+        if packed[1] and runtime.context.emit_context_debug:
+            runtime.stream_writer(
+                {
+                    "event": "context_debug",
+                    "data": {
+                        "stage": "agent_round",
+                        "trim_steps": packed[1],
+                        "business_task_id": runtime.context.business_task_id,
+                        **(runtime.context.context_debug or {}),
+                    },
+                }
+            )
         model_call_id = uuid.uuid4().hex
         model_started = time.monotonic()
         runtime.stream_writer(

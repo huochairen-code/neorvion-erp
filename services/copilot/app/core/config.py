@@ -51,6 +51,15 @@ class Settings(BaseSettings):
     database_statement_timeout_ms: int = 5000
     conversation_page_size_max: int = 100
     conversation_context_tokens: int = 6000
+    context_window_tokens: int = 8192
+    context_safety_margin_tokens: int = 256
+    context_history_load_limit: int = 80
+    context_summary_trigger_tokens: int = 2500
+    context_summary_trigger_messages: int = 12
+    context_summary_keep_recent_turns: int = 4
+    context_snapshot_retention_days: int = 90
+    query_rewrite_enabled: bool = True
+    query_rewrite_timeout_seconds: float = 6.0
     stale_run_seconds: int = 900
     chat_heartbeat_seconds: int = 10
     chat_lease_seconds: int = 90

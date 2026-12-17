@@ -1,4 +1,4 @@
-import type { AgentRun, ConnectionState, ConversationDetail, Evidence, IntentStatus, Message, SkillRunSummary, ToolRun } from '@/types';
+import type { AgentRun, ConnectionState, ContextDebug, ConversationDetail, Evidence, IntentStatus, Message, SkillRunSummary, ToolRun } from '@/types';
 
 export function pendingUserMessage(content: string, requestId: string): Message {
   const now = new Date().toISOString();
@@ -83,6 +83,7 @@ export function composeVisibleMessages(input: {
   agentRun: AgentRun | null;
   skillRuns?: SkillRunSummary[];
   intentStatus?: IntentStatus | null;
+  contextDebug?: ContextDebug | null;
   connectionState?: ConnectionState | null;
   connectionAttempt?: number;
   connectionMaxAttempts?: number;
@@ -129,6 +130,7 @@ export function composeVisibleMessages(input: {
     can_reconnect: last?.can_reconnect ?? last?.status === 'RUNNING',
     can_cancel: last?.can_cancel ?? last?.status === 'RUNNING',
     debug_execution: last?.debug_execution,
+    context_debug: input.contextDebug ?? last?.context_debug,
     connection_state: input.connectionState ?? undefined,
     connection_attempt: input.connectionAttempt,
     connection_max_attempts: input.connectionMaxAttempts,

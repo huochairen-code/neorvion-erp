@@ -71,6 +71,7 @@ class TaskResolveRequest:
     candidates: tuple[TaskCandidate, ...] = ()
     waiting_skill_key: str | None = None
     waiting_missing: tuple[str, ...] = ()
+    recent_user_texts: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

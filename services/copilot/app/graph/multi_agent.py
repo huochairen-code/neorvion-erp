@@ -350,8 +350,27 @@ class MultiAgentWorkflow:
                     settings.multi_agent_context_chars,
                     max(1, spec.token_budget * 3),
                 )
+                from app.context.envelope import ContextEnvelope, TokenBudgetReport
+                from app.context.views import for_specialist
+
+                envelope = ContextEnvelope(
+                    tenant_id=int(getattr(runtime.context.tools.tenant, "tenant_id", 0) or 0),
+                    user_id=int(getattr(runtime.context.tools.tenant, "user_id", 0) or 0),
+                    conversation_id=int(getattr(runtime.context.tools, "conversation_id", 0) or 0),
+                    current_message=query,
+                    original_query=query,
+                    task_goal=str(runtime.context.effective_task or "")[:400],
+                    entities=list(runtime.context.inherit_entity_refs or []),
+                    token=TokenBudgetReport(window=max(1, context_limit)),
+                )
+                specialist_query = for_specialist(envelope, agent_name, query)
+                child.context_debug = dict(runtime.context.context_debug or {})
+                child.emit_context_debug = runtime.context.emit_context_debug
+                child.rewritten_query = runtime.context.rewritten_query
+                if child.tools is not None:
+                    child.tools.knowledge_query = getattr(runtime.context.tools, "knowledge_query", None)
                 async for event in flow.stream(
-                    [{"role": "user", "content": query[:context_limit]}],
+                    [{"role": "user", "content": specialist_query[:context_limit]}],
                     context=child,
                 ):
                     name = str(event.get("event") or "")

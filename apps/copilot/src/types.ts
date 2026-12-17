@@ -23,6 +23,38 @@ export interface TaskCandidate {
   task_type: string
   version: number
 }
+export interface ContextDebug {
+  schema_version?: string
+  business_task_id?: number | null
+  task_version?: number | null
+  task_relation?: string | null
+  task_status?: string | null
+  task_type?: string
+  history_message_count?: number
+  loaded_message_ids?: number[]
+  sources?: string[]
+  summary_used?: boolean
+  summary_version?: number | null
+  query_rewrite?: {
+    triggered?: boolean
+    reason?: string
+    target?: string
+    has_rewrite?: boolean
+    used_query?: string
+    original_query?: string
+    model?: string | null
+    latency_ms?: number | null
+  }
+  token?: {
+    window?: number
+    used?: number
+    remaining?: number
+    method?: string
+    trim_steps?: string[]
+  }
+  trim_reasons?: Array<Record<string, unknown>>
+  stage?: string
+}
 export interface IntentStatus {
   resolution_id?: string
   status_text?: string
@@ -65,6 +97,7 @@ export interface Message {
   can_reconnect?: boolean
   can_cancel?: boolean
   debug_execution?: boolean
+  context_debug?: ContextDebug | null
   connection_state?: ConnectionState
   connection_attempt?: number
   connection_max_attempts?: number

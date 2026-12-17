@@ -4,6 +4,7 @@ import { ToolRunCard } from '@/components/ToolRunCard';
 import { EvidenceCard } from '@/components/EvidenceCard';
 import type { Message, TaskCandidate } from '@/types';
 import { AgentExecutionPanel } from '@/components/AgentExecutionPanel';
+import { ContextDebugCard } from '@/components/ContextDebugCard';
 import { SkillRunCard } from '@/components/SkillRunCard';
 import { IntentStatusCard } from '@/components/IntentStatusCard';
 import {
@@ -93,6 +94,7 @@ export const ChatMessage = memo(function ChatMessage({
               ) : null}
               {!interrupted ? <SkillRunCard runs={message.skill_runs ?? []} /> : null}
               {!interrupted ? <AgentExecutionPanel runs={visibleRuns} toolRuns={message.tool_runs} /> : null}
+              {!interrupted ? <ContextDebugCard debug={message.context_debug} /> : null}
               {!interrupted && message.tool_runs.length ? <ToolRunCard runs={message.tool_runs} /> : null}
               {message.analysis_status && message.status === 'RUNNING' ? <div className="mb-2 text-xs text-[color:var(--nv-primary)]">{message.analysis_status}</div> : null}
               {message.content ? <SafeMarkdown text={message.content} /> : null}

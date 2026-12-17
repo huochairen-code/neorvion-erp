@@ -166,6 +166,10 @@ class MessageOut(BaseModel):
     )
     can_cancel: bool = Field(default=False, description="是否允许请求取消仍在 RUNNING 的任务")
     debug_execution: bool = Field(default=False, description="服务端开发调试模式，前端仅用于提示")
+    context_debug: dict | None = Field(
+        default=None,
+        description="上下文来源调试信息；仅治理读权限可见，不含 System Prompt 或工具原文",
+    )
 
 
 class ConversationOut(BaseModel):

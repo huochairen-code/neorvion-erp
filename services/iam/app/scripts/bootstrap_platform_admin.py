@@ -5,7 +5,7 @@ from sqlalchemy import select
 from app.core.config import settings
 from app.core.security import hash_password
 from app.db.session import SessionLocal
-from app.models.user import User, UserStatus
+from app.models.user import PlatformRole, User, UserStatus
 
 
 def main() -> None:
@@ -18,9 +18,17 @@ def main() -> None:
     try:
         existing = session.scalars(select(User).where(User.email == email)).first()
         if existing is not None:
+            changed = False
             if not existing.is_platform_admin:
                 existing.is_platform_admin = True
+                changed = True
+            if existing.platform_role != PlatformRole.ADMIN.value:
+                existing.platform_role = PlatformRole.ADMIN.value
+                changed = True
+            if existing.status != UserStatus.ACTIVE.value:
                 existing.status = UserStatus.ACTIVE.value
+                changed = True
+            if changed:
                 session.commit()
                 print(f"promoted existing user to platform admin: {email}")
             else:
@@ -33,6 +41,7 @@ def main() -> None:
                 display_name="Platform Admin",
                 status=UserStatus.ACTIVE.value,
                 is_platform_admin=True,
+                platform_role=PlatformRole.ADMIN.value,
             )
         )
         session.commit()

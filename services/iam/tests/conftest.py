@@ -29,7 +29,7 @@ os.environ["MYSQL_DATABASE"] = "neorvion_iam_test"
 os.environ["MYSQL_TEST_DATABASE"] = "neorvion_iam_test"
 os.environ["REDIS_DB"] = "14"
 os.environ["JWT_ISSUER"] = "neorvion-iam"
-os.environ["JWT_AUDIENCES"] = "neorvion-iam,neorvion-erp,neorvion-knowledge"
+os.environ["JWT_AUDIENCES"] = "neorvion-iam,neorvion-erp,neorvion-knowledge,neorvion-copilot,neorvion-platform"
 os.environ["PERMISSION_SYNC_KEY"] = "iam-test-sync-key"
 os.environ["INTERNAL_SERVICE_KEY"] = "iam-test-internal-key"
 

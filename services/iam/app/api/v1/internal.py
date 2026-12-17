@@ -1,18 +1,22 @@
 """业务服务高风险回源。必须带内部密钥，读取 IAM 数据库而不是 Redis 快照。"""
 
-from fastapi import APIRouter, Header, Request
+from fastapi import APIRouter, Header, Query, Request
+from pydantic import BaseModel, Field
+from sqlalchemy import select
 
 from app.api.deps import BootstrapDb
 from app.core.config import settings
 from app.core.exceptions import AppError
 from app.core.security import decode_token
-from app.models.tenant import MemberRole, MemberStatus, TenantStatus
+from app.models.tenant import MemberRole, MemberStatus, Tenant, TenantStatus
 from app.repositories.tenant import TenantMemberRepository
 from app.repositories.user import UserRepository
+from app.schemas.auth import UserOut
 from app.schemas.common import ApiResponse, ok
 from app.schemas.session import AuthorityCheckIn, AuthorityCheckOut
 from app.services.authorization import AuthorizationService
 from app.services.authz_revision import current_revision
+from app.services.platform_grants import PlatformGrantService
 from app.services.service_identities import ServiceIdentityService
 from app.services.session import SessionService
 from app.services.snapshots import SnapshotService
@@ -147,6 +151,94 @@ def authorize(
             email=context.email,
             session_id=context.session_id,
         )
+    )
+
+
+class PlatformTenantOut(BaseModel):
+    id: int
+    name: str
+    code: str
+    status: str
+
+
+class PlatformRoleUpdate(BaseModel):
+    platform_role: str = Field(description="NONE / VIEWER / ADMIN")
+
+
+def _require_internal_key(x_internal_key: str | None) -> None:
+    expected = settings.internal_service_key
+    if not expected or not x_internal_key or x_internal_key != expected:
+        raise AppError("内部授权密钥无效", code=40331, status_code=403)
+
+
+@router.get(
+    "/platform/identity",
+    response_model=ApiResponse[UserOut],
+    summary="Platform 查询用户平台角色",
+)
+def platform_identity(
+    session: BootstrapDb,
+    user_id: int = Query(..., gt=0),
+    x_internal_key: str | None = Header(default=None, alias="X-Internal-Key"),
+) -> ApiResponse[UserOut]:
+    """Platform 验完用户 JWT 后，用内部密钥读取平台角色。不信任前端传入的角色字段。"""
+    _require_internal_key(x_internal_key)
+    return ok(PlatformGrantService(session).identity(user_id))
+
+
+@router.get(
+    "/platform/tenants",
+    response_model=ApiResponse[list[PlatformTenantOut]],
+    summary="Platform 列出全部租户",
+)
+def platform_tenants(
+    session: BootstrapDb,
+    x_internal_key: str | None = Header(default=None, alias="X-Internal-Key"),
+) -> ApiResponse[list[PlatformTenantOut]]:
+    """全部租户由 IAM 权威返回。Platform 不得接受 tenant_id=ALL 自行绕过。"""
+    _require_internal_key(x_internal_key)
+    rows = list(session.scalars(select(Tenant).order_by(Tenant.id.asc())).all())
+    return ok(
+        [
+            PlatformTenantOut(id=row.id, name=row.name, code=row.code, status=row.status)
+            for row in rows
+        ]
+    )
+
+
+@router.get(
+    "/platform/users",
+    response_model=ApiResponse[list[UserOut]],
+    summary="Platform 列出用户",
+)
+def platform_users(
+    session: BootstrapDb,
+    q: str | None = Query(default=None, max_length=64),
+    x_internal_key: str | None = Header(default=None, alias="X-Internal-Key"),
+) -> ApiResponse[list[UserOut]]:
+    _require_internal_key(x_internal_key)
+    return ok(PlatformGrantService(session).list_users(q))
+
+
+@router.patch(
+    "/platform/grants/{user_id}",
+    response_model=ApiResponse[UserOut],
+    summary="Platform 设置平台角色",
+)
+def platform_set_grant(
+    user_id: int,
+    payload: PlatformRoleUpdate,
+    session: BootstrapDb,
+    x_internal_key: str | None = Header(default=None, alias="X-Internal-Key"),
+) -> ApiResponse[UserOut]:
+    _require_internal_key(x_internal_key)
+    return ok(
+        PlatformGrantService(session).set_role(
+            actor=None,
+            user_id=user_id,
+            platform_role=payload.platform_role,
+        ),
+        "已更新平台角色",
     )
 
 

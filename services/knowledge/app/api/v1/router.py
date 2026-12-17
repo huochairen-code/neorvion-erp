@@ -8,6 +8,7 @@ from app.api.v1.knowledge_bases import router as knowledge_base_router
 from app.api.v1.me import router as me_router
 from app.api.v1.models import router as model_router
 from app.api.v1.ops import router as ops_router
+from app.api.v1.platform_export import router as platform_export_router
 from app.api.v1.search import router as search_router
 from app.api.v1.stats import router as stats_router
 
@@ -22,3 +23,4 @@ api_router.include_router(model_router)
 api_router.include_router(evaluation_router)
 api_router.include_router(stats_router)
 api_router.include_router(ops_router)
+api_router.include_router(platform_export_router)

@@ -68,6 +68,18 @@
         "packages/python/neorvion_db",
         "typings"
       ]
+    },
+    {
+      "root": "services/platform",
+      "pythonVersion": "3.12",
+      "pythonPlatform": "All",
+      "extraPaths": [
+        "services/platform",
+        "services/platform/.venv/Lib/site-packages",
+        "packages/python/neorvion_security",
+        "packages/python/neorvion_db",
+        "typings"
+      ]
     }
   ]
 }

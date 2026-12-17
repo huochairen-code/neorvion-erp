@@ -1,0 +1,190 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { App, Button, Card, Empty, Input, Spin, Table, Tag } from 'antd';
+import { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import {
+  getDataOverview,
+  getDataSources,
+  getEvents,
+  getMe,
+  getMetrics,
+  getSyncJobs,
+  syncSource,
+} from '@/api/platform';
+import { useFilterStore } from '@/stores/filter-store';
+
+export function DataOverviewPage() {
+  const tenantId = useFilterStore((s) => s.tenantId);
+  const query = useQuery({ queryKey: ['data-overview', tenantId], queryFn: getDataOverview });
+  if (query.isLoading) return <Spin />;
+  if (query.error) return <Card>加载失败：{(query.error as Error).message}</Card>;
+  const metrics = (query.data?.metrics ?? {}) as Record<string, Record<string, { value: number | null; availability: string; unavailable_reason?: string }>>;
+  const rows = Object.entries(metrics).flatMap(([service, items]) =>
+    Object.entries(items || {}).map(([key, item]) => ({
+      key: `${service}.${key}`,
+      service,
+      metric: key,
+      value: item.value,
+      availability: item.availability,
+      reason: item.unavailable_reason,
+    })),
+  );
+  return (
+    <Card title="数据概览">
+      {rows.length === 0 ? (
+        <Empty description="还没有同步数据。请到数据源页执行同步。" />
+      ) : (
+        <Table
+          rowKey="key"
+          dataSource={rows}
+          columns={[
+            { title: '服务', dataIndex: 'service' },
+            { title: '指标', dataIndex: 'metric' },
+            { title: '值', dataIndex: 'value', render: (v: number | null) => (v == null ? '不可用' : v) },
+            {
+              title: '可用性',
+              dataIndex: 'availability',
+              render: (v: string) => <Tag color={v === 'AVAILABLE' ? 'green' : 'orange'}>{v}</Tag>,
+            },
+            { title: '说明', dataIndex: 'reason' },
+          ]}
+        />
+      )}
+    </Card>
+  );
+}
+
+export function DataSourcesPage() {
+  const { message } = App.useApp();
+  const client = useQueryClient();
+  const tenantId = useFilterStore((s) => s.tenantId);
+  const me = useQuery({ queryKey: ['platform-me'], queryFn: getMe });
+  const sources = useQuery({ queryKey: ['data-sources'], queryFn: getDataSources });
+  const jobs = useQuery({ queryKey: ['sync-jobs'], queryFn: () => getSyncJobs() });
+  const sync = useMutation({
+    mutationFn: syncSource,
+    onSuccess: () => {
+      message.success('已排队同步');
+      void client.invalidateQueries({ queryKey: ['data-sources'] });
+      void client.invalidateQueries({ queryKey: ['sync-jobs'] });
+    },
+    onError: (error: Error) => message.error(error.message),
+  });
+  if (sources.isLoading) return <Spin />;
+  return (
+    <div className="space-y-4">
+      <Card title="数据源管理">
+        <Table
+          rowKey="service_code"
+          dataSource={sources.data ?? []}
+          pagination={false}
+          columns={[
+            { title: '服务', dataIndex: 'display_name' },
+            { title: '类型', dataIndex: 'service_type' },
+            { title: '状态', dataIndex: 'status', render: (v: string) => <Tag>{v}</Tag> },
+            { title: '最近同步', dataIndex: 'last_sync_at', render: (v: string | null) => v || '从未同步' },
+            { title: '最近结果', dataIndex: 'last_sync_status', render: (v: string | null) => v || '-' },
+            { title: '错误', dataIndex: 'last_error', render: (v: string | null) => v || '-' },
+            {
+              title: '操作',
+              render: (_, row) =>
+                me.data?.platform_role === 'ADMIN' ? (
+                  <Button
+                    type="primary"
+                    loading={sync.isPending && sync.variables === row.service_code}
+                    onClick={() => sync.mutate(row.service_code)}
+                  >
+                    同步{tenantId ? '当前租户' : '全部授权租户'}
+                  </Button>
+                ) : (
+                  '只读'
+                ),
+            },
+          ]}
+        />
+      </Card>
+      <Card title="同步记录">
+        <Table
+          rowKey="id"
+          dataSource={jobs.data?.items ?? []}
+          pagination={{ total: jobs.data?.total, pageSize: jobs.data?.page_size }}
+          columns={[
+            { title: 'ID', dataIndex: 'id' },
+            { title: '服务', dataIndex: 'source_service' },
+            { title: '状态', dataIndex: 'status', render: (v: string) => <Tag>{v}</Tag> },
+            { title: '创建时间', dataIndex: 'created_at' },
+            { title: '错误', dataIndex: 'error_message', render: (v: string | null) => v || '-' },
+          ]}
+        />
+      </Card>
+    </div>
+  );
+}
+
+export function MetricsPage() {
+  const tenantId = useFilterStore((s) => s.tenantId);
+  const [runId, setRunId] = useState('');
+  const metrics = useQuery({ queryKey: ['metrics', tenantId], queryFn: getMetrics });
+  const events = useQuery({
+    queryKey: ['events', tenantId, runId],
+    queryFn: () => getEvents(runId ? { run_id: runId } : undefined),
+  });
+  const navigate = useNavigate();
+  if (metrics.isLoading) return <Spin />;
+  return (
+    <div className="space-y-4">
+      <Card title="业务及 AI 指标">
+        <Table
+          rowKey="id"
+          dataSource={metrics.data ?? []}
+          columns={[
+            { title: '服务', dataIndex: 'source_service' },
+            { title: '租户', dataIndex: 'tenant_id' },
+            { title: '指标', dataIndex: 'metric_key' },
+            {
+              title: '值',
+              render: (_, row) =>
+                row.availability === 'AVAILABLE'
+                  ? `${row.metric_value ?? '-'}${row.currency ? ` ${row.currency}` : ''}`
+                  : row.unavailable_reason || '不可用',
+            },
+            { title: '采集时间', dataIndex: 'captured_at' },
+          ]}
+        />
+      </Card>
+      <Card
+        title="运行事件"
+        extra={
+          <Input.Search
+            placeholder="按 Run ID 过滤"
+            allowClear
+            onSearch={setRunId}
+            style={{ width: 240 }}
+          />
+        }
+      >
+        <Table
+          rowKey="id"
+          dataSource={events.data?.items ?? []}
+          pagination={{ total: events.data?.total }}
+          columns={[
+            { title: '服务', dataIndex: 'source_service' },
+            { title: '类型', dataIndex: 'event_type' },
+            { title: 'Run ID', dataIndex: 'run_id' },
+            { title: 'Trace', dataIndex: 'trace_id' },
+            { title: '发生时间', dataIndex: 'occurred_at' },
+            {
+              title: '源记录',
+              dataIndex: 'source_record_id',
+              render: (v: string) => (
+                <Button type="link" onClick={() => navigate(`/data/metrics?run=${v}`)}>
+                  {v}
+                </Button>
+              ),
+            },
+          ]}
+        />
+      </Card>
+    </div>
+  );
+}

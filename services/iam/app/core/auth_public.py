@@ -15,6 +15,10 @@ PUBLIC_ROUTES: frozenset[tuple[str, str]] = frozenset(
         ("GET", "/.well-known/jwks.json"),
         ("POST", "/api/v1/internal/permissions/sync"),
         ("POST", "/api/v1/internal/authorize"),
+        ("GET", "/api/v1/internal/platform/identity"),
+        ("GET", "/api/v1/internal/platform/tenants"),
+        ("GET", "/api/v1/internal/platform/users"),
+        ("PATCH", "/api/v1/internal/platform/grants/{user_id}"),
         ("POST", "/api/v1/service-tokens"),
     }
 )

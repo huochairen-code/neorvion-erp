@@ -101,5 +101,6 @@ class UserOut(BaseModel):
     last_login_at: datetime | None = None
     must_change_password: bool = False
     is_platform_admin: bool = False
+    platform_role: str = "NONE"
 
     model_config = {"from_attributes": True}

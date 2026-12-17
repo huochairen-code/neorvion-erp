@@ -54,13 +54,13 @@ services:
       APP_HOST: 0.0.0.0
       APP_PORT: 8010
       JWT_ISSUER: neorvion-iam
-      JWT_AUDIENCES: neorvion-iam,neorvion-erp,neorvion-knowledge,neorvion-copilot
+      JWT_AUDIENCES: neorvion-iam,neorvion-erp,neorvion-knowledge,neorvion-copilot,neorvion-platform
       JWT_KEY_ID: jwt-v1
       JWT_PRIVATE_KEY_PATH: secrets/jwt/v1/private.pem
       JWT_PUBLIC_KEY_PATH: secrets/jwt/v1/public.pem
       JWT_ACCESS_EXPIRE_MINUTES: 30
       JWT_REFRESH_EXPIRE_DAYS: 7
-      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:8015,http://localhost:8016,http://localhost:8017,http://localhost:8018,http://localhost:8019,http://127.0.0.1:8015,http://127.0.0.1:8016,http://127.0.0.1:8017,http://127.0.0.1:8018,http://127.0.0.1:8019}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:8015,http://localhost:8016,http://localhost:8017,http://localhost:8018,http://localhost:8019,http://localhost:8020,http://127.0.0.1:8015,http://127.0.0.1:8016,http://127.0.0.1:8017,http://127.0.0.1:8018,http://127.0.0.1:8019,http://127.0.0.1:8020}
       MYSQL_HOST: mysql
       MYSQL_PORT: 3306
       MYSQL_USER: ${MYSQL_USER:-neorvion}
@@ -189,6 +189,9 @@ services:
       COPILOT_POSTGRES_USER: ${COPILOT_POSTGRES_USER:-neorvion_copilot}
       COPILOT_POSTGRES_PASSWORD: ${COPILOT_POSTGRES_PASSWORD:-change-me}
       COPILOT_POSTGRES_DB: ${COPILOT_POSTGRES_DB:-neorvion_copilot}
+      PLATFORM_POSTGRES_USER: ${PLATFORM_POSTGRES_USER:-neorvion_platform}
+      PLATFORM_POSTGRES_PASSWORD: ${PLATFORM_POSTGRES_PASSWORD:-change-me}
+      PLATFORM_POSTGRES_DB: ${PLATFORM_POSTGRES_DB:-neorvion_platform}
     ports:
       - "${POSTGRES_PORT:-5432}:5432"
     volumes:
@@ -271,6 +274,7 @@ services:
       IAM_JWKS_URL: http://iam:8010/.well-known/jwks.json
       IAM_REDIS_URL: redis://redis:6379/1
       IAM_SERVICE_TOKEN_URL: http://iam:8010/api/v1/service-tokens
+      IAM_INTERNAL_KEY: ${IAM_INTERNAL_KEY:-}
       DATABASE_URL: postgresql+psycopg://${COPILOT_POSTGRES_USER:-neorvion_copilot}:${COPILOT_POSTGRES_PASSWORD:-change-me}@postgres:5432/${COPILOT_POSTGRES_DB:-neorvion_copilot}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:8015,http://localhost:8018,http://localhost:8019,http://127.0.0.1:8015,http://127.0.0.1:8018,http://127.0.0.1:8019}
       MODEL_PROVIDER: ${COPILOT_MODEL_PROVIDER:-openai_compat}
@@ -426,6 +430,51 @@ services:
       INSIGHT_MAX_CONCURRENCY: ${COPILOT_INSIGHT_MAX_CONCURRENCY:-2}
       INSIGHT_MAX_ATTEMPTS: ${COPILOT_INSIGHT_MAX_ATTEMPTS:-3}
     command: python -m app.tasks.insight_worker
+
+  platform:
+    build:
+      context: .
+      dockerfile: services/platform/Dockerfile
+    container_name: neorvion-platform
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      iam:
+        condition: service_started
+    environment:
+      APP_ENV: development
+      APP_HOST: 0.0.0.0
+      APP_PORT: 8014
+      IAM_JWT_ISSUER: neorvion-iam
+      IAM_JWT_AUDIENCE: neorvion-platform
+      IAM_JWKS_URL: http://iam:8010/.well-known/jwks.json
+      IAM_BASE_URL: http://iam:8010
+      IAM_INTERNAL_KEY: ${IAM_INTERNAL_KEY:-}
+      DATABASE_URL: postgresql+psycopg://${PLATFORM_POSTGRES_USER:-neorvion_platform}:${PLATFORM_POSTGRES_PASSWORD:-change-me}@postgres:5432/${PLATFORM_POSTGRES_DB:-neorvion_platform}
+      REDIS_URL: redis://redis:6379/0
+      ERP_BASE_URL: http://erp:8011
+      KNOWLEDGE_BASE_URL: http://knowledge:8012
+      COPILOT_BASE_URL: http://copilot:8013
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:8020,http://127.0.0.1:8020}
+    ports:
+      - "8014:8014"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8014/api/v1/health')",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    command: >
+      sh -c "uv run --no-dev alembic upgrade head &&
+             uv run --no-dev uvicorn app.main:app --host 0.0.0.0 --port 8014 --proxy-headers --forwarded-allow-ips=127.0.0.1"
 
   nginx:
     image: nginx:1.27-alpine

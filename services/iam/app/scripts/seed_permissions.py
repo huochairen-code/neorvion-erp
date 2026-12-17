@@ -11,6 +11,7 @@ _APPS = (
     ("erp", "ERP 业务", "neorvion-erp", "跨境电商 ERP"),
     ("knowledge", "AI 知识库", "neorvion-knowledge", "企业知识检索与问答"),
     ("copilot", "ERP Copilot", "neorvion-copilot", "受控的 ERP 智能助手"),
+    ("platform", "Platform 中台", "neorvion-platform", "统一数据、评测与安全风控"),
 )
 
 

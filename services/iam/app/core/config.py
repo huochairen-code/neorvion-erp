@@ -25,7 +25,7 @@ class Settings(BaseSettings):
     enable_api_docs: bool = True
 
     jwt_issuer: str = "neorvion-iam"
-    jwt_audiences: str = "neorvion-iam,neorvion-erp,neorvion-knowledge,neorvion-copilot"
+    jwt_audiences: str = "neorvion-iam,neorvion-erp,neorvion-knowledge,neorvion-copilot,neorvion-platform"
     jwt_key_id: str = "jwt-v1"
     jwt_private_key_path: str = "secrets/jwt/v1/private.pem"
     jwt_public_key_path: str = "secrets/jwt/v1/public.pem"
@@ -38,7 +38,9 @@ class Settings(BaseSettings):
 
     cors_origins: str = (
         "http://localhost:8015,http://localhost:8016,http://localhost:8017,http://localhost:8018,"
-        "http://127.0.0.1:8015,http://127.0.0.1:8016,http://127.0.0.1:8017,http://127.0.0.1:8018"
+        "http://localhost:8019,http://localhost:8020,"
+        "http://127.0.0.1:8015,http://127.0.0.1:8016,http://127.0.0.1:8017,http://127.0.0.1:8018,"
+        "http://127.0.0.1:8019,http://127.0.0.1:8020"
     )
 
     refresh_cookie_name: str = "neorvion_refresh"

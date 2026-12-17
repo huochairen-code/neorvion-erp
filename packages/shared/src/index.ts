@@ -5,6 +5,7 @@ export {
   IAM_APP_NAME,
   KNOWLEDGE_APP_NAME,
   COPILOT_APP_NAME,
+  PLATFORM_APP_NAME,
 } from './constants/app';
 export {
   ERP_BASENAME,

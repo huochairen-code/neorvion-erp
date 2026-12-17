@@ -6,6 +6,8 @@ export interface UserProfile {
   created_at: string;
   last_login_at: string | null;
   must_change_password: boolean;
+  is_platform_admin?: boolean;
+  platform_role?: 'NONE' | 'VIEWER' | 'ADMIN';
 }
 
 export interface EncryptedPasswordPayload {

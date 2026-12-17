@@ -9,6 +9,7 @@ from app.api.v1.roles import router as role_router
 from app.api.v1.service_identities import router as service_identity_router
 from app.api.v1.sessions import router as session_router
 from app.api.v1.tenants import router as tenant_router
+from app.api.v1.platform_grants import router as platform_grant_router
 from app.api.v1.users import router as user_router
 
 api_router = APIRouter(prefix="/api/v1")
@@ -21,4 +22,5 @@ api_router.include_router(permission_router)
 api_router.include_router(role_router)
 api_router.include_router(tenant_router)
 api_router.include_router(user_router)
+api_router.include_router(platform_grant_router)
 api_router.include_router(catalog_router)

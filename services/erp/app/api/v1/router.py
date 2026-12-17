@@ -12,6 +12,7 @@ from app.api.v1.health import router as health_router
 from app.api.v1.inventory import router as inventory_router
 from app.api.v1.inventory import sku_router as product_sku_router
 from app.api.v1.operation_logs import router as operation_log_router
+from app.api.v1.platform_export import router as platform_export_router
 from app.api.v1.outbound_orders import router as outbound_order_router
 from app.api.v1.product_categories import router as product_category_router
 from app.api.v1.products import router as product_router
@@ -35,6 +36,7 @@ api_router = APIRouter(prefix="/api/v1")
 api_router.include_router(action_executions_router)
 api_router.include_router(action_preview_router)
 api_router.include_router(health_router, tags=["health"])
+api_router.include_router(platform_export_router)
 api_router.include_router(session_router)
 api_router.include_router(product_category_router)
 api_router.include_router(brand_router)

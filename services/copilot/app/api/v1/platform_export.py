@@ -1,0 +1,395 @@
+"""Platform 只读导出与评测调度。不向 Platform 开放用户 Copilot API 或写工具。"""
+
+from collections.abc import AsyncIterator
+from datetime import UTC, datetime, timedelta
+from typing import Annotated, Any
+
+from fastapi import APIRouter, Depends, Header, Query
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.config import settings
+from app.core.exceptions import AppError
+from app.core.permissions import PermissionCode
+from app.core.tenant import TenantContext
+from app.db.session import open_tenant_session
+from app.models.agent_trace import AgentRun
+from app.models.conversation import ToolRun
+from app.models.evaluation import ModelCall
+from app.models.governance import AIGovernanceAudit
+from app.schemas.common import ApiResponse, ok
+from app.schemas.evaluation import EvaluationRunCreate
+from app.services.evaluations import AgentEvaluationService
+from app.tasks.evaluation_queue import enqueue_evaluation
+
+router = APIRouter(prefix="/internal/platform", tags=["platform-export"])
+
+_PERMISSION_DENIED_CODES = frozenset({40372, 40373, 40374, 40378, 40379, 40383})
+
+
+def _require_export_key(
+    x_internal_key: str | None = Header(default=None, alias="X-Internal-Key"),
+) -> None:
+    expected = (settings.iam_internal_key or "").strip()
+    if not expected or not x_internal_key or x_internal_key != expected:
+        raise AppError("内部导出密钥无效", code=40331, status_code=403)
+
+
+def _parse_tenant_id(x_tenant_id: str | None = Header(default=None, alias="X-Tenant-ID")) -> int:
+    if not x_tenant_id or not x_tenant_id.strip():
+        raise AppError("缺少租户上下文", code=40030, status_code=400)
+    try:
+        tenant_id = int(x_tenant_id.strip())
+    except ValueError as exc:
+        raise AppError("租户上下文无效", code=40030, status_code=400) from exc
+    if tenant_id <= 0:
+        raise AppError("租户上下文无效", code=40030, status_code=400)
+    return tenant_id
+
+
+async def get_export_db(
+    _: Annotated[None, Depends(_require_export_key)],
+    tenant_id: Annotated[int, Depends(_parse_tenant_id)],
+) -> AsyncIterator[AsyncSession]:
+    session = open_tenant_session(tenant_id)
+    try:
+        yield session
+    finally:
+        await session.close()
+
+
+ExportDb = Annotated[AsyncSession, Depends(get_export_db)]
+ExportTenantId = Annotated[int, Depends(_parse_tenant_id)]
+
+
+def _export_context(tenant_id: int, actor_user_id: int = 0) -> TenantContext:
+    return TenantContext(
+        user_id=actor_user_id or 0,
+        tenant_id=tenant_id,
+        member_id=0,
+        is_owner=True,
+        role="PLATFORM",
+        permission_codes=frozenset(item.value for item in PermissionCode),
+        is_platform_admin=True,
+        subject_type="SERVICE",
+        authz_source="platform-export",
+    )
+
+
+@router.get("/health")
+async def export_health(
+    _: Annotated[None, Depends(_require_export_key)],
+) -> ApiResponse[dict[str, str]]:
+    return ok({"service": "copilot", "export": "ready"})
+
+
+@router.get("/metrics")
+async def export_metrics(
+    session: ExportDb,
+    tenant_id: ExportTenantId,
+    days: int = Query(default=7, ge=1, le=90),
+) -> ApiResponse[dict[str, Any]]:
+    """聚合 Agent / Tool / Model 运行指标。成本来自 model_calls.estimated_cost，标明估算。"""
+    since = datetime.now(UTC) - timedelta(days=days)
+    total = await session.scalar(
+        select(func.count())
+        .select_from(AgentRun)
+        .where(AgentRun.tenant_id == tenant_id, AgentRun.started_at >= since)
+    )
+    succeeded = await session.scalar(
+        select(func.count())
+        .select_from(AgentRun)
+        .where(
+            AgentRun.tenant_id == tenant_id,
+            AgentRun.started_at >= since,
+            AgentRun.status == "SUCCEEDED",
+        )
+    )
+    failed = await session.scalar(
+        select(func.count())
+        .select_from(AgentRun)
+        .where(
+            AgentRun.tenant_id == tenant_id,
+            AgentRun.started_at >= since,
+            AgentRun.status.in_(("FAILED", "TIMED_OUT")),
+        )
+    )
+    avg_ms = await session.scalar(
+        select(func.avg(AgentRun.total_duration_ms)).where(
+            AgentRun.tenant_id == tenant_id,
+            AgentRun.started_at >= since,
+            AgentRun.total_duration_ms.is_not(None),
+        )
+    )
+    tool_count = await session.scalar(
+        select(func.count())
+        .select_from(ToolRun)
+        .where(ToolRun.tenant_id == tenant_id, ToolRun.created_at >= since)
+    )
+    model_count = await session.scalar(
+        select(func.count())
+        .select_from(ModelCall)
+        .where(ModelCall.tenant_id == tenant_id, ModelCall.started_at >= since)
+    )
+    token_row = (
+        await session.execute(
+            select(
+                func.sum(ModelCall.input_tokens),
+                func.sum(ModelCall.output_tokens),
+                func.sum(ModelCall.estimated_cost),
+                func.max(ModelCall.pricing_version),
+                func.max(ModelCall.currency),
+            ).where(ModelCall.tenant_id == tenant_id, ModelCall.started_at >= since)
+        )
+    ).one()
+    total_n = int(total or 0)
+    succeeded_n = int(succeeded or 0)
+    failed_n = int(failed or 0)
+    return ok(
+        {
+            "tenant_id": tenant_id,
+            "source_service": "copilot",
+            "window_days": days,
+            "agent_run_count": total_n,
+            "agent_success_count": succeeded_n,
+            "agent_failed_count": failed_n,
+            "agent_success_rate": (succeeded_n / total_n) if total_n else None,
+            "agent_failure_rate": (failed_n / total_n) if total_n else None,
+            "agent_avg_duration_ms": float(avg_ms) if avg_ms is not None else None,
+            "tool_run_count": int(tool_count or 0),
+            "model_call_count": int(model_count or 0),
+            "input_tokens": int(token_row[0] or 0) if token_row[0] is not None else None,
+            "output_tokens": int(token_row[1] or 0) if token_row[1] is not None else None,
+            "estimated_cost": float(token_row[2]) if token_row[2] is not None else None,
+            "pricing_version": token_row[3],
+            "currency": token_row[4],
+            "cost_basis": "copilot_model_calls.estimated_cost，按当时 pricing_version 估算，不是账单。",
+        }
+    )
+
+
+@router.get("/agent-runs")
+async def export_agent_runs(
+    session: ExportDb,
+    tenant_id: ExportTenantId,
+    cursor: int = Query(default=0, ge=0),
+    limit: int = Query(default=100, ge=1, le=200),
+) -> ApiResponse[dict[str, Any]]:
+    rows = list(
+        (
+            await session.scalars(
+                select(AgentRun)
+                .where(AgentRun.tenant_id == tenant_id, AgentRun.id > cursor)
+                .order_by(AgentRun.id.asc())
+                .limit(limit)
+            )
+        ).all()
+    )
+    items = [
+        {
+            "source_record_id": str(row.id),
+            "tenant_id": tenant_id,
+            "event_type": "copilot.agent_run",
+            "occurred_at": row.started_at.isoformat() if row.started_at else None,
+            "trace_id": row.request_id,
+            "run_id": str(row.id),
+            "payload": {
+                "status": row.status,
+                "graph_type": row.graph_type,
+                "duration_ms": row.total_duration_ms,
+                "error_code": row.error_code,
+                "user_id": row.user_id,
+                "conversation_id": row.conversation_id,
+                "message_id": row.message_id,
+            },
+        }
+        for row in rows
+    ]
+    return ok(
+        {
+            "items": items,
+            "next_cursor": rows[-1].id if rows else cursor,
+            "has_more": len(rows) == limit,
+        }
+    )
+
+
+@router.get("/tool-runs")
+async def export_tool_runs(
+    session: ExportDb,
+    tenant_id: ExportTenantId,
+    cursor: int = Query(default=0, ge=0),
+    limit: int = Query(default=100, ge=1, le=200),
+) -> ApiResponse[dict[str, Any]]:
+    rows = list(
+        (
+            await session.scalars(
+                select(ToolRun)
+                .where(ToolRun.tenant_id == tenant_id, ToolRun.id > cursor)
+                .order_by(ToolRun.id.asc())
+                .limit(limit)
+            )
+        ).all()
+    )
+    items = [
+        {
+            "source_record_id": str(row.id),
+            "tenant_id": tenant_id,
+            "event_type": "copilot.tool_run",
+            "occurred_at": row.created_at.isoformat() if row.created_at else None,
+            "trace_id": row.tool_call_id,
+            "run_id": str(row.message_id),
+            "payload": {
+                "tool_name": row.tool_name,
+                "status": row.status,
+                "duration_ms": row.duration_ms,
+                "error_code": row.error_code,
+                "permission_denied": row.error_code in _PERMISSION_DENIED_CODES,
+            },
+        }
+        for row in rows
+    ]
+    return ok(
+        {
+            "items": items,
+            "next_cursor": rows[-1].id if rows else cursor,
+            "has_more": len(rows) == limit,
+        }
+    )
+
+
+@router.get("/security-events")
+async def export_security_events(
+    session: ExportDb,
+    tenant_id: ExportTenantId,
+    cursor: int = Query(default=0, ge=0),
+    limit: int = Query(default=100, ge=1, le=200),
+) -> ApiResponse[dict[str, Any]]:
+    """导出治理审计拒绝与工具权限拒绝。不含 Token / Prompt 原文。"""
+    audits = list(
+        (
+            await session.scalars(
+                select(AIGovernanceAudit)
+                .where(AIGovernanceAudit.tenant_id == tenant_id, AIGovernanceAudit.id > cursor)
+                .order_by(AIGovernanceAudit.id.asc())
+                .limit(limit)
+            )
+        ).all()
+    )
+    items: list[dict[str, Any]] = []
+    for row in audits:
+        action = (row.action or "").upper()
+        outcome = (row.outcome or "").upper()
+        if "DENIED" not in action and outcome not in {"DENIED", "REJECTED", "FAILED"}:
+            continue
+        items.append(
+            {
+                "source_record_id": f"audit:{row.id}",
+                "tenant_id": tenant_id,
+                "event_type": "copilot.governance_audit",
+                "occurred_at": row.created_at.isoformat() if row.created_at else None,
+                "trace_id": row.request_id or None,
+                "run_id": row.target_id,
+                "risk_type": "PERMISSION_DENIED" if "DENIED" in action else "EXECUTION_ANOMALY",
+                "severity": "HIGH" if "DENIED" in action else "MEDIUM",
+                "payload": {
+                    "action": row.action,
+                    "outcome": row.outcome,
+                    "target_type": row.target_type,
+                    "actor_user_id": row.actor_user_id,
+                    "safe_detail": row.safe_detail,
+                },
+            }
+        )
+    denied_tools = list(
+        (
+            await session.scalars(
+                select(ToolRun)
+                .where(
+                    ToolRun.tenant_id == tenant_id,
+                    ToolRun.error_code.in_(_PERMISSION_DENIED_CODES),
+                    ToolRun.id > cursor,
+                )
+                .order_by(ToolRun.id.asc())
+                .limit(limit)
+            )
+        ).all()
+    )
+    for row in denied_tools:
+        items.append(
+            {
+                "source_record_id": f"tool:{row.id}",
+                "tenant_id": tenant_id,
+                "event_type": "copilot.tool_denied",
+                "occurred_at": row.created_at.isoformat() if row.created_at else None,
+                "trace_id": row.tool_call_id,
+                "run_id": str(row.message_id),
+                "risk_type": "PERMISSION_DENIED",
+                "severity": "HIGH",
+                "payload": {
+                    "tool_name": row.tool_name,
+                    "error_code": row.error_code,
+                    "status": row.status,
+                },
+            }
+        )
+    next_ids = [row.id for row in audits] + [row.id for row in denied_tools]
+    return ok(
+        {
+            "items": items,
+            "next_cursor": max(next_ids) if next_ids else cursor,
+            "has_more": len(audits) == limit or len(denied_tools) == limit,
+        }
+    )
+
+
+@router.get("/evaluation/datasets")
+async def export_datasets(
+    session: ExportDb,
+    tenant_id: ExportTenantId,
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=50, ge=1, le=100),
+) -> ApiResponse[Any]:
+    return ok(await AgentEvaluationService(session, _export_context(tenant_id)).list_datasets(page, page_size))
+
+
+@router.get("/evaluation/datasets/{dataset_id}/versions")
+async def export_dataset_versions(
+    dataset_id: int,
+    session: ExportDb,
+    tenant_id: ExportTenantId,
+) -> ApiResponse[Any]:
+    versions = await AgentEvaluationService(session, _export_context(tenant_id)).versions(dataset_id)
+    return ok([item.model_dump(mode="json") for item in versions])
+
+
+@router.post("/evaluation/runs")
+async def start_evaluation_run(
+    payload: EvaluationRunCreate,
+    session: ExportDb,
+    tenant_id: ExportTenantId,
+    actor_user_id: int = Query(default=0, ge=0),
+) -> ApiResponse[Any]:
+    context = _export_context(tenant_id, actor_user_id)
+    row = await AgentEvaluationService(session, context).create_run(payload)
+    await enqueue_evaluation(tenant_id, context.user_id, row.id)
+    return ok(row.model_dump(mode="json"), "已排队评测")
+
+
+@router.get("/evaluation/runs/{run_id}")
+async def export_evaluation_run(
+    run_id: int,
+    session: ExportDb,
+    tenant_id: ExportTenantId,
+) -> ApiResponse[Any]:
+    detail = await AgentEvaluationService(session, _export_context(tenant_id)).run_detail(run_id)
+    return ok(detail.model_dump(mode="json"))
+
+
+@router.get("/evaluation/runs/{run_id}/metrics")
+async def export_evaluation_metrics(
+    run_id: int,
+    session: ExportDb,
+    tenant_id: ExportTenantId,
+) -> ApiResponse[Any]:
+    return ok(await AgentEvaluationService(session, _export_context(tenant_id)).metrics(run_id))

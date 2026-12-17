@@ -1,0 +1,270 @@
+import type { ApiResponse } from '@neorvion/shared';
+import { apiClient, unwrapApi } from './client';
+import { useFilterStore } from '@/stores/filter-store';
+
+function params(extra?: Record<string, string | number | undefined>) {
+  const tenantId = useFilterStore.getState().tenantId;
+  return { tenant_id: tenantId, ...extra };
+}
+
+export function getMe() {
+  return unwrapApi(apiClient.get<ApiResponse<PlatformMe>>('/api/v1/me'));
+}
+
+export function getTenants() {
+  return unwrapApi(apiClient.get<ApiResponse<PlatformTenant[]>>('/api/v1/tenants'));
+}
+
+export function getOverview() {
+  return unwrapApi(apiClient.get<ApiResponse<Record<string, unknown>>>('/api/v1/overview', { params: params() }));
+}
+
+export function getDataOverview() {
+  return unwrapApi(apiClient.get<ApiResponse<Record<string, unknown>>>('/api/v1/data/overview', { params: params() }));
+}
+
+export function getDataSources() {
+  return unwrapApi(apiClient.get<ApiResponse<DataSource[]>>('/api/v1/data/sources'));
+}
+
+export function syncSource(code: string) {
+  return unwrapApi(apiClient.post<ApiResponse<SyncJob>>(`/api/v1/data/sources/${code}/sync`, null, { params: params() }));
+}
+
+export function getSyncJobs(page = 1) {
+  return unwrapApi(apiClient.get<ApiResponse<Page<SyncJob>>>('/api/v1/data/sync-jobs', { params: { page } }));
+}
+
+export function getMetrics() {
+  return unwrapApi(apiClient.get<ApiResponse<MetricRow[]>>('/api/v1/data/metrics', { params: params() }));
+}
+
+export function getEvents(extra?: Record<string, string | number | undefined>) {
+  return unwrapApi(apiClient.get<ApiResponse<Page<RuntimeEvent>>>('/api/v1/data/events', { params: params(extra) }));
+}
+
+export function getEvalOverview() {
+  return unwrapApi(apiClient.get<ApiResponse<Record<string, unknown>>>('/api/v1/eval/overview', { params: params() }));
+}
+
+export function syncEvalTargets() {
+  return unwrapApi(apiClient.post<ApiResponse<{ synced: number }>>('/api/v1/eval/targets/sync', null, { params: params() }));
+}
+
+export function getEvalTargets() {
+  return unwrapApi(apiClient.get<ApiResponse<EvalTarget[]>>('/api/v1/eval/targets', { params: params() }));
+}
+
+export function createEvalJob(payload: { target_id: number; execution_kind?: string; idempotency_key?: string }) {
+  return unwrapApi(apiClient.post<ApiResponse<EvalJob>>('/api/v1/eval/jobs', payload, { params: params() }));
+}
+
+export function getEvalJobs(page = 1) {
+  return unwrapApi(apiClient.get<ApiResponse<Page<EvalJob>>>('/api/v1/eval/jobs', { params: params({ page }) }));
+}
+
+export function getEvalJob(id: number) {
+  return unwrapApi(apiClient.get<ApiResponse<EvalJobDetail>>(`/api/v1/eval/jobs/${id}`, { params: params() }));
+}
+
+export function getSecurityOverview() {
+  return unwrapApi(apiClient.get<ApiResponse<Record<string, unknown>>>('/api/v1/security/overview', { params: params() }));
+}
+
+export function scanSecurity() {
+  return unwrapApi(apiClient.post<ApiResponse<{ created: number }>>('/api/v1/security/scan', null, { params: params() }));
+}
+
+export function getSecurityEvents(page = 1, extra?: Record<string, string | number | undefined>) {
+  return unwrapApi(
+    apiClient.get<ApiResponse<Page<SecurityEvent>>>('/api/v1/security/events', { params: params({ page, ...extra }) }),
+  );
+}
+
+export function getSecurityEvent(id: number) {
+  return unwrapApi(apiClient.get<ApiResponse<SecurityEvent>>(`/api/v1/security/events/${id}`, { params: params() }));
+}
+
+export function handleSecurityEvent(id: number, action: string, comment?: string) {
+  return unwrapApi(
+    apiClient.post<ApiResponse<SecurityEvent>>(`/api/v1/security/events/${id}/handle`, { action, comment }, { params: params() }),
+  );
+}
+
+export function getRiskRules() {
+  return unwrapApi(apiClient.get<ApiResponse<RiskRule[]>>('/api/v1/security/rules'));
+}
+
+export function patchRiskRule(id: number, payload: Partial<Pick<RiskRule, 'enabled' | 'severity' | 'threshold'>>) {
+  return unwrapApi(apiClient.patch<ApiResponse<RiskRule>>(`/api/v1/security/rules/${id}`, payload));
+}
+
+export function getAuditLogs(page = 1) {
+  return unwrapApi(apiClient.get<ApiResponse<Page<AuditRow>>>('/api/v1/security/audit', { params: { page } }));
+}
+
+export function getAdminUsers(q?: string) {
+  return unwrapApi(apiClient.get<ApiResponse<AdminUser[]>>('/api/v1/admin/users', { params: { q } }));
+}
+
+export function setAdminRole(userId: number, platform_role: string) {
+  return unwrapApi(apiClient.patch<ApiResponse<AdminUser>>(`/api/v1/admin/users/${userId}/role`, { platform_role }));
+}
+
+export interface PlatformMe {
+  user_id: number;
+  email: string;
+  display_name: string;
+  platform_role: 'ADMIN' | 'VIEWER';
+  is_platform_admin: boolean;
+  status: string;
+}
+
+export interface PlatformTenant {
+  id: number;
+  name: string;
+  code: string;
+  status: string;
+}
+
+export interface Page<T> {
+  items: T[];
+  total: number;
+  page: number;
+  page_size: number;
+}
+
+export interface DataSource {
+  id: number;
+  service_code: string;
+  service_type: string;
+  display_name: string;
+  status: string;
+  last_sync_at: string | null;
+  last_sync_status: string | null;
+  last_error: string | null;
+}
+
+export interface SyncJob {
+  id: number;
+  source_service: string;
+  trigger: string;
+  status: string;
+  tenant_ids: number[];
+  stats: Record<string, unknown>;
+  error_message: string | null;
+  started_at: string | null;
+  finished_at: string | null;
+  created_at: string;
+}
+
+export interface MetricRow {
+  id: number;
+  source_service: string;
+  tenant_id: number;
+  metric_key: string;
+  metric_value: number | null;
+  currency: string | null;
+  unit: string | null;
+  availability: string;
+  unavailable_reason: string | null;
+  captured_at: string;
+}
+
+export interface RuntimeEvent {
+  id: number;
+  source_service: string;
+  source_record_id: string;
+  tenant_id: number;
+  event_type: string;
+  occurred_at: string;
+  trace_id: string | null;
+  run_id: string | null;
+  payload: Record<string, unknown>;
+}
+
+export interface EvalTarget {
+  id: number;
+  source_service: string;
+  tenant_id: number;
+  target_type: string;
+  source_dataset_id: number;
+  source_experiment_id: number | null;
+  display_name: string;
+  status: string;
+  current_version: number | null;
+}
+
+export interface EvalJob {
+  id: number;
+  target_id: number;
+  tenant_id: number;
+  source_service: string;
+  status: string;
+  execution_kind: string;
+  summary_metrics: Record<string, unknown>;
+  error_message: string | null;
+  created_at: string;
+  source_run_id: number | null;
+}
+
+export interface EvalCase {
+  id: number;
+  source_case_id: string;
+  status: string;
+  expected: Record<string, unknown>;
+  actual: Record<string, unknown>;
+  metrics: Record<string, unknown>;
+  failure_reason: string | null;
+  judge_type: string;
+}
+
+export interface EvalJobDetail {
+  job: EvalJob;
+  cases: EvalCase[];
+  failed_cases: EvalCase[];
+}
+
+export interface SecurityEvent {
+  id: number;
+  source_service: string;
+  tenant_id: number;
+  risk_type: string;
+  severity: string;
+  status: string;
+  detection_basis: string;
+  occurred_at: string;
+  trace_id: string | null;
+  run_id: string | null;
+  payload: Record<string, unknown>;
+}
+
+export interface RiskRule {
+  id: number;
+  code: string;
+  name: string;
+  enabled: boolean;
+  severity: string;
+  description: string;
+  detection_status: string;
+  threshold: Record<string, unknown>;
+}
+
+export interface AuditRow {
+  id: number;
+  actor_user_id: number;
+  action: string;
+  target_type: string;
+  target_id: string;
+  created_at: string;
+  detail: Record<string, unknown>;
+}
+
+export interface AdminUser {
+  id: number;
+  email: string;
+  display_name: string;
+  status: string;
+  platform_role: string;
+  is_platform_admin: boolean;
+}

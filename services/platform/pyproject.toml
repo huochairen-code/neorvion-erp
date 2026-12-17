@@ -1,0 +1,57 @@
+[project]
+name = "neorvion-platform-backend"
+version = "0.1.0"
+description = "Neorvion Platform V1: data, evaluation and security control plane"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "alembic>=1.16.5,<2",
+    "cryptography>=44.0.0,<47",
+    "fastapi[standard]>=0.117.1,<1",
+    "httpx>=0.28.1,<1",
+    "neorvion-security",
+    "pydantic-settings>=2.10.1,<3",
+    "psycopg[binary]>=3.2.9,<4",
+    "pyjwt>=2.10.1,<3",
+    "redis>=6.2.0,<8",
+    "sqlalchemy[asyncio]>=2.0.43,<3",
+    "uvicorn[standard]>=0.35.0,<1",
+]
+
+[tool.uv.sources]
+neorvion-security = { path = "../../packages/python/neorvion_security", editable = true }
+
+[dependency-groups]
+dev = [
+    "pytest>=8.4.2,<10",
+    "pytest-asyncio>=0.25.3,<2",
+    "ruff>=0.13.1,<1",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["app", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/conftest.py" = ["E402"]
+"tests/*.py" = ["E501"]
+"app/**/*.py" = ["E501"]
+"alembic/versions/*.py" = ["E501"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.pyright]
+venvPath = "."
+venv = ".venv"
+pythonVersion = "3.12"
+pythonPlatform = "All"
+extraPaths = [".", "../../packages/python/neorvion_security"]
+exclude = ["tests", "alembic", ".venv"]

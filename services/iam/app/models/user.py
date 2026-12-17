@@ -17,6 +17,14 @@ class UserStatus(StrEnum):
     DISABLED = "DISABLED"
 
 
+class PlatformRole(StrEnum):
+    """平台级角色。与租户 OWNER/ADMIN 分离，不能凭租户管理员身份进入 Platform。"""
+
+    NONE = "NONE"
+    VIEWER = "VIEWER"
+    ADMIN = "ADMIN"
+
+
 class User(TimestampMixin, Base):
     """全局用户身份。不含 tenant_id，一个用户后续可加入多个租户。"""
 
@@ -43,6 +51,12 @@ class User(TimestampMixin, Base):
         Boolean,
         nullable=False,
         server_default=false(),
+    )
+    # 平台中台角色。ADMIN 与 is_platform_admin 保持同步；VIEWER 只能只读访问 Platform。
+    platform_role: Mapped[str] = mapped_column(
+        String(16),
+        nullable=False,
+        server_default=PlatformRole.NONE.value,
     )
     # 一个用户可加入多个租户；关系行在 tenant_members，不要在本表写死 tenant_id。
     memberships: Mapped[list["TenantMember"]] = relationship(back_populates="user")

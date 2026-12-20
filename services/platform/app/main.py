@@ -13,7 +13,7 @@ from app.core.logging import setup_logging
 from app.core.request_id import REQUEST_ID_HEADER, RequestIdMiddleware
 from app.db.session import SessionLocal, close_database
 from app.services.bootstrap import bootstrap_catalog
-from app.tasks.worker import recover_loop
+from app.tasks.worker import recover_loop, scheduler_loop
 
 
 @asynccontextmanager
@@ -23,17 +23,20 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     async with SessionLocal() as session:
         await bootstrap_catalog(session)
     recover_task = None
+    scheduler_task = None
     if not settings.is_test:
         recover_task = asyncio.create_task(recover_loop(), name="platform-recover")
+        scheduler_task = asyncio.create_task(scheduler_loop(), name="platform-scheduler")
     try:
         yield
     finally:
-        if recover_task is not None:
-            recover_task.cancel()
-            try:
-                await recover_task
-            except asyncio.CancelledError:
-                pass
+        for task in (recover_task, scheduler_task):
+            if task is not None:
+                task.cancel()
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
         await close_clients()
         await close_database()
 
@@ -43,7 +46,7 @@ def create_app() -> FastAPI:
     app = FastAPI(
         title=settings.app_name,
         version=settings.app_version,
-        description="Neorvion Platform V2：数据采集可靠性、AI 可观测性与评测治理。",
+        description="Neorvion Platform V3：持续评测、质量门禁、发布评估与治理报告。",
         lifespan=lifespan,
         docs_url="/docs" if docs_enabled else None,
         redoc_url="/redoc" if docs_enabled else None,

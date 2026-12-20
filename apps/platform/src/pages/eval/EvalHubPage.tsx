@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { App, Button, Card, Descriptions, Empty, Spin, Table, Tag } from 'antd';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
+  cancelEvalJob,
   createEvalJob,
   getEvalJob,
   getEvalJobs,
@@ -106,11 +107,22 @@ export function EvalTargetsPage() {
 
 export function EvalJobDetailPage() {
   const { id } = useParams();
+  const { message } = App.useApp();
+  const client = useQueryClient();
   const tenantId = useFilterStore((s) => s.tenantId);
+  const me = useQuery({ queryKey: ['platform-me'], queryFn: getMe });
   const query = useQuery({
     queryKey: ['eval-job', id, tenantId],
     queryFn: () => getEvalJob(Number(id)),
     refetchInterval: 4000,
+  });
+  const cancel = useMutation({
+    mutationFn: () => cancelEvalJob(Number(id)),
+    onSuccess: () => {
+      message.success('已取消');
+      void client.invalidateQueries({ queryKey: ['eval-job', id] });
+    },
+    onError: (error: Error) => message.error(error.message),
   });
   if (query.isLoading) return <Spin />;
   if (query.error) return <Card>加载失败：{(query.error as Error).message}</Card>;
@@ -119,14 +131,27 @@ export function EvalJobDetailPage() {
   const cases = query.data?.cases ?? [];
   return (
     <div className="space-y-4">
-      <Card title={`评测任务 #${job?.id}`}>
+      <Card
+        title={`评测任务 #${job?.id}`}
+        extra={
+          me.data?.platform_role === 'ADMIN' && job?.status && ['QUEUED', 'RUNNING'].includes(job.status) ? (
+            <Button danger loading={cancel.isPending} onClick={() => cancel.mutate()}>
+              取消任务
+            </Button>
+          ) : null
+        }
+      >
         <Descriptions column={2}>
           <Descriptions.Item label="状态">{job?.status}</Descriptions.Item>
           <Descriptions.Item label="服务">{job?.source_service}</Descriptions.Item>
           <Descriptions.Item label="源 Run">{job?.source_run_id ?? '-'}</Descriptions.Item>
           <Descriptions.Item label="质量门禁">{job?.gate_status || 'PENDING'}</Descriptions.Item>
+          <Descriptions.Item label="触发">{job?.trigger_kind || 'MANUAL'}</Descriptions.Item>
           <Descriptions.Item label="错误">{job?.error_message || '-'}</Descriptions.Item>
         </Descriptions>
+        <p className="mt-2 text-xs text-[color:var(--nv-text-secondary)]">
+          估算消耗不得当作账单。actual_usage 来自源评测结果。
+        </p>
         <pre className="mt-3 overflow-auto text-xs">{JSON.stringify(job?.summary_metrics, null, 2)}</pre>
       </Card>
       <Card title="失败样本">

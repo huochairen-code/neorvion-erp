@@ -25,6 +25,7 @@ async def claim_sync_job(session: AsyncSession, job_id: int, *, owner: str) -> S
         update(SyncJob)
         .where(
             SyncJob.id == job_id,
+            SyncJob.attempt < SyncJob.max_attempts,
             or_(
                 SyncJob.status == "QUEUED",
                 and_(
@@ -50,10 +51,12 @@ async def claim_sync_job(session: AsyncSession, job_id: int, *, owner: str) -> S
 async def claim_eval_job(session: AsyncSession, job_id: int, *, owner: str) -> EvalJob | None:
     now = datetime.now(UTC)
     lease = now + timedelta(seconds=settings.job_lease_seconds)
+    timeout = now + timedelta(seconds=settings.eval_timeout_seconds)
     stmt = (
         update(EvalJob)
         .where(
             EvalJob.id == job_id,
+            EvalJob.attempt < EvalJob.max_attempts,
             or_(
                 EvalJob.status == "QUEUED",
                 and_(
@@ -69,6 +72,7 @@ async def claim_eval_job(session: AsyncSession, job_id: int, *, owner: str) -> E
             last_heartbeat_at=now,
             attempt=EvalJob.attempt + 1,
             started_at=now,
+            timeout_at=timeout,
         )
         .returning(EvalJob)
     )

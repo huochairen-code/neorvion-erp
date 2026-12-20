@@ -10,6 +10,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Index,
+    Numeric,
     String,
     Text,
     UniqueConstraint,
@@ -57,6 +58,13 @@ class EvalJob(Base):
         UniqueConstraint("idempotency_key", name="uq_platform_eval_job_idempotency"),
         Index("ix_platform_eval_jobs_status", "status", "created_at"),
         Index("ix_platform_eval_jobs_lease", "status", "lease_until"),
+        Index(
+            "uq_platform_eval_job_plan_trigger",
+            "plan_id",
+            "trigger_key",
+            unique=True,
+            postgresql_where=text("plan_id IS NOT NULL AND trigger_key IS NOT NULL"),
+        ),
         CheckConstraint(
             "status IN ('QUEUED','RUNNING','SUCCESS','FAILED','CANCELLED')",
             name="ck_platform_eval_job_status",
@@ -102,6 +110,21 @@ class EvalJob(Base):
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"))
+    # 持续评测：计划关联、触发去重、超时与预算。最终状态只写 PostgreSQL。
+    plan_id: Mapped[int | None] = mapped_column(BigInteger, index=True)
+    trigger_kind: Mapped[str] = mapped_column(String(32), nullable=False, server_default="MANUAL")
+    trigger_key: Mapped[str | None] = mapped_column(String(160))
+    timeout_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    max_attempts: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="3")
+    cancelled_by: Mapped[int | None] = mapped_column(BigInteger)
+    token_budget: Mapped[int | None] = mapped_column(BigInteger)
+    cost_budget: Mapped[float | None] = mapped_column(Numeric(18, 8))
+    estimated_usage: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, server_default=text("'{}'::jsonb")
+    )
+    actual_usage: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, server_default=text("'{}'::jsonb")
+    )
 
 
 class EvalCaseResult(Base):
@@ -175,9 +198,14 @@ class EvalRegressionCase(Base):
             name="uq_platform_eval_regression",
         ),
         Index("ix_platform_eval_regression_status", "confirmation_status", "created_at"),
+        Index("ix_platform_eval_regression_fingerprint", "fingerprint"),
         CheckConstraint(
             "confirmation_status IN ('DRAFT','CONFIRMED','REJECTED')",
             name="ck_platform_eval_regression_status",
+        ),
+        CheckConstraint(
+            "expected_origin IN ('EMPTY','HUMAN','LLM_ASSIST')",
+            name="ck_platform_eval_regression_expected_origin",
         ),
     )
 
@@ -198,3 +226,67 @@ class EvalRegressionCase(Base):
     confirmed_by: Mapped[int | None] = mapped_column(BigInteger)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"))
     confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    source_kind: Mapped[str] = mapped_column(String(32), nullable=False, server_default="MANUAL")
+    detection_basis: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    suspected_stage: Mapped[str | None] = mapped_column(String(64))
+    expected_origin: Mapped[str] = mapped_column(String(16), nullable=False, server_default="EMPTY")
+    occurrence_count: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="1")
+    fingerprint: Mapped[str | None] = mapped_column(String(160))
+    dataset_version_id: Mapped[int | None] = mapped_column(BigInteger)
+    source_run_id: Mapped[str | None] = mapped_column(String(64))
+    security_event_id: Mapped[int | None] = mapped_column(BigInteger)
+    promoted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class EvalPlan(Base):
+    """持续评测计划。调度器只发现到期计划，Worker 执行，源服务跑评测。"""
+
+    __tablename__ = "platform_eval_plans"
+    __table_args__ = (
+        Index("ix_platform_eval_plans_due", "enabled", "paused", "next_run_at"),
+        Index("ix_platform_eval_plans_tenant", "tenant_id", "enabled"),
+        CheckConstraint(
+            "trigger_kind IN ('MANUAL','INTERVAL','VERSION_CHANGE','CANDIDATE')",
+            name="ck_platform_eval_plan_trigger",
+        ),
+        CheckConstraint(
+            "execution_kind IN ('REPLAY','SELECTOR_LIVE','INTENT_LIVE')",
+            name="ck_platform_eval_plan_kind",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    target_id: Mapped[int] = mapped_column(
+        BigInteger,
+        ForeignKey("platform_eval_targets.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    tenant_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    source_service: Mapped[str] = mapped_column(String(32), nullable=False)
+    dataset_version_id: Mapped[int | None] = mapped_column(BigInteger)
+    execution_kind: Mapped[str] = mapped_column(String(32), nullable=False, server_default="REPLAY")
+    eval_config: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, server_default=text("'{}'::jsonb")
+    )
+    scoring: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
+    baseline_job_id: Mapped[int | None] = mapped_column(BigInteger)
+    gate_policy: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, server_default=text("'{}'::jsonb")
+    )
+    trigger_kind: Mapped[str] = mapped_column(String(32), nullable=False, server_default="MANUAL")
+    interval_minutes: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="1440")
+    timeout_seconds: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="1800")
+    max_retries: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="2")
+    max_concurrency: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="1")
+    max_samples: Mapped[int | None] = mapped_column(BigInteger)
+    token_budget: Mapped[int | None] = mapped_column(BigInteger)
+    cost_budget: Mapped[float | None] = mapped_column(Numeric(18, 8))
+    min_interval_seconds: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="300")
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
+    paused: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    last_triggered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    next_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_by: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"))

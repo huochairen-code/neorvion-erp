@@ -9,6 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.clients import copilot_client, knowledge_client
 from app.core.exceptions import AppError
 from app.core.redaction import redact
 from app.models.evaluation import (
@@ -20,13 +21,8 @@ from app.models.evaluation import (
 )
 from app.schemas.auth import PlatformPrincipal
 from app.services.audit import AuditService
-
-DEFAULT_GATES = {
-    "min_pass_rate": 0.8,
-    "min_sample_size": 5,
-    "max_latency_regression_ratio": 1.2,
-    "max_token_growth_ratio": 1.3,
-}
+from app.services.quality_gate import DEFAULT_AGENT_RULES as DEFAULT_GATES
+from app.services.quality_gate import apply_quality_gate
 
 COPILOT_ATTR = {
     "INTENT": "INTENT_ERROR",
@@ -98,59 +94,7 @@ def attribute_knowledge_case(item: dict[str, Any]) -> dict[str, str]:
     return {"code": "UNKNOWN", "source": "AUTO"}
 
 
-def apply_quality_gate(job: EvalJob, baseline: EvalJob | None = None) -> None:
-    """样本不足或指标缺失时判定 INCONCLUSIVE，不得误判通过。"""
-    metrics = job.summary_metrics or {}
-    cases = metrics.get("case_count") or metrics.get("total") or metrics.get("n")
-    pass_rate = (
-        metrics.get("pass_rate")
-        or metrics.get("success_rate")
-        or (metrics.get("generation") or {}).get("pass_rate")
-    )
-    detail: dict[str, Any] = {"gates": DEFAULT_GATES, "metrics_used": {}}
-    if cases is None:
-        job.gate_status = "INCONCLUSIVE"
-        job.gate_detail = {**detail, "reason": "缺少样本数量，不能判定通过"}
-        return
-    try:
-        sample = int(cases)
-    except (TypeError, ValueError):
-        job.gate_status = "INCONCLUSIVE"
-        job.gate_detail = {**detail, "reason": "样本数量无法解析"}
-        return
-    detail["metrics_used"]["sample_size"] = sample
-    if sample < int(DEFAULT_GATES["min_sample_size"]):
-        job.gate_status = "INCONCLUSIVE"
-        job.gate_detail = {**detail, "reason": "样本不足"}
-        return
-    if pass_rate is None:
-        job.gate_status = "INCONCLUSIVE"
-        job.gate_detail = {**detail, "reason": "缺少通过率"}
-        return
-    try:
-        rate = float(pass_rate)
-    except (TypeError, ValueError):
-        job.gate_status = "INCONCLUSIVE"
-        job.gate_detail = {**detail, "reason": "通过率无法解析"}
-        return
-    detail["metrics_used"]["pass_rate"] = rate
-    if rate < float(DEFAULT_GATES["min_pass_rate"]):
-        job.gate_status = "FAILED"
-        job.gate_detail = {**detail, "reason": "通过率低于门禁"}
-        return
-    if baseline is not None:
-        base_metrics = baseline.summary_metrics or {}
-        candidate_latency = metrics.get("avg_duration_ms") or metrics.get("latency_p95_ms")
-        base_latency = base_metrics.get("avg_duration_ms") or base_metrics.get("latency_p95_ms")
-        if candidate_latency is not None and base_latency:
-            ratio = float(candidate_latency) / float(base_latency)
-            detail["metrics_used"]["latency_ratio"] = ratio
-            if ratio > float(DEFAULT_GATES["max_latency_regression_ratio"]):
-                job.gate_status = "FAILED"
-                job.gate_detail = {**detail, "reason": "耗时退化超过门禁"}
-                return
-    job.gate_status = "PASSED"
-    job.gate_detail = {**detail, "reason": "达到基础质量门禁"}
+# apply_quality_gate 实现见 quality_gate.py。此处再导出以兼容 V2 测试。
 
 
 class EvalGovernanceService:
@@ -326,12 +270,38 @@ class EvalGovernanceService:
         case_id: int,
         *,
         status: str,
+        expected: dict[str, Any] | None = None,
+        expected_tools: list[str] | None = None,
+        expected_origin: str | None = None,
+        promote: bool = False,
+        freeze: bool = False,
     ) -> EvalRegressionCase:
         row = await self.session.get(EvalRegressionCase, case_id)
         if row is None or row.tenant_id not in tenant_ids:
             raise AppError("回归案例不存在或不可访问", code=40466, status_code=404)
         if status not in {"CONFIRMED", "REJECTED"}:
             raise AppError("确认状态无效", code=40066, status_code=400)
+        if expected:
+            row.expected = redact(expected)
+        if expected_tools is not None:
+            row.expected_tools = list(expected_tools)
+        if expected_origin:
+            if expected_origin not in {"EMPTY", "HUMAN", "LLM_ASSIST"}:
+                raise AppError("预期结果来源无效", code=40067, status_code=400)
+            row.expected_origin = expected_origin
+        if status == "CONFIRMED":
+            has_expected = bool(row.expected) or bool(row.expected_tools)
+            if not has_expected:
+                raise AppError("确认前必须补充预期结果或预期工具", code=40068, status_code=400)
+            if row.expected_origin == "EMPTY":
+                row.expected_origin = "HUMAN"
+            if row.expected_origin == "LLM_ASSIST":
+                extra = dict(row.expected or {})
+                extra["origin"] = "LLM_ASSIST"
+                extra["requires_human_confirm"] = True
+                row.expected = extra
+            if promote:
+                await self._promote_to_dataset(row, freeze=freeze)
         row.confirmation_status = status
         row.confirmed_by = principal.user_id
         row.confirmed_at = datetime.now(UTC)
@@ -341,10 +311,73 @@ class EvalGovernanceService:
             target_type="eval_regression",
             target_id=str(row.id),
             tenant_scope=[row.tenant_id],
+            detail={"promote": promote, "freeze": freeze, "expected_origin": row.expected_origin},
         )
         await self.session.commit()
         await self.session.refresh(row)
         return row
+
+    async def _promote_to_dataset(self, row: EvalRegressionCase, *, freeze: bool) -> None:
+        """把已确认案例写入租户自己的源数据集并可选冻结新版本。
+
+        不把租户原文复制到全局数据集。冻结是新增版本，不改已冻结历史。
+        """
+        if row.target_id is None:
+            raise AppError("确认并写入数据集时必须指定评测对象", code=40069, status_code=400)
+        target = await self.session.get(EvalTarget, row.target_id)
+        if target is None:
+            raise AppError("评测对象不存在", code=40461, status_code=404)
+        external_key = f"plat-{row.id}-{row.source_case_id or row.source_trace_id or 'case'}"[:96]
+        if target.source_service == "copilot":
+            await copilot_client.post(
+                f"/api/v1/internal/platform/evaluation/datasets/{target.source_dataset_id}/cases",
+                tenant_id=row.tenant_id,
+                params={"actor_user_id": row.confirmed_by or row.created_by},
+                json={
+                    "external_key": external_key,
+                    "case_type": row.source_kind or "regression",
+                    "user_input": row.question or row.failure_summary,
+                    "expected_behavior": row.expected or {"summary": row.failure_summary},
+                    "expected_tools": {"required": list(row.expected_tools or [])},
+                    "status": "READY",
+                    "scenario_config": {
+                        "source": "platform-regression",
+                        "trace_id": row.source_trace_id,
+                    },
+                },
+            )
+            if freeze:
+                version = await copilot_client.post(
+                    f"/api/v1/internal/platform/evaluation/datasets/{target.source_dataset_id}/freeze",
+                    tenant_id=row.tenant_id,
+                    params={"actor_user_id": row.confirmed_by or row.created_by},
+                )
+                row.dataset_version_id = int(version.get("id") or version.get("version") or 0) or None
+                target.current_version = int(version.get("id") or target.current_version or 0) or target.current_version
+        elif target.source_service == "knowledge":
+            await knowledge_client.post(
+                f"/api/v1/internal/platform/evaluation/datasets/{target.source_dataset_id}/cases",
+                tenant_id=row.tenant_id,
+                params={"actor_user_id": row.confirmed_by or row.created_by},
+                json={
+                    "question": row.question or row.failure_summary,
+                    "expected_answer": str((row.expected or {}).get("answer") or "") or None,
+                    "external_key": external_key,
+                    "tags": ["platform-regression", row.source_kind],
+                    "needs_human_review": False,
+                },
+            )
+            if freeze:
+                version = await knowledge_client.post(
+                    f"/api/v1/internal/platform/evaluation/datasets/{target.source_dataset_id}/freeze",
+                    tenant_id=row.tenant_id,
+                    params={"actor_user_id": row.confirmed_by or row.created_by},
+                )
+                row.dataset_version_id = int(version.get("version") or version.get("id") or 0) or None
+                target.current_version = row.dataset_version_id or target.current_version
+        else:
+            raise AppError("该来源暂不支持自动写入数据集", code=40070, status_code=400)
+        row.promoted_at = datetime.now(UTC)
 
     async def list_regression(
         self, tenant_ids: list[int], page: int, page_size: int

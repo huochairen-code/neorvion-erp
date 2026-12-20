@@ -49,6 +49,7 @@ def test_quality_gate_fails_low_pass_rate() -> None:
         execution_kind="REPLAY",
         triggered_by=1,
         idempotency_key="k2",
+        status="SUCCESS",
         summary_metrics={"case_count": 10, "pass_rate": 0.2},
     )
     apply_quality_gate(job)
@@ -64,6 +65,7 @@ def test_quality_gate_passes_with_enough_samples() -> None:
         execution_kind="REPLAY",
         triggered_by=1,
         idempotency_key="k3",
+        status="SUCCESS",
         summary_metrics={"case_count": 10, "pass_rate": 0.9},
     )
     apply_quality_gate(job)

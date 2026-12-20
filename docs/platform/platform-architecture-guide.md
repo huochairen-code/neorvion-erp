@@ -1,0 +1,101 @@
+# Neorvion Platform 架构指南（V1～V3）
+
+本文说明当前仓库里真实跑起来的 Platform，不是未来规划。
+
+## 1. 一句话定位
+
+Platform 是供应商运营治理后台：跨租户看数据、调度源服务评测、登记风险、做发布质量判定。
+
+Copilot Harness 负责一次 Agent 怎么跑。Platform 不取代 Runtime、Skill、MCP、RAG 或评测引擎。
+
+## 2. 整体结构
+
+```mermaid
+flowchart TD
+  A[平台管理员] --> B[apps/platform]
+  B --> C[services/platform]
+  C --> D[IAM 平台角色与租户授权]
+  C --> E[ERP 指标导出]
+  C --> F[Knowledge RAG 评测]
+  C --> G[Copilot Agent 评测与运行记录]
+  E --> H[(platform PostgreSQL)]
+  F --> H
+  G --> H
+  C --> I[(Redis 锁)]
+  H --> B
+```
+
+一个前端 `apps/platform`，一个后端 `services/platform`。独立逻辑库。源服务继续用各自租户库。
+
+## 3. V1 / V2 / V3 关系
+
+| 版本 | 解决什么 | 不解决什么 |
+|---|---|---|
+| V1 | 三个中台进一个后台，能同步、能调度评测、能记风险 | 身份会话、同步租约、Trace、对比 |
+| V2 | 可靠采集、重建 Trace、对比、归因、草稿回归、基础门禁、告警冷却 | 定时评测、自动发现、发布评估、报告 |
+| V3 | 持续评测计划、候选案例、门禁策略版本、发布评估、治理报告 | 自动部署、自动改 Prompt、完整 CI/CD |
+
+## 4. 职责边界
+
+| 能力 | 负责方 |
+|---|---|
+| 登录、平台角色、租户 grant | IAM |
+| 实时 ToolPolicy / Approval / Guardrail | Copilot / 源服务 |
+| RAG 检索与评测执行 | Knowledge |
+| Agent Runtime / Skill / MCP | Copilot Harness |
+| 跨服务同步、观测、调度、门禁、报告 | Platform |
+
+Platform 不可用时，源服务权限检查必须仍有效。本仓库没有把实时鉴权放到 Platform 请求链上。
+
+## 5. 质量治理闭环
+
+```mermaid
+flowchart TD
+  A[源服务真实运行] --> B[同步 RuntimeEvent]
+  B --> C[重建 Trace]
+  C --> D[发现 DRAFT 候选]
+  D --> E[人工确认预期]
+  E --> F[冻结新数据集版本]
+  F --> G[持续评测计划]
+  G --> H[Worker 调度 REPLAY]
+  H --> I[源评测执行器]
+  I --> J[对比基线]
+  J --> K[质量门禁]
+  K --> L[发布评估]
+  L --> M[治理报告]
+  M --> A
+```
+
+## 6. Harness 对照（真实源码）
+
+| Harness 能力 | Copilot 位置 | Platform 治理 |
+|---|---|---|
+| Intent | `services/copilot/app/intent/` | 失败归因 INTENT_ERROR |
+| Context | `app/context/builder.py` | CONTEXT_ERROR |
+| Task | `app/business_tasks/` | 运行事件 task_run |
+| Memory | 会话上下文，非独立 Memory 服务 | 不复制记忆正文 |
+| Runtime | `app/graph/workflow.py` | 调度评测，不第二套 Runtime |
+| Tool | `app/tools/executor.py` | 工具失败候选 / 权限拒绝 |
+| Skill | `app/skills/` | SKILL_SELECTION_ERROR |
+| MCP | `app/mcp/` | 安全事件接入 |
+| Checkpoint | Action 图检查点 | 不迁移 |
+| Persistent Execution | `persistent_chat.py` | 同步 AgentRun |
+| Guardrail | ToolPolicy / quotas | 离线规则，不替代实时门禁 |
+| Approval | `action_executions.py` | 审计，不自动批准 |
+| Observability | AgentRun/ToolRun/ModelCall | 重建 Trace |
+| Evaluation | `app/services/evaluations.py` | 计划、对比、门禁 |
+
+选择理由：源服务已有执行器和冻结数据集。引入 Langfuse / Ragas / Airflow 会重复运行记录或把业务数据送出进程。
+
+## 7. 当前阶段毕业标准
+
+达到：三个中台有真实数据闭环；平台账户与租户账户隔离；评测可真实调度且默认 REPLAY；门禁不会把证据不足判通过；报告基于入库统计。
+
+未达到也不阻塞毕业：OTel Collector、服务身份 JWT 全面替换、生产自动部署、千万级存储分层。
+
+剩余问题分类：
+
+- 当前必须：REPLAY 安全边界、跨租户后端过滤、任务唯一键。已做。
+- 可接受局限：重建 Trace、内部密钥、无外部告警。
+- 规模变大后再做：分区、CDC、独立分析库。
+- 不属于当前目标：Kafka 流水线、自动修代码 Agent。

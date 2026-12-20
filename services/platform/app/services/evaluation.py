@@ -13,14 +13,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.clients import copilot_client, knowledge_client
 from app.core.exceptions import AppError
 from app.core.redaction import redact, strip_io
-from app.models.evaluation import EvalCaseResult, EvalJob, EvalTarget
 from app.schemas.auth import PlatformPrincipal
 from app.services.audit import AuditService
-from app.services.eval_governance import (
-    apply_quality_gate,
-    attribute_copilot_case,
-    attribute_knowledge_case,
-)
+from app.models.evaluation import EvalCaseResult, EvalJob, EvalPlan, EvalTarget
+from app.services.eval_governance import attribute_copilot_case, attribute_knowledge_case
+from app.services.quality_gate import apply_quality_gate
+from app.services.schedule import reject_live_kind
 from app.tasks.claim import claim_eval_job, heartbeat_eval, worker_id
 from app.tasks.locks import acquire_lock, lock_key, release_lock
 
@@ -129,6 +127,11 @@ class EvaluationHubService:
         target = await self.session.get(EvalTarget, target_id)
         if target is None or target.tenant_id not in tenant_ids:
             raise AppError("评测对象不存在或不可访问", code=40461, status_code=404)
+        live_error = reject_live_kind(execution_kind)
+        if live_error and execution_kind == "END_TO_END":
+            raise AppError(live_error, code=40080, status_code=400)
+        if execution_kind not in {"REPLAY", "SELECTOR_LIVE", "INTENT_LIVE"}:
+            raise AppError("不支持的评测模式", code=40080, status_code=400)
         key = idempotency_key or f"eval:{target_id}:{principal.user_id}:{uuid.uuid4().hex[:10]}"
         existing = await self.session.scalar(select(EvalJob).where(EvalJob.idempotency_key == key))
         if existing is not None:
@@ -147,6 +150,14 @@ class EvaluationHubService:
             triggered_by=principal.user_id,
             idempotency_key=key,
             config_snapshot={
+                "requested": {
+                    "target_name": target.display_name,
+                    "execution_kind": execution_kind,
+                    "requested_version": source_dataset_version_id or target.current_version,
+                },
+                "runtime": {},
+                "archived": {},
+                "unknown": [],
                 "target_name": target.display_name,
                 "target_extra": target.extra,
                 "execution_kind": execution_kind,
@@ -182,9 +193,13 @@ class EvaluationHubService:
                 raise AppError("评测任务不存在", code=40460, status_code=404)
             if claimed is None and job.status not in {"QUEUED", "RUNNING"}:
                 return job
+            if job.status == "CANCELLED":
+                return job
             if job.source_run_id:
                 await self.collect_job(job.id)
                 return await self.session.get(EvalJob, job_id) or job
+            if claimed is None:
+                return job
             try:
                 await heartbeat_eval(self.session, job.id, owner=owner)
                 if job.source_service == "knowledge":
@@ -215,10 +230,50 @@ class EvaluationHubService:
         else:
             await self._collect_copilot(job)
         if job.status == "SUCCESS":
-            apply_quality_gate(job)
+            await self._apply_gate(job)
         await self.session.commit()
         await self.session.refresh(job)
         return job
+
+    async def cancel_job(
+        self, principal: PlatformPrincipal, job_id: int, tenant_ids: list[int]
+    ) -> EvalJob:
+        job = await self.get_job(job_id, tenant_ids)
+        if job.status in {"SUCCESS", "FAILED", "CANCELLED"}:
+            return job
+        job.status = "CANCELLED"
+        job.cancelled_by = principal.user_id
+        job.finished_at = datetime.now(UTC)
+        job.lease_until = None
+        job.error_message = "管理员取消"
+        await AuditService(self.session).write(
+            principal,
+            action="EVAL_JOB_CANCELLED",
+            target_type="eval_job",
+            target_id=str(job.id),
+            tenant_scope=[job.tenant_id],
+        )
+        await self.session.commit()
+        await self.session.refresh(job)
+        return job
+
+    async def _apply_gate(self, job: EvalJob) -> None:
+        baseline = None
+        policy = None
+        if job.plan_id:
+            plan = await self.session.get(EvalPlan, job.plan_id)
+            if plan:
+                policy = plan.gate_policy or None
+                if plan.baseline_job_id:
+                    baseline = await self.session.get(EvalJob, plan.baseline_job_id)
+        cases = list(
+            (
+                await self.session.scalars(
+                    select(EvalCaseResult).where(EvalCaseResult.job_id == job.id)
+                )
+            ).all()
+        )
+        apply_quality_gate(job, policy=policy, baseline=baseline, cases=cases, security_eval_passed=True)
 
     async def _sync_knowledge(self, tenant_id: int) -> int:
         data = await knowledge_client.get(
@@ -297,14 +352,14 @@ class EvaluationHubService:
         job.source_run_id = int(row["id"])
         job.source_dataset_version = row.get("dataset_version")
         snapshot = dict(job.config_snapshot or {})
-        snapshot.update(
-            {
-                "source_run_id": row.get("id"),
-                "dataset_version": row.get("dataset_version"),
-                "config_snapshot": row.get("config_snapshot") or {},
-                "dataset_snapshot_meta": row.get("dataset_snapshot_meta") or {},
-            }
-        )
+        runtime = {
+            "source_run_id": row.get("id"),
+            "dataset_version": row.get("dataset_version"),
+            "config_snapshot": row.get("config_snapshot") or {},
+            "dataset_snapshot_meta": row.get("dataset_snapshot_meta") or {},
+        }
+        snapshot.update(runtime)
+        snapshot["runtime"] = runtime
         job.config_snapshot = redact(snapshot)
         job.dataset_content_hash = str(
             ((row.get("dataset_snapshot_meta") or {}).get("content_hash"))
@@ -335,29 +390,34 @@ class EvaluationHubService:
             raise AppError("指定的数据集版本不存在，拒绝回退到最新版本", code=40064, status_code=400)
         version_id = int(picked["id"])
         job.source_dataset_version = version_id
+        payload: dict[str, Any] = {
+            "dataset_version_id": version_id,
+            "mode": "SINGLE",
+            "execution_kind": job.execution_kind or "REPLAY",
+            "idempotency_key": job.idempotency_key,
+        }
+        if job.token_budget:
+            payload["token_budget"] = int(job.token_budget)
+        if job.cost_budget is not None:
+            payload["cost_budget"] = float(job.cost_budget)
         row = await copilot_client.post(
             "/api/v1/internal/platform/evaluation/runs",
             tenant_id=job.tenant_id,
             params={"actor_user_id": job.triggered_by},
-            json={
-                "dataset_version_id": version_id,
-                "mode": "SINGLE",
-                "execution_kind": job.execution_kind or "REPLAY",
-                "idempotency_key": job.idempotency_key,
-            },
+            json=payload,
         )
         job.source_run_id = int(row["id"])
         snapshot = dict(job.config_snapshot or {})
-        snapshot.update(
-            {
-                "source_run_id": row.get("id"),
-                "dataset_version_id": version_id,
-                "content_hash": picked.get("content_hash"),
-                "config_snapshot": row.get("config_snapshot") or {},
-                "fingerprint": row.get("fingerprint"),
-                "execution_kind": row.get("execution_kind") or job.execution_kind,
-            }
-        )
+        runtime = {
+            "source_run_id": row.get("id"),
+            "dataset_version_id": version_id,
+            "content_hash": picked.get("content_hash"),
+            "config_snapshot": row.get("config_snapshot") or {},
+            "fingerprint": row.get("fingerprint"),
+            "execution_kind": row.get("execution_kind") or job.execution_kind,
+        }
+        snapshot.update(runtime)
+        snapshot["runtime"] = runtime
         job.config_snapshot = redact(snapshot)
         job.dataset_content_hash = str(picked.get("content_hash") or "") or None
         await self.session.flush()
@@ -370,10 +430,17 @@ class EvaluationHubService:
         status = str(row.get("status") or "").upper()
         job.summary_metrics = redact(row.get("metrics") or {})
         snapshot = dict(job.config_snapshot or {})
+        archived = {
+            "config_snapshot": row.get("config_snapshot") or snapshot.get("config_snapshot") or {},
+            "usage": row.get("usage") or {},
+            "status": status,
+        }
+        snapshot["archived"] = archived
         if row.get("config_snapshot"):
             snapshot["config_snapshot"] = row.get("config_snapshot")
         if row.get("usage"):
             snapshot["usage"] = row.get("usage")
+            job.actual_usage = redact(row.get("usage") or {})
         job.config_snapshot = redact(snapshot)
         job.status = _map_job_status(status)
         if job.status in {"SUCCESS", "FAILED", "CANCELLED"}:
@@ -444,8 +511,21 @@ class EvaluationHubService:
         )
         job.summary_metrics = redact(metrics if isinstance(metrics, dict) else {"raw": metrics})
         snapshot = dict(job.config_snapshot or {})
-        snapshot["config_snapshot"] = detail.get("config_snapshot") or snapshot.get("config_snapshot") or {}
+        archived = {
+            "config_snapshot": detail.get("config_snapshot") or snapshot.get("config_snapshot") or {},
+            "fingerprint": detail.get("fingerprint"),
+            "status": status,
+        }
+        snapshot["archived"] = archived
+        snapshot["config_snapshot"] = archived["config_snapshot"]
         snapshot["fingerprint"] = detail.get("fingerprint")
+        usage = {}
+        if isinstance(metrics, dict):
+            usage = {
+                "total_tokens": metrics.get("total_tokens") or metrics.get("token_usage"),
+                "source": "copilot_metrics",
+            }
+        job.actual_usage = redact(usage)
         job.config_snapshot = redact(snapshot)
         job.status = _map_job_status(status)
         if job.status in {"SUCCESS", "FAILED", "CANCELLED"}:

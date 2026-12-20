@@ -1,13 +1,28 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { App, Button, Card, Form, Input, Spin, Table, Tag } from 'antd';
-import { confirmRegressionCase, createRegressionCase, getRegressionCases } from '@/api/platform';
+import {
+  confirmRegressionCase,
+  createRegressionCase,
+  getMe,
+  getRegressionCases,
+  scanCandidates,
+} from '@/api/platform';
 import { useFilterStore } from '@/stores/filter-store';
 
 export function EvalRegressionPage() {
   const { message } = App.useApp();
   const client = useQueryClient();
   const tenantId = useFilterStore((s) => s.tenantId);
+  const me = useQuery({ queryKey: ['platform-me'], queryFn: getMe });
   const query = useQuery({ queryKey: ['regression', tenantId], queryFn: () => getRegressionCases() });
+  const scan = useMutation({
+    mutationFn: () => scanCandidates(24),
+    onSuccess: (data) => {
+      message.success(`扫描完成，新增或更新 ${data.created_or_updated} 条`);
+      void client.invalidateQueries({ queryKey: ['regression'] });
+    },
+    onError: (error: Error) => message.error(error.message),
+  });
   const create = useMutation({
     mutationFn: createRegressionCase,
     onSuccess: () => {
@@ -17,7 +32,21 @@ export function EvalRegressionPage() {
     onError: (error: Error) => message.error(error.message),
   });
   const confirm = useMutation({
-    mutationFn: ({ id, status }: { id: number; status: string }) => confirmRegressionCase(id, status),
+    mutationFn: ({
+      id,
+      status,
+      summary,
+    }: {
+      id: number;
+      status: string;
+      summary?: string;
+    }) =>
+      confirmRegressionCase(id, status, {
+        expected_origin: 'HUMAN',
+        expected: status === 'CONFIRMED' ? { summary: summary || '人工确认的回归预期' } : undefined,
+        promote: false,
+        freeze: false,
+      }),
     onSuccess: () => {
       message.success('已更新确认状态');
       void client.invalidateQueries({ queryKey: ['regression'] });
@@ -60,6 +89,13 @@ export function EvalRegressionPage() {
           </Button>
         </Form>
       </Card>
+      {me.data?.platform_role === 'ADMIN' ? (
+        <Card>
+          <Button type="primary" loading={scan.isPending} onClick={() => scan.mutate()}>
+            从运行记录扫描候选案例
+          </Button>
+        </Card>
+      ) : null}
       <Card title="回归案例">
         <Table
           rowKey="id"
@@ -72,13 +108,24 @@ export function EvalRegressionPage() {
               dataIndex: 'confirmation_status',
               render: (v: string) => <Tag>{v}</Tag>,
             },
+            { title: '来源', dataIndex: 'source_kind' },
             { title: '归因', dataIndex: 'attribution_code' },
+            { title: '次数', dataIndex: 'occurrence_count' },
             {
               title: '确认',
               render: (_, row) =>
                 row.confirmation_status === 'DRAFT' ? (
                   <>
-                    <Button type="link" onClick={() => confirm.mutate({ id: Number(row.id), status: 'CONFIRMED' })}>
+                    <Button
+                      type="link"
+                      onClick={() =>
+                        confirm.mutate({
+                          id: Number(row.id),
+                          status: 'CONFIRMED',
+                          summary: String(row.failure_summary || row.question || ''),
+                        })
+                      }
+                    >
                       确认
                     </Button>
                     <Button type="link" onClick={() => confirm.mutate({ id: Number(row.id), status: 'REJECTED' })}>

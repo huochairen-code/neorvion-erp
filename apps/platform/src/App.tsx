@@ -14,7 +14,11 @@ import { PerformancePage } from '@/pages/data/PerformancePage';
 import { RuntimePage, TraceDetailPage } from '@/pages/data/RuntimePage';
 import { EvalJobDetailPage, EvalOverviewPage, EvalTargetsPage } from '@/pages/eval/EvalHubPage';
 import { EvalComparePage } from '@/pages/eval/EvalComparePage';
+import { EvalGatesPage } from '@/pages/eval/EvalGatesPage';
+import { EvalPlansPage } from '@/pages/eval/EvalPlansPage';
 import { EvalRegressionPage } from '@/pages/eval/EvalRegressionPage';
+import { EvalReleasePage } from '@/pages/eval/EvalReleasePage';
+import { ReportsPage } from '@/pages/reports/ReportsPage';
 import { LoginPage } from '@/pages/LoginPage';
 import { OverviewPage } from '@/pages/OverviewPage';
 import {
@@ -97,9 +101,13 @@ export function App() {
               <Route path="/data/traces/:source/:tenantId/:traceId" element={<TraceDetailPage />} />
               <Route path="/eval" element={<EvalOverviewPage />} />
               <Route path="/eval/targets" element={<EvalTargetsPage />} />
+              <Route path="/eval/plans" element={<EvalPlansPage />} />
               <Route path="/eval/jobs/:id" element={<EvalJobDetailPage />} />
               <Route path="/eval/compare" element={<EvalComparePage />} />
               <Route path="/eval/regression" element={<EvalRegressionPage />} />
+              <Route path="/eval/gates" element={<EvalGatesPage />} />
+              <Route path="/eval/releases" element={<EvalReleasePage />} />
+              <Route path="/reports" element={<ReportsPage />} />
               <Route path="/security" element={<SecurityOverviewPage />} />
               <Route path="/security/events" element={<SecurityEventsPage />} />
               <Route path="/security/events/:id" element={<SecurityEventDetailPage />} />

@@ -213,6 +213,36 @@ async def handle_event(
     return ok(SecurityEventOut.model_validate(row), "已记录处置")
 
 
+class SecurityEvalCaseIn(BaseModel):
+    target_id: int | None = None
+
+
+@router.post("/events/{event_id}/eval-case")
+async def create_security_eval_case(
+    event_id: int,
+    payload: SecurityEvalCaseIn,
+    principal: AdminPrincipal,
+    db: DbSession,
+    scope: TenantScopeDep,
+) -> ApiResponse[dict[str, Any]]:
+    """风险关闭与安全评测通过是不同状态，本接口只创建 DRAFT 安全回归案例。"""
+    from app.services.candidates import CandidateDiscoveryService
+
+    event = await SecurityHubService(db).get_event(event_id, scope.ids)
+    row = await CandidateDiscoveryService(db).from_security_event(
+        principal, scope.ids, event, target_id=payload.target_id
+    )
+    return ok(
+        {
+            "id": row.id,
+            "confirmation_status": row.confirmation_status,
+            "source_kind": row.source_kind,
+            "security_event_id": row.security_event_id,
+        },
+        "已创建安全评测候选，需人工确认",
+    )
+
+
 @router.get("/rules")
 async def list_rules(principal: Principal, db: DbSession) -> ApiResponse[list[RiskRuleOut]]:
     rows = await SecurityHubService(db).list_rules()

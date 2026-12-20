@@ -1,4 +1,9 @@
-"""后台任务。最终状态写 PostgreSQL。Redis 只做锁和可选队列。"""
+"""后台任务。最终状态写 PostgreSQL。Redis 只做锁和可选队列。
+
+调度器负责发现到期评测计划。
+Worker 负责领取并执行任务。
+评测执行器仍在 Copilot / Knowledge。
+"""
 
 from __future__ import annotations
 
@@ -6,14 +11,17 @@ import asyncio
 import logging
 from datetime import UTC, datetime
 
-from sqlalchemy import or_, select
+from sqlalchemy import or_, select, update
 
 from app.core.config import settings
 from app.db.session import SessionLocal
 from app.models.data import SyncJob
 from app.models.evaluation import EvalJob
 from app.services.data_sync import DataSyncService
+from app.services.eval_plans import EvalPlanService
 from app.services.evaluation import EvaluationHubService
+from app.services.reports import GovernanceReportService
+from app.tasks.locks import acquire_lock, lock_key, release_lock
 
 logger = logging.getLogger(__name__)
 _tasks: set[asyncio.Task] = set()
@@ -78,6 +86,7 @@ async def recover_loop() -> None:
         try:
             now = datetime.now(UTC)
             async with SessionLocal() as session:
+                await _expire_exhausted(session, now)
                 sync_ids = list(
                     (
                         await session.scalars(
@@ -95,11 +104,11 @@ async def recover_loop() -> None:
                     (
                         await session.scalars(
                             select(EvalJob.id).where(
+                                EvalJob.status.in_({"QUEUED", "RUNNING"}),
                                 or_(
                                     EvalJob.status == "QUEUED",
-                                    (EvalJob.status == "RUNNING")
-                                    & ((EvalJob.lease_until.is_(None)) | (EvalJob.lease_until < now)),
-                                )
+                                    (EvalJob.lease_until.is_(None)) | (EvalJob.lease_until < now),
+                                ),
                             )
                         )
                     ).all()
@@ -111,3 +120,73 @@ async def recover_loop() -> None:
         except Exception:
             logger.exception("platform recover loop failed")
         await asyncio.sleep(max(10, settings.worker_poll_seconds * 10))
+
+
+async def scheduler_loop() -> None:
+    """轻量调度器：到期计划入队、每日报告。多实例靠 Redis 锁 + 任务唯一键。"""
+    while True:
+        token = "scheduler"
+        if await acquire_lock(lock_key("scheduler", "tick"), token, ttl=settings.scheduler_lock_seconds):
+            try:
+                async with SessionLocal() as session:
+                    job_ids = await EvalPlanService(session).dispatch_due()
+                for job_id in job_ids:
+                    await schedule_eval(job_id)
+                if settings.report_daily_enabled:
+                    await _maybe_daily_report()
+            except Exception:
+                logger.exception("platform scheduler loop failed")
+            finally:
+                await release_lock(lock_key("scheduler", "tick"), token)
+        await asyncio.sleep(settings.scheduler_poll_seconds)
+
+
+async def _maybe_daily_report() -> None:
+    now = datetime.now(UTC)
+    if now.hour != 0 or now.minute > 20:
+        return
+    async with SessionLocal() as session:
+        from app.models.evaluation import EvalJob as _EvalJob
+        from app.models.security import SecurityEvent
+
+        job_tenants = list((await session.scalars(select(_EvalJob.tenant_id).distinct())).all())
+        event_tenants = list((await session.scalars(select(SecurityEvent.tenant_id).distinct())).all())
+        ids = sorted({int(item) for item in job_tenants + event_tenants if item})
+        if not ids:
+            return
+        await GovernanceReportService(session).dispatch_daily(ids)
+
+
+async def _expire_exhausted(session, now: datetime) -> None:
+    """超过重试或超时且没有源 run 的任务标记失败，避免无限恢复。"""
+    await session.execute(
+        update(EvalJob)
+        .where(
+            EvalJob.status.in_({"QUEUED", "RUNNING"}),
+            EvalJob.source_run_id.is_(None),
+            or_(
+                EvalJob.attempt >= EvalJob.max_attempts,
+                (EvalJob.timeout_at.is_not(None)) & (EvalJob.timeout_at < now),
+            ),
+        )
+        .values(
+            status="FAILED",
+            error_message="超过重试次数或执行超时",
+            finished_at=now,
+            lease_until=None,
+        )
+    )
+    await session.execute(
+        update(SyncJob)
+        .where(
+            SyncJob.status.in_({"QUEUED", "RUNNING"}),
+            SyncJob.attempt >= SyncJob.max_attempts,
+        )
+        .values(
+            status="FAILED",
+            error_message="超过最大重试次数",
+            finished_at=now,
+            lease_until=None,
+        )
+    )
+    await session.commit()

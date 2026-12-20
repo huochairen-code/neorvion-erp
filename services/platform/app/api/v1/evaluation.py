@@ -5,7 +5,6 @@ from fastapi import APIRouter, Query
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.api.deps import AdminPrincipal, DbSession, Principal, TenantScopeDep
-from app.models.evaluation import EvalCaseResult, EvalJob, EvalTarget
 from app.schemas.common import ApiResponse, PageOut, ok
 from app.services.evaluation import EvaluationHubService
 from app.tasks import worker
@@ -57,6 +56,10 @@ class EvalJobOut(BaseModel):
     gate_status: str = "PENDING"
     gate_detail: dict[str, Any] = {}
     source_dataset_version: int | None = None
+    plan_id: int | None = None
+    trigger_kind: str = "MANUAL"
+    estimated_usage: dict[str, Any] = {}
+    actual_usage: dict[str, Any] = {}
 
 
 class EvalCaseOut(BaseModel):
@@ -192,6 +195,11 @@ class RegressionIn(BaseModel):
 
 class RegressionConfirmIn(BaseModel):
     status: str
+    expected: dict[str, Any] | None = None
+    expected_tools: list[str] | None = None
+    expected_origin: str | None = None
+    promote: bool = False
+    freeze: bool = False
 
 
 @router.post("/compare")
@@ -312,6 +320,12 @@ async def list_regression(
                     "confirmation_status": row.confirmation_status,
                     "attribution_code": row.attribution_code,
                     "source_trace_id": row.source_trace_id,
+                    "source_kind": row.source_kind,
+                    "detection_basis": row.detection_basis,
+                    "expected_origin": row.expected_origin,
+                    "occurrence_count": row.occurrence_count,
+                    "security_event_id": row.security_event_id,
+                    "dataset_version_id": row.dataset_version_id,
                     "created_at": row.created_at.isoformat() if row.created_at else None,
                 }
                 for row in rows
@@ -334,6 +348,31 @@ async def confirm_regression(
     from app.services.eval_governance import EvalGovernanceService
 
     row = await EvalGovernanceService(db).confirm_regression(
-        principal, scope.ids, case_id, status=payload.status
+        principal,
+        scope.ids,
+        case_id,
+        status=payload.status,
+        expected=payload.expected,
+        expected_tools=payload.expected_tools,
+        expected_origin=payload.expected_origin,
+        promote=payload.promote,
+        freeze=payload.freeze,
     )
-    return ok({"id": row.id, "confirmation_status": row.confirmation_status}, "已更新确认状态")
+    return ok(
+        {
+            "id": row.id,
+            "confirmation_status": row.confirmation_status,
+            "dataset_version_id": row.dataset_version_id,
+            "expected_origin": row.expected_origin,
+            "promoted_at": row.promoted_at.isoformat() if row.promoted_at else None,
+        },
+        "已更新确认状态",
+    )
+
+
+@router.post("/jobs/{job_id}/cancel")
+async def cancel_job(
+    job_id: int, principal: AdminPrincipal, db: DbSession, scope: TenantScopeDep
+) -> ApiResponse[EvalJobOut]:
+    job = await EvaluationHubService(db).cancel_job(principal, job_id, scope.ids)
+    return ok(EvalJobOut.model_validate(job), "已取消")

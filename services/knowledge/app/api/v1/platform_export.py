@@ -18,6 +18,7 @@ from app.db.session import open_tenant_session
 from app.models.rag import RetrievalLog
 from app.repositories.evaluation import EvaluationRepository
 from app.schemas.common import ApiResponse, ok
+from app.schemas.evaluation import CaseCreateIn
 from app.services.documents import DocumentService
 from app.services.evaluation import EvaluationService
 from app.services.evaluation_run import EvaluationRunService
@@ -72,6 +73,7 @@ def _export_context(tenant_id: int, actor_user_id: int = 0) -> TenantContext:
             {
                 PermissionCode.KNOWLEDGE_READ.value,
                 PermissionCode.KNOWLEDGE_CREATE.value,
+                PermissionCode.KNOWLEDGE_UPDATE.value,
             }
         ),
         subject_type="SERVICE",
@@ -181,6 +183,43 @@ async def export_datasets(
         None, page, page_size
     )
     return ok(data.model_dump(mode="json"))
+
+
+@router.post("/evaluation/datasets/{dataset_id}/cases")
+async def add_evaluation_case(
+    dataset_id: int,
+    payload: CaseCreateIn,
+    session: ExportDb,
+    tenant_id: ExportTenantId,
+    actor_user_id: int = Query(default=0, ge=0),
+) -> ApiResponse[Any]:
+    """Platform 确认回归案例后写入本租户数据集工作稿。"""
+    row = await EvaluationService(session, _export_context(tenant_id, actor_user_id)).create_case(
+        dataset_id, payload
+    )
+    return ok(row.model_dump(mode="json"), "已写入评测案例")
+
+
+@router.post("/evaluation/datasets/{dataset_id}/freeze")
+async def freeze_evaluation_dataset(
+    dataset_id: int,
+    session: ExportDb,
+    tenant_id: ExportTenantId,
+    actor_user_id: int = Query(default=0, ge=0),
+) -> ApiResponse[Any]:
+    """冻结新版本。不改写已有冻结快照。"""
+    row = await EvaluationService(session, _export_context(tenant_id, actor_user_id)).freeze_version(
+        dataset_id
+    )
+    return ok(
+        {
+            "id": row.id,
+            "version": row.version,
+            "dataset_id": row.dataset_id,
+            "case_count": row.case_count,
+        },
+        "已冻结数据集版本",
+    )
 
 
 @router.get("/evaluation/experiments")

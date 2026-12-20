@@ -5,7 +5,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.models.data import DataSource
+from app.models.governance import QualityGatePolicy
 from app.models.security import RiskRule
+from app.services.quality_gate import DEFAULT_AGENT_RULES, DEFAULT_RAG_RULES
 from app.services.security import DEFAULT_RULES
 
 DEFAULT_SOURCES = (
@@ -34,4 +36,23 @@ async def bootstrap_catalog(session: AsyncSession) -> None:
         row = await session.scalar(select(RiskRule).where(RiskRule.code == spec["code"]))
         if row is None:
             session.add(RiskRule(**spec))
+    for name, target_type, rules in (
+        ("agent-default", "AGENT", DEFAULT_AGENT_RULES),
+        ("rag-default", "RAG", DEFAULT_RAG_RULES),
+    ):
+        exists = await session.scalar(
+            select(QualityGatePolicy).where(QualityGatePolicy.name == name, QualityGatePolicy.version == 1)
+        )
+        if exists is None:
+            session.add(
+                QualityGatePolicy(
+                    name=name,
+                    version=1,
+                    target_type=target_type,
+                    rules=rules,
+                    allow_waiver=True,
+                    security_must_pass=target_type == "AGENT",
+                    created_by=0,
+                )
+            )
     await session.commit()

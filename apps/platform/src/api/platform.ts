@@ -158,11 +158,121 @@ export function getRegressionCases(page = 1) {
   );
 }
 
-export function confirmRegressionCase(id: number, status: string) {
+export function confirmRegressionCase(
+  id: number,
+  status: string,
+  extra?: Record<string, unknown>,
+) {
   return unwrapApi(
     apiClient.post<ApiResponse<Record<string, unknown>>>(
       `/api/v1/eval/regression-cases/${id}/confirm`,
-      { status },
+      { status, ...extra },
+      { params: params() },
+    ),
+  );
+}
+
+export function cancelEvalJob(id: number) {
+  return unwrapApi(apiClient.post<ApiResponse<EvalJob>>(`/api/v1/eval/jobs/${id}/cancel`, null, { params: params() }));
+}
+
+export function getEvalPlans() {
+  return unwrapApi(apiClient.get<ApiResponse<EvalPlan[]>>('/api/v1/eval/plans', { params: params() }));
+}
+
+export function createEvalPlan(payload: Record<string, unknown>) {
+  return unwrapApi(apiClient.post<ApiResponse<EvalPlan>>('/api/v1/eval/plans', payload, { params: params() }));
+}
+
+export function patchEvalPlan(id: number, payload: Record<string, unknown>) {
+  return unwrapApi(apiClient.patch<ApiResponse<EvalPlan>>(`/api/v1/eval/plans/${id}`, payload, { params: params() }));
+}
+
+export function triggerEvalPlan(id: number, payload?: Record<string, unknown>) {
+  return unwrapApi(
+    apiClient.post<ApiResponse<Record<string, unknown>>>(`/api/v1/eval/plans/${id}/trigger`, payload ?? {}, {
+      params: params(),
+    }),
+  );
+}
+
+export function pauseEvalPlan(id: number) {
+  return unwrapApi(apiClient.post<ApiResponse<EvalPlan>>(`/api/v1/eval/plans/${id}/pause`, null, { params: params() }));
+}
+
+export function resumeEvalPlan(id: number) {
+  return unwrapApi(apiClient.post<ApiResponse<EvalPlan>>(`/api/v1/eval/plans/${id}/resume`, null, { params: params() }));
+}
+
+export function scanCandidates(hours = 24) {
+  return unwrapApi(
+    apiClient.post<ApiResponse<Record<string, number>>>('/api/v1/eval/candidates/scan', null, {
+      params: params({ hours }),
+    }),
+  );
+}
+
+export function getGateResults(page = 1) {
+  return unwrapApi(
+    apiClient.get<ApiResponse<Page<Record<string, unknown>>>>('/api/v1/eval/gates', { params: params({ page }) }),
+  );
+}
+
+export function queryGate(candidateJobId: number) {
+  return unwrapApi(
+    apiClient.get<ApiResponse<Record<string, unknown>>>('/api/v1/eval/gates/query', {
+      params: params({ candidate_job_id: candidateJobId }),
+    }),
+  );
+}
+
+export function getReleases(page = 1) {
+  return unwrapApi(
+    apiClient.get<ApiResponse<Page<Record<string, unknown>>>>('/api/v1/eval/releases', { params: params({ page }) }),
+  );
+}
+
+export function createRelease(payload: Record<string, unknown>) {
+  return unwrapApi(
+    apiClient.post<ApiResponse<Record<string, unknown>>>('/api/v1/eval/releases', payload, { params: params() }),
+  );
+}
+
+export function evaluateRelease(id: number) {
+  return unwrapApi(
+    apiClient.post<ApiResponse<Record<string, unknown>>>(`/api/v1/eval/releases/${id}/evaluate`, null, {
+      params: params(),
+    }),
+  );
+}
+
+export function decideRelease(id: number, decision: string, reason: string) {
+  return unwrapApi(
+    apiClient.post<ApiResponse<Record<string, unknown>>>(
+      `/api/v1/eval/releases/${id}/decide`,
+      { decision, reason },
+      { params: params() },
+    ),
+  );
+}
+
+export function getReports(page = 1) {
+  return unwrapApi(apiClient.get<ApiResponse<Page<Record<string, unknown>>>>('/api/v1/reports', { params: params({ page }) }));
+}
+
+export function getReport(id: number) {
+  return unwrapApi(apiClient.get<ApiResponse<Record<string, unknown>>>(`/api/v1/reports/${id}`, { params: params() }));
+}
+
+export function createReport(payload: Record<string, unknown>) {
+  return unwrapApi(apiClient.post<ApiResponse<Record<string, unknown>>>('/api/v1/reports', payload, { params: params() }));
+}
+
+export function createSecurityEvalCase(eventId: number, targetId?: number) {
+  return unwrapApi(
+    apiClient.post<ApiResponse<Record<string, unknown>>>(
+      `/api/v1/security/events/${eventId}/eval-case`,
+      { target_id: targetId },
       { params: params() },
     ),
   );
@@ -278,6 +388,26 @@ export interface EvalJob {
   created_at: string;
   source_run_id: number | null;
   gate_status?: string;
+  plan_id?: number | null;
+  trigger_kind?: string;
+  estimated_usage?: Record<string, unknown>;
+  actual_usage?: Record<string, unknown>;
+}
+
+export interface EvalPlan {
+  id: number;
+  name: string;
+  target_id: number;
+  tenant_id: number;
+  source_service: string;
+  dataset_version_id: number | null;
+  execution_kind: string;
+  trigger_kind: string;
+  interval_minutes: number;
+  enabled: boolean;
+  paused: boolean;
+  next_run_at: string | null;
+  last_triggered_at: string | null;
 }
 
 export interface EvalCase {

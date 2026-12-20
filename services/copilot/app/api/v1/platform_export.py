@@ -19,7 +19,7 @@ from app.models.ecosystem import SkillRun
 from app.models.evaluation import ModelCall
 from app.models.governance import AIGovernanceAudit
 from app.schemas.common import ApiResponse, ok
-from app.schemas.evaluation import EvaluationRunCreate
+from app.schemas.evaluation import EvaluationCaseCreate, EvaluationRunCreate
 from app.services.evaluations import AgentEvaluationService
 from app.tasks.evaluation_queue import enqueue_evaluation
 
@@ -547,6 +547,35 @@ async def export_datasets(
     page_size: int = Query(default=50, ge=1, le=100),
 ) -> ApiResponse[Any]:
     return ok(await AgentEvaluationService(session, _export_context(tenant_id)).list_datasets(page, page_size))
+
+
+@router.post("/evaluation/datasets/{dataset_id}/cases")
+async def add_evaluation_case(
+    dataset_id: int,
+    payload: EvaluationCaseCreate,
+    session: ExportDb,
+    tenant_id: ExportTenantId,
+    actor_user_id: int = Query(default=0, ge=0),
+) -> ApiResponse[Any]:
+    """Platform 确认回归案例后写入本租户数据集。不复制到全局集。"""
+    row = await AgentEvaluationService(session, _export_context(tenant_id, actor_user_id)).add_case(
+        dataset_id, payload
+    )
+    return ok(row.model_dump(mode="json"), "已写入评测案例")
+
+
+@router.post("/evaluation/datasets/{dataset_id}/freeze")
+async def freeze_evaluation_dataset(
+    dataset_id: int,
+    session: ExportDb,
+    tenant_id: ExportTenantId,
+    actor_user_id: int = Query(default=0, ge=0),
+) -> ApiResponse[Any]:
+    """冻结新版本。已有冻结版本不会被改写。"""
+    row = await AgentEvaluationService(session, _export_context(tenant_id, actor_user_id)).freeze(
+        dataset_id
+    )
+    return ok(row.model_dump(mode="json"), "已冻结数据集版本")
 
 
 @router.get("/evaluation/datasets/{dataset_id}/versions")

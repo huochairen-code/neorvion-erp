@@ -30,8 +30,11 @@ function menuItems(isAdmin: boolean): MenuProps['items'] {
       children: [
         { key: '/eval', label: '评测概览' },
         { key: '/eval/targets', label: '对象与任务' },
+        { key: '/eval/plans', label: '持续评测计划' },
         { key: '/eval/compare', label: '版本对比' },
         { key: '/eval/regression', label: '回归案例' },
+        { key: '/eval/gates', label: '质量门禁' },
+        { key: '/eval/releases', label: '发布评估' },
       ],
     },
     {
@@ -45,6 +48,7 @@ function menuItems(isAdmin: boolean): MenuProps['items'] {
         { key: '/security/audit', label: '审计记录' },
       ],
     },
+    { key: '/reports', label: '治理报告' },
   ];
   if (isAdmin) items.push({ key: '/admin', label: '平台管理' });
   return items;

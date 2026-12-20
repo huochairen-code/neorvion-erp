@@ -4,8 +4,15 @@ from app.models.evaluation import (
     EvalCaseResult,
     EvalComparison,
     EvalJob,
+    EvalPlan,
     EvalRegressionCase,
     EvalTarget,
+)
+from app.models.governance import (
+    GovernanceReport,
+    QualityGatePolicy,
+    QualityGateResult,
+    ReleaseAssessment,
 )
 from app.models.observability import PlatformSpan, PlatformTrace
 from app.models.security import (
@@ -26,8 +33,13 @@ __all__ = [
     "EvalCaseResult",
     "EvalComparison",
     "EvalJob",
+    "EvalPlan",
     "EvalRegressionCase",
     "EvalTarget",
+    "GovernanceReport",
+    "QualityGatePolicy",
+    "QualityGateResult",
+    "ReleaseAssessment",
     "PlatformSpan",
     "PlatformTrace",
     "PlatformAuditLog",

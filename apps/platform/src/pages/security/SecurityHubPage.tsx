@@ -3,6 +3,7 @@ import { App, Button, Card, Descriptions, Input, Select, Space, Spin, Switch, Ta
 import { useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
+  createSecurityEvalCase,
   getAlerts,
   getAuditLogs,
   getMe,
@@ -122,6 +123,14 @@ export function SecurityEventDetailPage() {
     },
     onError: (error: Error) => message.error(error.message),
   });
+  const evalCase = useMutation({
+    mutationFn: () => createSecurityEvalCase(Number(id)),
+    onSuccess: () => {
+      message.success('已创建安全评测候选，关闭风险不等于安全评测通过');
+      void client.invalidateQueries({ queryKey: ['regression'] });
+    },
+    onError: (error: Error) => message.error(error.message),
+  });
   if (query.isLoading) return <Spin />;
   const detail = query.data as unknown as {
     event?: Record<string, unknown>;
@@ -191,6 +200,9 @@ export function SecurityEventDetailPage() {
               已解决
             </Button>
             <Button onClick={() => handle.mutate('FALSE_POSITIVE')}>误报</Button>
+            <Button loading={evalCase.isPending} onClick={() => evalCase.mutate()}>
+              创建安全评测案例
+            </Button>
           </Space>
         </Space>
       ) : null}

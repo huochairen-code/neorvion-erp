@@ -3,6 +3,7 @@ from fastapi import APIRouter
 from app.api.v1.admin import router as admin_router
 from app.api.v1.data import router as data_router
 from app.api.v1.evaluation import router as eval_router
+from app.api.v1.governance import router as governance_router
 from app.api.v1.health import router as health_router
 from app.api.v1.me import router as me_router
 from app.api.v1.observability import router as observability_router
@@ -16,5 +17,6 @@ api_router.include_router(overview_router, tags=["overview"])
 api_router.include_router(data_router, tags=["data"])
 api_router.include_router(observability_router, tags=["observability"])
 api_router.include_router(eval_router, tags=["evaluation"])
+api_router.include_router(governance_router, tags=["governance"])
 api_router.include_router(security_router, tags=["security"])
 api_router.include_router(admin_router, tags=["admin"])

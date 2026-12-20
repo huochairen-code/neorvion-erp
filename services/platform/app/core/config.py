@@ -19,7 +19,7 @@ class Settings(BaseSettings):
     app_env: str = "development"
     app_host: str = "0.0.0.0"
     app_port: int = 8014
-    app_version: str = "2.0.0"
+    app_version: str = "3.0.0"
     git_sha: str = ""
     enable_api_docs: bool = True
     cors_origins: str = (
@@ -69,6 +69,9 @@ class Settings(BaseSettings):
     trace_retention_days: int = 30
     trace_io_max_chars: int = 500
     worker_poll_seconds: int = 3
+    scheduler_poll_seconds: int = 20
+    scheduler_lock_seconds: int = 25
+    report_daily_enabled: bool = True
     alert_cooldown_minutes: int = 30
 
     def require_runtime_secrets(self) -> None:

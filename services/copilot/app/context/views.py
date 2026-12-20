@@ -6,6 +6,7 @@ from typing import Any
 
 from app.context.envelope import ContextEnvelope, ContextView, ResolverSeed
 from app.core.config import settings
+from app.memory.context import memory_system_text
 
 _AGENT_ENTITY_HINTS: dict[str, tuple[str, ...]] = {
     "sales_agent": ("sales_order", "customer", "sku"),
@@ -43,6 +44,9 @@ def for_skill_selector(envelope: ContextEnvelope) -> str:
 def for_single_agent(envelope: ContextEnvelope) -> list[dict[str, Any]]:
     messages = list(envelope.model_messages())
     prefix: list[dict[str, Any]] = []
+    memory_text = memory_system_text(envelope.memories)
+    if memory_text:
+        prefix.append({"role": "system", "content": memory_text})
     if envelope.summary_text:
         prefix.append(
             {

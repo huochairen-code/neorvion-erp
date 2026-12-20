@@ -53,6 +53,9 @@ export interface ContextDebug {
     trim_steps?: string[]
   }
   trim_reasons?: Array<Record<string, unknown>>
+  used_memory_ids?: number[]
+  used_memory_versions?: number[]
+  memory_count?: number
   stage?: string
 }
 export interface IntentStatus {

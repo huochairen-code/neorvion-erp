@@ -50,6 +50,13 @@ from app.models.insight import (
     InsightRuleRevision,
 )
 from app.models.intent import IntentContext
+from app.models.memory import (
+    MemoryExtractionJob,
+    MemoryRevision,
+    MemorySource,
+    UserMemory,
+    UserMemorySetting,
+)
 from app.models.workflow import WorkflowEvent, WorkflowInstance, WorkflowStep, WorkflowStepAttempt
 
 __all__ = [
@@ -106,4 +113,9 @@ __all__ = [
     "BusinessInsight",
     "InsightEvent",
     "InsightNotification",
+    "UserMemorySetting",
+    "UserMemory",
+    "MemoryExtractionJob",
+    "MemorySource",
+    "MemoryRevision",
 ]

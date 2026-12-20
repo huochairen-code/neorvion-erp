@@ -1,5 +1,14 @@
 # Neorvion ERP Copilot 路线图
 
+## V20：自动记忆提取与长期记忆形成（代码完成，真实环境未验收）
+
+- V19 长期记忆此前未落地；V20 补齐最小 `copilot_user_memories` 存储，不另建第二套系统。
+- 对话成功完成后异步创建 `MemoryExtractionJob`，复用 Redis Queue / Worker / Lease，不阻塞 Chat/SSE。
+- 两阶段提取、规范化 Key、去重/冲突/墓碑删除、用户确认与开关、V18 Context Builder 最小接入。
+- 学习文档：[V20 实现说明](./v20-memory-extraction.md)、[学习指南](./v20-learning-guide.md)。
+- [ ] Alembic `20261220_0023` 真实 upgrade/downgrade
+- [ ] 真实模型提取与浏览器记忆管理 E2E
+
 ## V18：Context Engineering 与统一上下文管理（代码完成，真实环境未验收）
 
 - 两阶段 Context Builder：Resolver 前只给种子，任务确定后再装配 `ContextEnvelope`。

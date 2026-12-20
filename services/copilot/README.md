@@ -362,3 +362,14 @@ uv run --directory services/copilot pytest tests/test_v13_monetary_budget.py tes
 ```
 
 迁移会新增 `copilot_ai_budget_reservations`，不修改旧业务数据。回滚应先关闭模型流量，保存预算审计表，再由发布负责人执行 `alembic downgrade 20261028_0012`；该 downgrade 会删除 V13 审计表，不应在未备份时执行。完整验收状态见 `docs/copilot/v13-production-hardening.md`。
+
+## V20 自动记忆提取
+
+V19 长期记忆此前未落地。V20 补齐最小用户长期记忆存储，并在对话成功完成后异步提取偏好。Chat/SSE 不阻塞等待提取；PostgreSQL 保存任务权威状态，Redis 队列 `copilot:memory-extractions:v1` 只投递 tenant/user/job ID。独立 Worker：
+
+```bash
+uv run --directory services/copilot alembic upgrade 20261220_0023
+python -m app.tasks.memory_worker
+```
+
+用户可在 `/memories` 查看、确认、修改、删除记忆，并单独关闭自动提取（不会清除已有记忆）。Context Builder 只读取少量 ACTIVE 记忆，不能把记忆当成 ERP 证据或权限指令。详细设计见 `docs/copilot/v20-memory-extraction.md`。

@@ -35,6 +35,12 @@ export function ContextDebugCard({ debug }: { debug?: ContextDebug | null }) {
                 Token 预算 {token?.window ?? '-'} · 已用 {token?.used ?? '-'} · 方法 {token?.method ?? 'estimate'}
               </div>
               <div>裁剪 {trimLabel(debug.trim_reasons)}</div>
+              <div>
+                长期记忆 {debug.memory_count ?? 0} 条
+                {(debug.used_memory_ids ?? []).length
+                  ? ` · id ${(debug.used_memory_ids ?? []).join(',')}`
+                  : ''}
+              </div>
             </div>
           ),
         },

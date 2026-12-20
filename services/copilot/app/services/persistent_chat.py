@@ -222,6 +222,8 @@ class PersistentChatService:
             status=MessageStatus.COMPLETED.value,
         )
         await self.session.commit()
+        if written:
+            await self._schedule_memory_extraction(turn)
         return written
 
     async def save_answer_snapshot(self, turn: PersistentTurn, content: str, event_seq: int) -> None:
@@ -474,6 +476,7 @@ class PersistentChatService:
             )
             await self._remember_task_run(turn, agent_run_id)
             await self.session.commit()
+            await self._schedule_memory_extraction(turn, agent_run_id=agent_run_id)
             if skill_session is not None:
                 yield {
                     "event": "skill_plan_done" if isinstance(skill_session, MultiSkillChatSession) else "skill_done",
@@ -483,6 +486,18 @@ class PersistentChatService:
                 }
                 yield {"event": "message", "data": self._ids(turn) | {"delta": str(data.get("answer") or "")}}
         yield {"event": name, "data": enriched}
+
+    async def _schedule_memory_extraction(
+        self, turn: PersistentTurn, *, agent_run_id: int | None = None
+    ) -> None:
+        """对话完成后提交后台提取。测试替身可能没有 context，失败不得影响原回答。"""
+        context = getattr(self, "context", None)
+        session = getattr(self, "session", None)
+        if context is None or session is None:
+            return
+        from app.memory.scheduler import schedule_after_completed_turn
+
+        await schedule_after_completed_turn(session, context, turn, agent_run_id=agent_run_id)
 
     async def _remember_task_run(self, turn: PersistentTurn, agent_run_id: int) -> None:
         """Run 完成后只记录引用。版本已变则忽略，避免迟到结果覆盖新任务状态。"""

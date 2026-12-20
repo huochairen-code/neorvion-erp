@@ -456,6 +456,9 @@ export function CopilotPage() {
         query_rewrite: data.query_rewrite && typeof data.query_rewrite === 'object' ? (data.query_rewrite as ContextDebug['query_rewrite']) : undefined,
         token: data.token && typeof data.token === 'object' ? (data.token as ContextDebug['token']) : undefined,
         trim_reasons: Array.isArray(data.trim_reasons) ? (data.trim_reasons as Array<Record<string, unknown>>) : [],
+        used_memory_ids: Array.isArray(data.used_memory_ids) ? data.used_memory_ids.map(Number) : [],
+        used_memory_versions: Array.isArray(data.used_memory_versions) ? data.used_memory_versions.map(Number) : [],
+        memory_count: data.memory_count == null ? undefined : Number(data.memory_count),
         stage: data.stage ? String(data.stage) : undefined,
       });
     }

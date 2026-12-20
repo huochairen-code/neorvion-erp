@@ -179,6 +179,16 @@ class Settings(BaseSettings):
     intent_pending_ttl_seconds: int = 900
     intent_context_max_messages: int = 8
     intent_evaluation_enabled: bool = False
+    memory_extraction_enabled: bool = True
+    memory_queue_key: str = "copilot:memory-extractions:v1"
+    memory_lease_seconds: int = 60
+    memory_worker_poll_seconds: int = 3
+    memory_max_concurrency: int = 2
+    memory_max_attempts: int = 3
+    memory_extraction_timeout_seconds: float = 12.0
+    memory_max_per_turn: int = 3
+    memory_context_max_items: int = 5
+    memory_context_max_tokens: int = 400
 
     @property
     def is_production(self) -> bool:

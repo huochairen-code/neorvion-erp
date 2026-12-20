@@ -3,6 +3,7 @@ import { Input, Modal, Skeleton } from 'antd';
 import {
   BellRing,
   Bot,
+  Brain,
   BriefcaseBusiness,
   ChartNoAxesCombined,
   History,
@@ -33,6 +34,7 @@ const NAV_GROUPS = [
       { to: '/chat', label: 'ERP 智能助手', icon: Bot },
       { to: '/insights', label: '业务洞察', icon: BellRing, permission: 'copilot:insight:read' },
       { to: '/tasks', label: '我的任务', icon: BriefcaseBusiness },
+      { to: '/memories', label: '记忆管理', icon: Brain },
     ],
   },
   {

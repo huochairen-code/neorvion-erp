@@ -11,6 +11,7 @@ from app.api.v1.governance import router as governance_router
 from app.api.v1.health import router as health_router
 from app.api.v1.insights import router as insights_router
 from app.api.v1.me import router as me_router
+from app.api.v1.memories import router as memories_router
 from app.api.v1.platform_export import router as platform_export_router
 from app.api.v1.workflows import router as workflows_router
 
@@ -18,6 +19,7 @@ api_router = APIRouter(prefix="/api/v1")
 api_router.include_router(health_router, tags=["health"])
 api_router.include_router(platform_export_router)
 api_router.include_router(me_router)
+api_router.include_router(memories_router)
 api_router.include_router(chat_router)
 api_router.include_router(conversations_router)
 api_router.include_router(action_proposals_router)

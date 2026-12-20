@@ -7,6 +7,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.ai.types import ModelMessage
+from app.memory.schemas import MemoryContextItem
 
 ENVELOPE_SCHEMA_VERSION = "v18"
 
@@ -37,6 +38,7 @@ class TokenBudgetReport(BaseModel):
     summary: int = 0
     tool_results: int = 0
     rag: int = 0
+    memory: int = 0
     output_reserve: int = 0
     safety_margin: int = 0
     used: int = 0
@@ -140,6 +142,9 @@ class ContextEnvelope(BaseModel):
     token: TokenBudgetReport
     rewrite: QueryRewriteTrace = Field(default_factory=QueryRewriteTrace)
     trim_reasons: list[dict[str, Any]] = Field(default_factory=list)
+    memories: list[MemoryContextItem] = Field(default_factory=list)
+    used_memory_ids: list[int] = Field(default_factory=list)
+    used_memory_versions: list[int] = Field(default_factory=list)
     trace_id: str = ""
     stage: ContextStage = "execution"
     view: ContextView | None = None
@@ -174,5 +179,8 @@ class ContextEnvelope(BaseModel):
             "token": self.token.as_public(),
             "trim_reasons": self.trim_reasons,
             "entity_kinds": [str(item.get("kind")) for item in self.entities if item.get("kind")],
+            "used_memory_ids": self.used_memory_ids,
+            "used_memory_versions": self.used_memory_versions,
+            "memory_count": len(self.memories),
             "stage": self.stage,
         }

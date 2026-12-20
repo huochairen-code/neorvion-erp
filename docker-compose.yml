@@ -377,6 +377,28 @@ services:
       EVALUATION_SERVICE_SECRET: ${COPILOT_EVALUATION_SERVICE_SECRET:-}
     command: python -m app.tasks.evaluation_worker
 
+  copilot-memory-worker:
+    build:
+      context: .
+      dockerfile: services/copilot/Dockerfile
+    container_name: neorvion-copilot-memory-worker
+    restart: unless-stopped
+    depends_on:
+      redis:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    environment:
+      APP_ENV: development
+      DATABASE_URL: postgresql+psycopg://${COPILOT_POSTGRES_USER:-neorvion_copilot}:${COPILOT_POSTGRES_PASSWORD:-change-me}@postgres:5432/${COPILOT_POSTGRES_DB:-neorvion_copilot}
+      WORKFLOW_REDIS_URL: redis://redis:6379/0
+      MEMORY_EXTRACTION_ENABLED: ${COPILOT_MEMORY_EXTRACTION_ENABLED:-true}
+      MEMORY_QUEUE_KEY: ${COPILOT_MEMORY_QUEUE_KEY:-copilot:memory-extractions:v1}
+      MEMORY_LEASE_SECONDS: ${COPILOT_MEMORY_LEASE_SECONDS:-60}
+      MEMORY_MAX_CONCURRENCY: ${COPILOT_MEMORY_MAX_CONCURRENCY:-2}
+      MEMORY_MAX_ATTEMPTS: ${COPILOT_MEMORY_MAX_ATTEMPTS:-3}
+    command: python -m app.tasks.memory_worker
+
   copilot-insight-scheduler:
     build:
       context: .

@@ -16,6 +16,7 @@ import { useCopilotStore } from '@/store';
 const InsightCenterPage = lazy(() => import('@/pages/InsightCenterPage'));
 const TaskCenterPage = lazy(() => import('@/pages/TaskCenterPage'));
 const AIManagementPage = lazy(() => import('@/pages/AIManagementPage'));
+const MemorySettingsPage = lazy(() => import('@/pages/MemorySettingsPage'));
 
 function TenantWorkspace() {
   const epoch = useCopilotStore((s) => s.epoch);
@@ -51,6 +52,14 @@ function TenantWorkspace() {
           element={
             <Suspense fallback={<div className="p-6">正在加载主动洞察…</div>}>
               <InsightCenterPage />
+            </Suspense>
+          }
+        />
+        <Route
+          path="/memories"
+          element={
+            <Suspense fallback={<div className="p-6">正在加载记忆管理…</div>}>
+              <MemorySettingsPage />
             </Suspense>
           }
         />

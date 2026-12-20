@@ -23,6 +23,7 @@ describe('Sidebar information architecture', () => {
   it('keeps chat resources local to the assistant page', () => {
     expect(renderSidebar('/chat', ['copilot:use'])).toContain('新建对话');
     expect(renderSidebar('/tasks', ['copilot:use'])).not.toContain('新建对话');
+    expect(renderSidebar('/chat', ['copilot:use'])).toContain('记忆管理');
   });
 
   it('shows protected modules only with their catalog permissions', () => {

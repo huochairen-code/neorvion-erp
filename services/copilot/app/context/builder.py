@@ -23,6 +23,7 @@ from app.context.snapshot import ContextSnapshotService
 from app.context.summary import TaskSummaryService
 from app.context.views import for_single_agent
 from app.core.config import settings
+from app.memory.context import load_memory_context
 from app.core.tenant import TenantContext
 from app.graph.workflow import _SYSTEM_PROMPT
 from app.models.business_task import BusinessTask
@@ -156,6 +157,13 @@ class ContextBuilder:
             budget=budget,
             summary_text=summary_text,
         )
+        memories, memory_tokens = await load_memory_context(
+            self.session,
+            self.context,
+            current_message=text,
+            task_type=(task_row.task_type if task_row is not None else None)
+            or (resolution.task_type if resolution is not None else None),
+        )
         rewrite = await rewrite_knowledge_query(
             original=text,
             history=[{"role": row.role, "content": row.content, "id": row.id} for row in rows],
@@ -169,6 +177,8 @@ class ContextBuilder:
         ]
         if summary_row is not None:
             sources.append(ContextSource(kind="summary", ref=str(summary_row.version)))
+        for item in memories:
+            sources.append(ContextSource(kind="memory", ref=f"{item.memory_key}@{item.version}"))
         for item in entities:
             if item.get("value"):
                 sources.append(ContextSource(kind="entity", ref=f"{item.get('kind')}={item.get('value')}"))
@@ -179,9 +189,15 @@ class ContextBuilder:
             user=report.user,
             history=trim_report.history,
             summary=trim_report.summary,
+            memory=memory_tokens,
             output_reserve=report.output_reserve,
             safety_margin=report.safety_margin,
-            used=report.system + report.tools + report.user + trim_report.history + trim_report.summary,
+            used=report.system
+            + report.tools
+            + report.user
+            + trim_report.history
+            + trim_report.summary
+            + memory_tokens,
             remaining=report.window
             - report.output_reserve
             - report.safety_margin
@@ -189,7 +205,8 @@ class ContextBuilder:
             - report.tools
             - report.user
             - trim_report.history
-            - trim_report.summary,
+            - trim_report.summary
+            - memory_tokens,
             method="estimate",
             trim_steps=trim_report.trim_steps,
         )
@@ -223,6 +240,9 @@ class ContextBuilder:
             token=token,
             rewrite=rewrite,
             trim_reasons=trim_reasons,
+            memories=memories,
+            used_memory_ids=[item.memory_id for item in memories],
+            used_memory_versions=[item.version for item in memories],
             trace_id=request_id,
             stage="execution",
             view="single_agent",

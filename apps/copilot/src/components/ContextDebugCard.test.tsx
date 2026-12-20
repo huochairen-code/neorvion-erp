@@ -21,6 +21,8 @@ describe('ContextDebugCard', () => {
           query_rewrite: { triggered: true, reason: 'rule_anaphora', used_query: '采购金额超过5万元如何审批' },
           token: { window: 8192, used: 1200, method: 'estimate' },
           trim_reasons: [{ step: 'trim_old_turns' }],
+          memory_count: 1,
+          used_memory_ids: [3],
         }}
       />,
     );
@@ -29,6 +31,7 @@ describe('ContextDebugCard', () => {
     expect(html).toContain('摘要 v2');
     expect(html).toContain('采购金额超过5万元如何审批');
     expect(html).toContain('Token 预算 8192');
+    expect(html).toContain('长期记忆 1 条');
     expect(html).not.toContain('system prompt');
   });
 });

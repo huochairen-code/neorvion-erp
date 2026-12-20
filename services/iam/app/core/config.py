@@ -26,6 +26,8 @@ class Settings(BaseSettings):
 
     jwt_issuer: str = "neorvion-iam"
     jwt_audiences: str = "neorvion-iam,neorvion-erp,neorvion-knowledge,neorvion-copilot,neorvion-platform"
+    jwt_business_audiences: str = "neorvion-iam,neorvion-erp,neorvion-knowledge,neorvion-copilot"
+    jwt_platform_audiences: str = "neorvion-iam,neorvion-platform"
     jwt_key_id: str = "jwt-v1"
     jwt_private_key_path: str = "secrets/jwt/v1/private.pem"
     jwt_public_key_path: str = "secrets/jwt/v1/public.pem"
@@ -49,6 +51,8 @@ class Settings(BaseSettings):
     refresh_cookie_secure: bool = False
     csrf_cookie_name: str = "neorvion_csrf"
     csrf_cookie_path: str = "/"
+    platform_refresh_cookie_name: str = "neorvion_platform_refresh"
+    platform_csrf_cookie_name: str = "neorvion_platform_csrf"
     snapshot_ttl_seconds: int = 3600
 
     mysql_host: str = "127.0.0.1"
@@ -74,6 +78,7 @@ class Settings(BaseSettings):
     internal_service_key: str = ""
     bootstrap_admin_email: str = ""
     bootstrap_admin_password: str = ""
+    bootstrap_allow_promote: bool = False
 
     def access_token_ttl_seconds(self) -> int:
         return self.jwt_access_expire_minutes * 60
@@ -89,6 +94,20 @@ class Settings(BaseSettings):
     @property
     def jwt_audience_list(self) -> list[str]:
         return [item.strip() for item in self.jwt_audiences.split(",") if item.strip()]
+
+    def audiences_for_app(self, app_context: str) -> list[str]:
+        """按登录入口签发 audience。ERP Token 不含 neorvion-platform。"""
+        raw = (
+            self.jwt_platform_audiences
+            if app_context == "platform"
+            else self.jwt_business_audiences
+        )
+        return [item.strip() for item in raw.split(",") if item.strip()]
+
+    def cookie_names(self, app_context: str) -> tuple[str, str]:
+        if app_context == "platform":
+            return self.platform_refresh_cookie_name, self.platform_csrf_cookie_name
+        return self.refresh_cookie_name, self.csrf_cookie_name
 
     @property
     def cors_origin_regex(self) -> str | None:

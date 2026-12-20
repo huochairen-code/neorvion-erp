@@ -16,8 +16,9 @@ authClient.interceptors.request.use((config) => {
   config.skipAuthRefresh = true;
   delete config.headers.Authorization;
   const url = config.url ?? '';
+  config.headers['X-App-Context'] = 'platform';
   if (url.includes('/api/v1/auth/refresh') || url.includes('/api/v1/auth/logout')) {
-    const csrf = readCookie('neorvion_csrf');
+    const csrf = readCookie('neorvion_platform_csrf') || readCookie('neorvion_csrf');
     if (csrf) config.headers['X-CSRF-Token'] = csrf;
   }
   return config;

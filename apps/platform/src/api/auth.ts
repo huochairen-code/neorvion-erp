@@ -9,6 +9,7 @@ export async function loginAccount(payload: { email: string; password: string })
   return unwrapApi(
     authClient.post<ApiResponse<TokenPayload>>('/api/v1/auth/login', {
       email: payload.email,
+      app_context: 'platform',
       ...encrypted,
     }),
   );

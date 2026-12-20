@@ -26,6 +26,9 @@ class RiskRuleOut(BaseModel):
     threshold: dict[str, Any]
     description: str
     detection_status: str
+    last_run_at: datetime | None = None
+    last_run_status: str | None = None
+    last_match_count: int = 0
 
 
 class RiskRulePatch(BaseModel):
@@ -52,6 +55,10 @@ class SecurityEventOut(BaseModel):
     ingested_at: datetime
     payload: dict[str, Any]
     rule_code: str | None
+    fingerprint: str | None = None
+    occurrence_count: int = 1
+    first_seen_at: datetime | None = None
+    last_seen_at: datetime | None = None
 
 
 class HandleEventIn(BaseModel):
@@ -124,9 +131,72 @@ async def list_events(
 @router.get("/events/{event_id}")
 async def event_detail(
     event_id: int, principal: Principal, db: DbSession, scope: TenantScopeDep
-) -> ApiResponse[SecurityEventOut]:
-    row = await SecurityHubService(db).get_event(event_id, scope.ids)
-    return ok(SecurityEventOut.model_validate(row))
+) -> ApiResponse[dict[str, Any]]:
+    detail = await SecurityHubService(db).event_detail(event_id, scope.ids)
+    event = detail["event"]
+    payload = event.payload if principal.can_view_sensitive or principal.is_admin else {}
+    return ok(
+        {
+            "event": {
+                **SecurityEventOut.model_validate(event).model_dump(mode="json"),
+                "payload": payload,
+            },
+            "actions": [
+                {
+                    "id": row.id,
+                    "actor_user_id": row.actor_user_id,
+                    "action": row.action,
+                    "comment": row.comment,
+                    "created_at": row.created_at.isoformat() if row.created_at else None,
+                }
+                for row in detail["actions"]
+            ],
+            "alerts": [
+                {
+                    "id": row.id,
+                    "status": row.status,
+                    "title": row.title,
+                    "created_at": row.created_at.isoformat() if row.created_at else None,
+                }
+                for row in detail["alerts"]
+            ],
+        }
+    )
+
+
+@router.get("/alerts")
+async def list_alerts(
+    principal: Principal,
+    db: DbSession,
+    scope: TenantScopeDep,
+    status: str | None = None,
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+) -> ApiResponse[PageOut[dict[str, Any]]]:
+    rows, total = await SecurityHubService(db).list_alerts(
+        scope.ids, page, page_size, status=status
+    )
+    return ok(
+        PageOut(
+            items=[
+                {
+                    "id": row.id,
+                    "event_id": row.event_id,
+                    "tenant_id": row.tenant_id,
+                    "rule_code": row.rule_code,
+                    "severity": row.severity,
+                    "status": row.status,
+                    "title": row.title,
+                    "message": row.message,
+                    "created_at": row.created_at.isoformat() if row.created_at else None,
+                }
+                for row in rows
+            ],
+            total=total,
+            page=page,
+            page_size=page_size,
+        )
+    )
 
 
 @router.post("/events/{event_id}/handle")

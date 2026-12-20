@@ -103,6 +103,77 @@ export function getAuditLogs(page = 1) {
   return unwrapApi(apiClient.get<ApiResponse<Page<AuditRow>>>('/api/v1/security/audit', { params: { page } }));
 }
 
+export function retrySyncJob(id: number) {
+  return unwrapApi(apiClient.post<ApiResponse<SyncJob>>(`/api/v1/data/sync-jobs/${id}/retry`));
+}
+
+export function getSyncHealth() {
+  return unwrapApi(apiClient.get<ApiResponse<Record<string, unknown>>>('/api/v1/data/sync-health', { params: params() }));
+}
+
+export function getTraces(page = 1, extra?: Record<string, string | number | undefined>) {
+  return unwrapApi(
+    apiClient.get<ApiResponse<Page<TraceRow>>>('/api/v1/data/traces', { params: params({ page, ...extra }) }),
+  );
+}
+
+export function getTrace(source: string, tenantId: number, traceId: string) {
+  return unwrapApi(
+    apiClient.get<ApiResponse<Record<string, unknown>>>(
+      `/api/v1/data/traces/${source}/${tenantId}/${encodeURIComponent(traceId)}`,
+      { params: params() },
+    ),
+  );
+}
+
+export function getPerformance(hours = 24) {
+  return unwrapApi(
+    apiClient.get<ApiResponse<Record<string, unknown>>>('/api/v1/data/performance', { params: params({ hours }) }),
+  );
+}
+
+export function compareEvalJobs(payload: { baseline_job_id: number; candidate_job_id: number }) {
+  return unwrapApi(
+    apiClient.post<ApiResponse<Record<string, unknown>>>('/api/v1/eval/compare', payload, { params: params() }),
+  );
+}
+
+export function getEvalComparisons(page = 1) {
+  return unwrapApi(
+    apiClient.get<ApiResponse<Page<Record<string, unknown>>>>('/api/v1/eval/comparisons', { params: params({ page }) }),
+  );
+}
+
+export function createRegressionCase(payload: Record<string, unknown>) {
+  return unwrapApi(
+    apiClient.post<ApiResponse<Record<string, unknown>>>('/api/v1/eval/regression-cases', payload, { params: params() }),
+  );
+}
+
+export function getRegressionCases(page = 1) {
+  return unwrapApi(
+    apiClient.get<ApiResponse<Page<Record<string, unknown>>>>('/api/v1/eval/regression-cases', {
+      params: params({ page }),
+    }),
+  );
+}
+
+export function confirmRegressionCase(id: number, status: string) {
+  return unwrapApi(
+    apiClient.post<ApiResponse<Record<string, unknown>>>(
+      `/api/v1/eval/regression-cases/${id}/confirm`,
+      { status },
+      { params: params() },
+    ),
+  );
+}
+
+export function getAlerts(page = 1) {
+  return unwrapApi(
+    apiClient.get<ApiResponse<Page<AlertRow>>>('/api/v1/security/alerts', { params: params({ page }) }),
+  );
+}
+
 export function getAdminUsers(q?: string) {
   return unwrapApi(apiClient.get<ApiResponse<AdminUser[]>>('/api/v1/admin/users', { params: { q } }));
 }
@@ -206,6 +277,7 @@ export interface EvalJob {
   error_message: string | null;
   created_at: string;
   source_run_id: number | null;
+  gate_status?: string;
 }
 
 export interface EvalCase {
@@ -217,6 +289,7 @@ export interface EvalCase {
   metrics: Record<string, unknown>;
   failure_reason: string | null;
   judge_type: string;
+  attribution_code?: string;
 }
 
 export interface EvalJobDetail {
@@ -248,6 +321,7 @@ export interface RiskRule {
   description: string;
   detection_status: string;
   threshold: Record<string, unknown>;
+  last_run_status?: string | null;
 }
 
 export interface AuditRow {
@@ -267,4 +341,30 @@ export interface AdminUser {
   status: string;
   platform_role: string;
   is_platform_admin: boolean;
+}
+
+export interface TraceRow {
+  tenant_id: number;
+  source_service: string;
+  trace_id: string;
+  view_kind: string;
+  run_id: string | null;
+  status: string;
+  started_at: string | null;
+  duration_ms: number | null;
+  token_usage: number | null;
+  estimated_cost: number | null;
+  error_message: string | null;
+}
+
+export interface AlertRow {
+  id: number;
+  event_id: number | null;
+  tenant_id: number;
+  rule_code: string;
+  severity: string;
+  status: string;
+  title: string;
+  message: string;
+  created_at: string | null;
 }

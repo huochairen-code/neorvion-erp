@@ -37,11 +37,12 @@ class SyncJobOut(BaseModel):
     status: str
     actor_user_id: int | None
     tenant_ids: list[int]
-    stats: dict[str, Any]
     error_message: str | None
     started_at: datetime | None
     finished_at: datetime | None
     created_at: datetime
+    attempt: int = 0
+    stats: dict[str, Any] = {}
 
 
 class MetricOut(BaseModel):
@@ -74,6 +75,10 @@ class EventOut(BaseModel):
     trace_id: str | None
     run_id: str | None
     payload: dict[str, Any]
+    status: str | None = None
+    duration_ms: int | None = None
+    operation_name: str | None = None
+    span_id: str | None = None
 
 
 @router.get("/sources")
@@ -112,6 +117,26 @@ async def sync_jobs(
             page_size=page_size,
         )
     )
+
+
+@router.post("/sync-jobs/{job_id}/retry")
+async def retry_sync(
+    job_id: int,
+    principal: AdminPrincipal,
+    db: DbSession,
+) -> ApiResponse[SyncJobOut]:
+    from app.tasks import worker
+
+    job = await DataSyncService(db).retry_job(principal, job_id)
+    await worker.schedule_sync(job.id)
+    return ok(SyncJobOut.model_validate(job), "已重新排队同步")
+
+
+@router.get("/sync-health")
+async def sync_health(
+    principal: Principal, db: DbSession, scope: TenantScopeDep
+) -> ApiResponse[dict[str, Any]]:
+    return ok(await DataSyncService(db).health(scope.ids))
 
 
 @router.get("/overview")

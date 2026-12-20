@@ -1,6 +1,7 @@
 """Platform 只读导出与评测调度。评测仍走 Knowledge 现有执行器，不改写真实知识库。"""
 
 from collections.abc import AsyncIterator
+import hashlib
 from datetime import datetime
 from typing import Annotated, Any
 
@@ -110,30 +111,58 @@ async def export_retrieval_logs(
     tenant_id: ExportTenantId,
     cursor: int = Query(default=0, ge=0),
     limit: int = Query(default=100, ge=1, le=200),
+    updated_after: str | None = Query(default=None),
+    id_after: int = Query(default=0, ge=0),
 ) -> ApiResponse[dict[str, Any]]:
-    stmt = (
-        select(RetrievalLog)
-        .where(RetrievalLog.tenant_id == tenant_id, RetrievalLog.id > cursor)
-        .order_by(RetrievalLog.id.asc())
-        .limit(limit)
-    )
-    rows = list((await session.scalars(stmt)).all())
+    stmt = select(RetrievalLog).where(RetrievalLog.tenant_id == tenant_id)
+    if updated_after:
+        try:
+            since = datetime.fromisoformat(updated_after.replace("Z", "+00:00"))
+        except ValueError:
+            since = None
+        if since is not None:
+            from sqlalchemy import and_, or_
+
+            stmt = stmt.where(
+                or_(
+                    RetrievalLog.updated_at > since,
+                    and_(RetrievalLog.updated_at == since, RetrievalLog.id > id_after),
+                )
+            )
+        else:
+            stmt = stmt.where(RetrievalLog.id > cursor)
+    else:
+        stmt = stmt.where(RetrievalLog.id > cursor)
+    rows = list((await session.scalars(stmt.order_by(RetrievalLog.id.asc()).limit(limit))).all())
     items = []
     for row in rows:
+        query = row.query or ""
+        stages = row.stages or {}
         items.append(
             {
                 "source_record_id": str(row.id),
                 "tenant_id": tenant_id,
                 "event_type": "knowledge.retrieval",
                 "occurred_at": row.created_at.isoformat() if row.created_at else None,
-                "trace_id": None,
+                "source_updated_at": row.updated_at.isoformat() if row.updated_at else None,
+                "trace_id": row.request_id,
                 "run_id": str(row.message_id) if row.message_id else None,
+                "span_id": f"retrieval:{row.id}",
+                "operation_name": f"retrieval.{row.strategy}",
                 "payload": {
                     "strategy": row.strategy,
                     "latency_ms": row.latency_ms,
                     "knowledge_base_ids": list(row.knowledge_base_ids or []),
                     "user_id": row.user_id,
                     "conversation_id": row.conversation_id,
+                    "params": row.params or {},
+                    "rerank_applied": stages.get("rerank_applied"),
+                    "rerank_degraded": stages.get("rerank_degraded"),
+                    "vector_ms": stages.get("vector_ms"),
+                    "keyword_ms": stages.get("keyword_ms"),
+                    "rerank_ms": stages.get("rerank_ms"),
+                    "query_preview": query[:80],
+                    "query_hash": hashlib.sha256(query.encode("utf-8")).hexdigest()[:16],
                 },
             }
         )

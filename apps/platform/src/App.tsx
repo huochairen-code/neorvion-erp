@@ -1,18 +1,24 @@
 import { ApiError } from '@neorvion/shared';
 import { NeorvionThemeRoot } from '@neorvion/theme';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Spin } from 'antd';
 import { isCancel } from 'axios';
 import { useEffect, useState } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
-import { restoreSession } from '@/api/client';
+import { expireSession, restoreSession } from '@/api/client';
+import { getMe } from '@/api/platform';
 import { PlatformLayout } from '@/layouts/PlatformLayout';
 import { AdminPage } from '@/pages/admin/AdminPage';
 import { DataOverviewPage, DataSourcesPage, MetricsPage } from '@/pages/data/DataHubPage';
+import { PerformancePage } from '@/pages/data/PerformancePage';
+import { RuntimePage, TraceDetailPage } from '@/pages/data/RuntimePage';
 import { EvalJobDetailPage, EvalOverviewPage, EvalTargetsPage } from '@/pages/eval/EvalHubPage';
+import { EvalComparePage } from '@/pages/eval/EvalComparePage';
+import { EvalRegressionPage } from '@/pages/eval/EvalRegressionPage';
 import { LoginPage } from '@/pages/LoginPage';
 import { OverviewPage } from '@/pages/OverviewPage';
 import {
+  AlertsPage,
   AuditPage,
   RiskRulesPage,
   SecurityEventDetailPage,
@@ -23,7 +29,20 @@ import { useAuthStore } from '@/stores/auth-store';
 
 function Guard({ children }: { children: React.ReactNode }) {
   const status = useAuthStore((s) => s.status);
-  if (status === 'initializing') {
+  const me = useQuery({
+    queryKey: ['platform-me'],
+    queryFn: getMe,
+    enabled: status === 'authenticated',
+    retry: false,
+  });
+  const client = useQueryClient();
+  useEffect(() => {
+    if (status === 'authenticated' && me.error) {
+      expireSession();
+      client.clear();
+    }
+  }, [status, me.error, client]);
+  if (status === 'initializing' || (status === 'authenticated' && me.isLoading)) {
     return (
       <div className="flex h-full items-center justify-center">
         <Spin />
@@ -31,6 +50,7 @@ function Guard({ children }: { children: React.ReactNode }) {
     );
   }
   if (status !== 'authenticated') return <Navigate to="/login" replace />;
+  if (me.error) return <Navigate to="/login" replace />;
   return children;
 }
 
@@ -70,14 +90,21 @@ export function App() {
               <Route path="/" element={<OverviewPage />} />
               <Route path="/data" element={<DataOverviewPage />} />
               <Route path="/data/sources" element={<DataSourcesPage />} />
+              <Route path="/data/sync" element={<DataSourcesPage />} />
               <Route path="/data/metrics" element={<MetricsPage />} />
+              <Route path="/data/runtime" element={<RuntimePage />} />
+              <Route path="/data/performance" element={<PerformancePage />} />
+              <Route path="/data/traces/:source/:tenantId/:traceId" element={<TraceDetailPage />} />
               <Route path="/eval" element={<EvalOverviewPage />} />
               <Route path="/eval/targets" element={<EvalTargetsPage />} />
               <Route path="/eval/jobs/:id" element={<EvalJobDetailPage />} />
+              <Route path="/eval/compare" element={<EvalComparePage />} />
+              <Route path="/eval/regression" element={<EvalRegressionPage />} />
               <Route path="/security" element={<SecurityOverviewPage />} />
               <Route path="/security/events" element={<SecurityEventsPage />} />
               <Route path="/security/events/:id" element={<SecurityEventDetailPage />} />
               <Route path="/security/rules" element={<RiskRulesPage />} />
+              <Route path="/security/alerts" element={<AlertsPage />} />
               <Route path="/security/audit" element={<AuditPage />} />
               <Route path="/admin" element={<AdminPage />} />
             </Route>

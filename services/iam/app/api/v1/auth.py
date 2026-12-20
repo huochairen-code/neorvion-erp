@@ -16,10 +16,22 @@ from app.services.auth import AuthService
 router = APIRouter(prefix="/auth")
 
 
-def _set_refresh_cookie(response: Response, refresh_token: str, max_age: int) -> None:
+def _app_context_from_request(request: Request, payload_context: str | None = None) -> str:
+    header = (request.headers.get("X-App-Context") or "").strip().lower()
+    if header in {"platform", "erp", "knowledge", "copilot", "iam"}:
+        return header
+    if payload_context:
+        return payload_context
+    return "erp"
+
+
+def _set_refresh_cookie(
+    response: Response, refresh_token: str, max_age: int, *, app_context: str = "erp"
+) -> None:
     """Refresh Token 只放 HttpOnly Cookie，前端内存不保存，降低 XSS 窃取面。"""
+    refresh_name, _csrf_name = settings.cookie_names(app_context)
     response.set_cookie(
-        key=settings.refresh_cookie_name,
+        key=refresh_name,
         value=refresh_token,
         max_age=max_age,
         httponly=True,
@@ -29,9 +41,10 @@ def _set_refresh_cookie(response: Response, refresh_token: str, max_age: int) ->
     )
 
 
-def _clear_refresh_cookie(response: Response) -> None:
+def _clear_refresh_cookie(response: Response, *, app_context: str = "erp") -> None:
+    refresh_name, _csrf_name = settings.cookie_names(app_context)
     response.delete_cookie(
-        key=settings.refresh_cookie_name,
+        key=refresh_name,
         path=settings.refresh_cookie_path,
         secure=settings.cookie_secure,
         httponly=True,
@@ -39,14 +52,18 @@ def _clear_refresh_cookie(response: Response) -> None:
     )
 
 
-def _read_refresh_cookie(request: Request) -> str | None:
-    return request.cookies.get(settings.refresh_cookie_name)
+def _read_refresh_cookie(request: Request, *, app_context: str = "erp") -> str | None:
+    refresh_name, _csrf_name = settings.cookie_names(app_context)
+    return request.cookies.get(refresh_name)
 
 
-def _set_csrf_cookie(response: Response, csrf_token: str, max_age: int) -> None:
+def _set_csrf_cookie(
+    response: Response, csrf_token: str, max_age: int, *, app_context: str = "erp"
+) -> None:
     """CSRF Token 可读 Cookie，配合 X-CSRF-Token 做双重提交。"""
+    _refresh_name, csrf_name = settings.cookie_names(app_context)
     response.set_cookie(
-        key=settings.csrf_cookie_name,
+        key=csrf_name,
         value=csrf_token,
         max_age=max_age,
         httponly=False,
@@ -56,20 +73,22 @@ def _set_csrf_cookie(response: Response, csrf_token: str, max_age: int) -> None:
     )
 
 
-def _clear_csrf_cookie(response: Response) -> None:
+def _clear_csrf_cookie(response: Response, *, app_context: str = "erp") -> None:
+    _refresh_name, csrf_name = settings.cookie_names(app_context)
     response.delete_cookie(
-        key=settings.csrf_cookie_name,
+        key=csrf_name,
         path=settings.csrf_cookie_path,
         secure=settings.cookie_secure,
         samesite=settings.cookie_samesite,  # type: ignore[arg-type]
     )
 
 
-def _read_csrf(request: Request) -> str | None:
+def _read_csrf(request: Request, *, app_context: str = "erp") -> str | None:
     header = request.headers.get("X-CSRF-Token")
     if header and header.strip():
         return header.strip()
-    cookie = request.cookies.get(settings.csrf_cookie_name)
+    _refresh_name, csrf_name = settings.cookie_names(app_context)
+    cookie = request.cookies.get(csrf_name)
     return cookie.strip() if cookie else None
 
 
@@ -126,6 +145,7 @@ def login(
     输出：Access Token；Refresh Token 写入 HttpOnly Cookie。
     规则：失败信息不区分邮箱是否存在。
     """
+    app_context = _app_context_from_request(request, payload.app_context)
     tokens, refresh_token, ttl, csrf_token = AuthService(session).login(
         email=payload.email,
         encrypted_password=payload.encrypted_password,
@@ -133,9 +153,10 @@ def login(
         challenge_id=payload.challenge_id,
         user_agent=(request.headers.get("user-agent") or "")[:255],
         ip_address=(request.client.host if request.client else "")[:64],
+        app_context=app_context,
     )
-    _set_refresh_cookie(response, refresh_token, ttl)
-    _set_csrf_cookie(response, csrf_token, ttl)
+    _set_refresh_cookie(response, refresh_token, ttl, app_context=app_context)
+    _set_csrf_cookie(response, csrf_token, ttl, app_context=app_context)
     return ok(tokens)
 
 
@@ -155,15 +176,16 @@ def refresh(
     Access Token 过期时仍可刷新。没有有效 Refresh Cookie 时返回 401。
     """
     _assert_refresh_origin(request)
-    refresh_token = _read_refresh_cookie(request)
+    app_context = _app_context_from_request(request)
+    refresh_token = _read_refresh_cookie(request, app_context=app_context)
     if not refresh_token:
         raise AppError("未登录", code=40100, status_code=401)
     tokens, new_refresh, ttl, csrf_token = AuthService(session).refresh(
         refresh_token,
-        csrf_token=_read_csrf(request),
+        csrf_token=_read_csrf(request, app_context=app_context),
     )
-    _set_refresh_cookie(response, new_refresh, ttl)
-    _set_csrf_cookie(response, csrf_token, ttl)
+    _set_refresh_cookie(response, new_refresh, ttl, app_context=app_context)
+    _set_csrf_cookie(response, csrf_token, ttl, app_context=app_context)
     return ok(tokens)
 
 
@@ -174,9 +196,10 @@ def refresh(
 )
 def logout(request: Request, session: IdentityDb, response: Response) -> ApiResponse[None]:
     """撤销当前 Refresh 会话并清除 Cookie。无 Cookie 时仍返回成功。"""
-    AuthService(session).logout(_read_refresh_cookie(request))
-    _clear_refresh_cookie(response)
-    _clear_csrf_cookie(response)
+    app_context = _app_context_from_request(request)
+    AuthService(session).logout(_read_refresh_cookie(request, app_context=app_context))
+    _clear_refresh_cookie(response, app_context=app_context)
+    _clear_csrf_cookie(response, app_context=app_context)
     return ok(None, "已退出登录")
 
 

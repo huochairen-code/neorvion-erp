@@ -3,6 +3,7 @@ import { App, Button, Card, Descriptions, Input, Select, Space, Spin, Switch, Ta
 import { useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
+  getAlerts,
   getAuditLogs,
   getMe,
   getRiskRules,
@@ -103,6 +104,7 @@ export function SecurityEventsPage() {
 
 export function SecurityEventDetailPage() {
   const { id } = useParams();
+  const navigate = useNavigate();
   const { message } = App.useApp();
   const client = useQueryClient();
   const tenantId = useFilterStore((s) => s.tenantId);
@@ -121,19 +123,65 @@ export function SecurityEventDetailPage() {
     onError: (error: Error) => message.error(error.message),
   });
   if (query.isLoading) return <Spin />;
-  const row = query.data;
+  const detail = query.data as unknown as {
+    event?: Record<string, unknown>;
+    actions?: Array<Record<string, unknown>>;
+    alerts?: Array<Record<string, unknown>>;
+  };
+  const row = (detail?.event ?? query.data) as
+    | {
+        id?: number;
+        risk_type?: string;
+        status?: string;
+        run_id?: string;
+        trace_id?: string;
+        tenant_id?: number;
+        detection_basis?: string;
+        payload?: unknown;
+        source_service?: string;
+        occurrence_count?: number;
+      }
+    | undefined;
   return (
     <Card title={`安全事件 #${row?.id}`}>
       <Descriptions column={2}>
         <Descriptions.Item label="风险">{row?.risk_type}</Descriptions.Item>
         <Descriptions.Item label="状态">{row?.status}</Descriptions.Item>
+        <Descriptions.Item label="服务">{row?.source_service || '-'}</Descriptions.Item>
+        <Descriptions.Item label="次数">{row?.occurrence_count ?? 1}</Descriptions.Item>
         <Descriptions.Item label="Run">{row?.run_id || '-'}</Descriptions.Item>
-        <Descriptions.Item label="Trace">{row?.trace_id || '-'}</Descriptions.Item>
+        <Descriptions.Item label="Trace">
+          {row?.trace_id && row.source_service && row.tenant_id ? (
+            <a
+              onClick={() =>
+                navigate(
+                  `/data/traces/${row.source_service}/${row.tenant_id}/${encodeURIComponent(String(row.trace_id))}`,
+                )
+              }
+            >
+              {row.trace_id}
+            </a>
+          ) : (
+            row?.trace_id || '-'
+          )}
+        </Descriptions.Item>
         <Descriptions.Item label="依据" span={2}>
           {row?.detection_basis}
         </Descriptions.Item>
       </Descriptions>
       <pre className="mt-3 text-xs">{JSON.stringify(row?.payload, null, 2)}</pre>
+      <Table
+        className="mt-4"
+        rowKey="id"
+        pagination={false}
+        dataSource={detail?.actions ?? []}
+        columns={[
+          { title: '处置', dataIndex: 'action' },
+          { title: '操作者', dataIndex: 'actor_user_id' },
+          { title: '说明', dataIndex: 'comment' },
+          { title: '时间', dataIndex: 'created_at' },
+        ]}
+      />
       {me.data?.platform_role === 'ADMIN' ? (
         <Space className="mt-4" direction="vertical" style={{ width: '100%' }}>
           <Input.TextArea value={comment} onChange={(e) => setComment(e.target.value)} placeholder="处置说明" />
@@ -178,6 +226,7 @@ export function RiskRulesPage() {
             render: (v: string) => <Tag color={v === 'IMPLEMENTED' ? 'green' : 'default'}>{v}</Tag>,
           },
           { title: '等级', dataIndex: 'severity' },
+          { title: '最近执行', dataIndex: 'last_run_status', render: (v: string | null) => v || '-' },
           { title: '说明', dataIndex: 'description' },
           {
             title: '启用',
@@ -189,6 +238,29 @@ export function RiskRulesPage() {
               />
             ),
           },
+        ]}
+      />
+    </Card>
+  );
+}
+
+export function AlertsPage() {
+  const tenantId = useFilterStore((s) => s.tenantId);
+  const query = useQuery({ queryKey: ['alerts', tenantId], queryFn: () => getAlerts() });
+  return (
+    <Card title="告警记录">
+      <Table
+        rowKey="id"
+        loading={query.isLoading}
+        dataSource={query.data?.items ?? []}
+        columns={[
+          { title: '规则', dataIndex: 'rule_code' },
+          { title: '标题', dataIndex: 'title' },
+          { title: '等级', dataIndex: 'severity' },
+          { title: '状态', dataIndex: 'status' },
+          { title: '租户', dataIndex: 'tenant_id' },
+          { title: '内容', dataIndex: 'message' },
+          { title: '时间', dataIndex: 'created_at' },
         ]}
       />
     </Card>

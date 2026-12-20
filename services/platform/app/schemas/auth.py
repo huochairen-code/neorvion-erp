@@ -8,6 +8,9 @@ class PlatformPrincipal(BaseModel):
     platform_role: str
     is_platform_admin: bool
     status: str
+    permissions: list[str] = []
+    tenant_scope: list[int] | None = None
+    session_id: str = ""
 
     @property
     def is_admin(self) -> bool:
@@ -16,6 +19,13 @@ class PlatformPrincipal(BaseModel):
     @property
     def is_viewer(self) -> bool:
         return self.platform_role in {"ADMIN", "VIEWER"}
+
+    def can(self, code: str) -> bool:
+        return code in self.permissions
+
+    @property
+    def can_view_sensitive(self) -> bool:
+        return self.can("eval:sensitive:read") or self.can("trace:io:read")
 
 
 class TenantOut(BaseModel):
@@ -34,6 +44,9 @@ class UserOut(BaseModel):
     status: str
     platform_role: str = "NONE"
     is_platform_admin: bool = False
+    must_change_password: bool = False
+    platform_tenant_scope: list[int] | None = None
+    platform_permissions: list[str] | None = None
 
 
 class RoleUpdate(BaseModel):

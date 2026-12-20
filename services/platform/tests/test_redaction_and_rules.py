@@ -18,5 +18,7 @@ def test_redact_secrets_and_tokens() -> None:
 def test_default_rules_distinguish_implemented_and_reserved() -> None:
     codes = {item["code"]: item for item in DEFAULT_RULES}
     assert codes["PERMISSION_DENIED"]["detection_status"] == "IMPLEMENTED"
+    assert codes["REPEATED_TOOL_CALL"]["detection_status"] == "IMPLEMENTED"
+    assert codes["SYNC_LAG"]["detection_status"] == "IMPLEMENTED"
     assert codes["PROMPT_INJECTION"]["detection_status"] == "RESERVED"
     assert codes["PROMPT_INJECTION"]["enabled"] is False

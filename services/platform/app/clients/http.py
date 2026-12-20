@@ -16,7 +16,11 @@ class SourceClient:
         self.service = service
         self._client = httpx.AsyncClient(
             timeout=settings.source_timeout_seconds,
-            headers={"X-Internal-Key": settings.iam_internal_key},
+            trust_env=False,
+            headers={
+                "X-Internal-Key": settings.iam_internal_key,
+                "X-Neorvion-Service": "platform",
+            },
         )
 
     async def close(self) -> None:
@@ -28,8 +32,11 @@ class SourceClient:
         *,
         tenant_id: int | None = None,
         params: dict[str, Any] | None = None,
+        extra_headers: dict[str, str] | None = None,
     ) -> Any:
-        return await self._request("GET", path, tenant_id=tenant_id, params=params)
+        return await self._request(
+            "GET", path, tenant_id=tenant_id, params=params, extra_headers=extra_headers
+        )
 
     async def post(
         self,
@@ -38,8 +45,16 @@ class SourceClient:
         tenant_id: int | None = None,
         params: dict[str, Any] | None = None,
         json: dict[str, Any] | None = None,
+        extra_headers: dict[str, str] | None = None,
     ) -> Any:
-        return await self._request("POST", path, tenant_id=tenant_id, params=params, json=json)
+        return await self._request(
+            "POST",
+            path,
+            tenant_id=tenant_id,
+            params=params,
+            json=json,
+            extra_headers=extra_headers,
+        )
 
     async def patch(
         self,
@@ -48,8 +63,16 @@ class SourceClient:
         tenant_id: int | None = None,
         json: dict[str, Any] | None = None,
         params: dict[str, Any] | None = None,
+        extra_headers: dict[str, str] | None = None,
     ) -> Any:
-        return await self._request("PATCH", path, tenant_id=tenant_id, params=params, json=json)
+        return await self._request(
+            "PATCH",
+            path,
+            tenant_id=tenant_id,
+            params=params,
+            json=json,
+            extra_headers=extra_headers,
+        )
 
     async def _request(
         self,
@@ -59,8 +82,9 @@ class SourceClient:
         tenant_id: int | None,
         params: dict[str, Any] | None = None,
         json: dict[str, Any] | None = None,
+        extra_headers: dict[str, str] | None = None,
     ) -> Any:
-        headers: dict[str, str] = {}
+        headers: dict[str, str] = dict(extra_headers or {})
         if tenant_id is not None:
             headers["X-Tenant-ID"] = str(tenant_id)
         url = f"{self.base_url}{path}"

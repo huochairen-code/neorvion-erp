@@ -23,6 +23,7 @@ class AuthSession(Base):
         index=True,
     )
     family_id: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    app_context: Mapped[str] = mapped_column(String(16), nullable=False, server_default="erp")
     refresh_jti_hash: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     previous_jti_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     csrf_hash: Mapped[str] = mapped_column(String(64), nullable=False, server_default="")

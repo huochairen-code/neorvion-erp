@@ -56,6 +56,7 @@ class LoginRequest(BaseModel):
     encrypted_password: EncryptedPassword
     key_id: str = Field(min_length=1, max_length=64)
     challenge_id: str = Field(min_length=8, max_length=64)
+    app_context: str = Field(default="erp", max_length=16)
 
     @field_validator("email")
     @classmethod
@@ -66,6 +67,14 @@ class LoginRequest(BaseModel):
     @classmethod
     def strip_ids(cls, value: str) -> str:
         return value.strip()
+
+    @field_validator("app_context")
+    @classmethod
+    def normalize_app_context(cls, value: str) -> str:
+        context = (value or "erp").strip().lower()
+        if context not in {"erp", "platform", "knowledge", "copilot", "iam"}:
+            raise ValueError("app_context 无效")
+        return context
 
 
 class TokenResponse(BaseModel):
@@ -102,5 +111,7 @@ class UserOut(BaseModel):
     must_change_password: bool = False
     is_platform_admin: bool = False
     platform_role: str = "NONE"
+    platform_tenant_scope: list[int] | None = None
+    platform_permissions: list[str] | None = None
 
     model_config = {"from_attributes": True}

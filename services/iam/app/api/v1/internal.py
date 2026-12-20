@@ -9,6 +9,7 @@ from app.core.config import settings
 from app.core.exceptions import AppError
 from app.core.security import decode_token
 from app.models.tenant import MemberRole, MemberStatus, Tenant, TenantStatus
+from app.models.user import User
 from app.repositories.tenant import TenantMemberRepository
 from app.repositories.user import UserRepository
 from app.schemas.auth import UserOut
@@ -179,11 +180,19 @@ def _require_internal_key(x_internal_key: str | None) -> None:
 def platform_identity(
     session: BootstrapDb,
     user_id: int = Query(..., gt=0),
+    sid: str | None = Query(default=None, max_length=64),
+    token_version: int | None = Query(default=None, ge=0),
     x_internal_key: str | None = Header(default=None, alias="X-Internal-Key"),
 ) -> ApiResponse[UserOut]:
-    """Platform 验完用户 JWT 后，用内部密钥读取平台角色。不信任前端传入的角色字段。"""
+    """Platform 验完用户 JWT 后，回源核验会话、版本和平台角色。"""
     _require_internal_key(x_internal_key)
-    return ok(PlatformGrantService(session).identity(user_id))
+    return ok(
+        PlatformGrantService(session).authorize(
+            user_id,
+            sid=sid,
+            token_version=token_version,
+        )
+    )
 
 
 @router.get(
@@ -230,11 +239,15 @@ def platform_set_grant(
     payload: PlatformRoleUpdate,
     session: BootstrapDb,
     x_internal_key: str | None = Header(default=None, alias="X-Internal-Key"),
+    x_platform_actor_user_id: int | None = Header(default=None, alias="X-Platform-Actor-User-Id"),
 ) -> ApiResponse[UserOut]:
     _require_internal_key(x_internal_key)
+    if x_platform_actor_user_id is None or x_platform_actor_user_id <= 0:
+        raise AppError("平台授权变更必须提供操作者", code=40332, status_code=403)
+    actor = session.get(User, x_platform_actor_user_id)
     return ok(
         PlatformGrantService(session).set_role(
-            actor=None,
+            actor=actor,
             user_id=user_id,
             platform_role=payload.platform_role,
         ),

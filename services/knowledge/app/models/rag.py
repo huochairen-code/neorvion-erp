@@ -287,6 +287,7 @@ class RetrievalLog(TimestampMixin, TenantMixin, Base):
         comment="各路召回排名、耗时、是否 rerank 降级",
     )
     latency_ms: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    request_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
 
 class QueryEmbeddingCache(TimestampMixin, TenantMixin, Base):

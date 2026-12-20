@@ -19,7 +19,7 @@ class Settings(BaseSettings):
     app_env: str = "development"
     app_host: str = "0.0.0.0"
     app_port: int = 8014
-    app_version: str = "1.0.0"
+    app_version: str = "2.0.0"
     git_sha: str = ""
     enable_api_docs: bool = True
     cors_origins: str = (
@@ -51,6 +51,11 @@ class Settings(BaseSettings):
     redis_url: str = "redis://127.0.0.1:6379/0"
     job_queue_key: str = "platform:jobs:v1"
     job_lock_ttl_seconds: int = 300
+    job_lease_seconds: int = 120
+    sync_timeout_seconds: int = 600
+    eval_timeout_seconds: int = 1800
+    sync_overlap_seconds: int = 30
+    worker_id: str = ""
 
     erp_base_url: str = "http://127.0.0.1:8011"
     knowledge_base_url: str = "http://127.0.0.1:8012"
@@ -61,7 +66,10 @@ class Settings(BaseSettings):
     event_retention_days: int = 90
     metric_retention_days: int = 180
     audit_retention_days: int = 365
+    trace_retention_days: int = 30
+    trace_io_max_chars: int = 500
     worker_poll_seconds: int = 3
+    alert_cooldown_minutes: int = 30
 
     def require_runtime_secrets(self) -> None:
         if not self.is_production:

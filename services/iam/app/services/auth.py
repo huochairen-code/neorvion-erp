@@ -81,6 +81,7 @@ class AuthService:
         challenge_id: str,
         user_agent: str = "",
         ip_address: str = "",
+        app_context: str = "erp",
     ) -> tuple[TokenResponse, str, int, str]:
         """解密后校验 Argon2id。失败信息故意保持模糊，避免枚举邮箱。"""
         plain_password = self._unlock_password(
@@ -101,6 +102,7 @@ class AuthService:
             user.id,
             user_agent=user_agent,
             ip_address=ip_address,
+            app_context=app_context,
         )
 
     def refresh(
@@ -236,15 +238,28 @@ class AuthService:
         user_agent: str = "",
         ip_address: str = "",
         session_row: AuthSession | None = None,
+        app_context: str = "erp",
     ) -> tuple[TokenResponse, str, int, str]:
         token_version = self.snapshots.token_version(user_id)
         public_id = session_row.public_id if session_row is not None else uuid4().hex
         family_id = session_row.family_id if session_row is not None else uuid4().hex
+        context = (
+            (session_row.app_context or "erp")
+            if session_row is not None
+            else (app_context or "erp")
+        )
+        audiences = settings.audiences_for_app(context)
         access_token = create_access_token(
-            user_id, token_version=token_version, session_id=public_id
+            user_id,
+            token_version=token_version,
+            session_id=public_id,
+            extra_audiences=audiences,
         )
         refresh_token, jti, ttl_seconds = create_refresh_token(
-            user_id, token_version=token_version, session_id=public_id
+            user_id,
+            token_version=token_version,
+            session_id=public_id,
+            extra_audiences=audiences,
         )
         csrf_token = token_store.new_csrf_token()
         now = datetime.now()
@@ -257,6 +272,7 @@ class AuthService:
                     public_id=public_id,
                     user_id=user_id,
                     family_id=family_id,
+                    app_context=context,
                     refresh_jti_hash=jti_hash,
                     previous_jti_hash=None,
                     csrf_hash=csrf_hash,

@@ -52,6 +52,11 @@ class EvalJobOut(BaseModel):
     started_at: datetime | None
     finished_at: datetime | None
     created_at: datetime
+    config_snapshot: dict[str, Any] = {}
+    dataset_content_hash: str | None = None
+    gate_status: str = "PENDING"
+    gate_detail: dict[str, Any] = {}
+    source_dataset_version: int | None = None
 
 
 class EvalCaseOut(BaseModel):
@@ -66,6 +71,9 @@ class EvalCaseOut(BaseModel):
     metrics: dict[str, Any]
     failure_reason: str | None
     judge_type: str
+    attribution_code: str | None = None
+    attribution_source: str | None = None
+    trace_id: str | None = None
 
 
 @router.get("/overview")
@@ -152,15 +160,180 @@ async def job_detail(
             job = await service.collect_job(job_id)
         except Exception:
             job = await service.get_job(job_id, scope.ids)
-    cases = await service.list_case_results(job.id, scope.ids)
+    cases = await service.list_case_results(
+        job.id, scope.ids, include_sensitive=principal.can_view_sensitive or principal.is_admin
+    )
     return ok(
         {
             "job": EvalJobOut.model_validate(job).model_dump(mode="json"),
-            "cases": [EvalCaseOut.model_validate(row).model_dump(mode="json") for row in cases],
-            "failed_cases": [
-                EvalCaseOut.model_validate(row).model_dump(mode="json")
-                for row in cases
-                if row.status == "FAILED"
-            ],
+            "cases": cases,
+            "failed_cases": [row for row in cases if row["status"] == "FAILED"],
         }
     )
+
+
+class CompareIn(BaseModel):
+    baseline_job_id: int
+    candidate_job_id: int
+
+
+class RegressionIn(BaseModel):
+    job_id: int | None = None
+    source_case_id: str | None = None
+    trace_id: str | None = None
+    target_id: int | None = None
+    question: str
+    failure_summary: str
+    expected: dict[str, Any] | None = None
+    expected_tools: list[str] | None = None
+    failure_reason: str | None = None
+    attribution_code: str | None = None
+
+
+class RegressionConfirmIn(BaseModel):
+    status: str
+
+
+@router.post("/compare")
+async def compare_jobs(
+    payload: CompareIn,
+    principal: AdminPrincipal,
+    db: DbSession,
+    scope: TenantScopeDep,
+) -> ApiResponse[dict[str, Any]]:
+    from app.services.eval_governance import EvalGovernanceService
+
+    row = await EvalGovernanceService(db).compare(
+        principal,
+        scope.ids,
+        baseline_job_id=payload.baseline_job_id,
+        candidate_job_id=payload.candidate_job_id,
+    )
+    return ok(
+        {
+            "id": row.id,
+            "baseline_job_id": row.baseline_job_id,
+            "candidate_job_id": row.candidate_job_id,
+            "comparable": row.comparable,
+            "incompatibility_reason": row.incompatibility_reason,
+            "matched_case_count": row.matched_case_count,
+            "summary": row.summary,
+            "case_diff": row.case_diff,
+        }
+    )
+
+
+@router.get("/comparisons")
+async def list_comparisons(
+    principal: Principal,
+    db: DbSession,
+    scope: TenantScopeDep,
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+) -> ApiResponse[PageOut[dict[str, Any]]]:
+    from app.services.eval_governance import EvalGovernanceService
+
+    rows, total = await EvalGovernanceService(db).list_comparisons(scope.ids, page, page_size)
+    return ok(
+        PageOut(
+            items=[
+                {
+                    "id": row.id,
+                    "baseline_job_id": row.baseline_job_id,
+                    "candidate_job_id": row.candidate_job_id,
+                    "comparable": row.comparable,
+                    "incompatibility_reason": row.incompatibility_reason,
+                    "summary": row.summary,
+                    "created_at": row.created_at.isoformat() if row.created_at else None,
+                }
+                for row in rows
+            ],
+            total=total,
+            page=page,
+            page_size=page_size,
+        )
+    )
+
+
+@router.post("/regression-cases")
+async def create_regression(
+    payload: RegressionIn,
+    principal: AdminPrincipal,
+    db: DbSession,
+    scope: TenantScopeDep,
+) -> ApiResponse[dict[str, Any]]:
+    from app.services.eval_governance import EvalGovernanceService
+
+    row = await EvalGovernanceService(db).create_regression(
+        principal,
+        scope.ids,
+        job_id=payload.job_id,
+        source_case_id=payload.source_case_id,
+        trace_id=payload.trace_id,
+        target_id=payload.target_id,
+        question=payload.question,
+        failure_summary=payload.failure_summary,
+        expected=payload.expected,
+        expected_tools=payload.expected_tools,
+        failure_reason=payload.failure_reason,
+        attribution_code=payload.attribution_code,
+    )
+    return ok(
+        {
+            "id": row.id,
+            "confirmation_status": row.confirmation_status,
+            "source_service": row.source_service,
+            "question": row.question,
+        },
+        "已创建回归候选，需人工确认后才能进入数据集",
+    )
+
+
+@router.get("/regression-cases")
+async def list_regression(
+    principal: Principal,
+    db: DbSession,
+    scope: TenantScopeDep,
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+) -> ApiResponse[PageOut[dict[str, Any]]]:
+    from app.services.eval_governance import EvalGovernanceService
+
+    rows, total = await EvalGovernanceService(db).list_regression(scope.ids, page, page_size)
+    return ok(
+        PageOut(
+            items=[
+                {
+                    "id": row.id,
+                    "tenant_id": row.tenant_id,
+                    "source_service": row.source_service,
+                    "question": row.question,
+                    "failure_summary": row.failure_summary,
+                    "confirmation_status": row.confirmation_status,
+                    "attribution_code": row.attribution_code,
+                    "source_trace_id": row.source_trace_id,
+                    "created_at": row.created_at.isoformat() if row.created_at else None,
+                }
+                for row in rows
+            ],
+            total=total,
+            page=page,
+            page_size=page_size,
+        )
+    )
+
+
+@router.post("/regression-cases/{case_id}/confirm")
+async def confirm_regression(
+    case_id: int,
+    payload: RegressionConfirmIn,
+    principal: AdminPrincipal,
+    db: DbSession,
+    scope: TenantScopeDep,
+) -> ApiResponse[dict[str, Any]]:
+    from app.services.eval_governance import EvalGovernanceService
+
+    row = await EvalGovernanceService(db).confirm_regression(
+        principal, scope.ids, case_id, status=payload.status
+    )
+    return ok({"id": row.id, "confirmation_status": row.confirmation_status}, "已更新确认状态")

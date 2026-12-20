@@ -2,7 +2,7 @@ from datetime import datetime
 from enum import StrEnum
 from typing import TYPE_CHECKING
 
-from sqlalchemy import BigInteger, Boolean, DateTime, String, false
+from sqlalchemy import JSON, BigInteger, Boolean, DateTime, String, false
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
@@ -58,5 +58,9 @@ class User(TimestampMixin, Base):
         nullable=False,
         server_default=PlatformRole.NONE.value,
     )
+    # None 表示全部 ACTIVE 租户；空列表表示无权；显式 ID 列表表示授权范围。
+    platform_tenant_scope: Mapped[list[int] | None] = mapped_column(JSON, nullable=True)
+    # None 表示按角色默认权限；空列表表示仅能登录后被拒绝敏感操作。
+    platform_permissions: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
     # 一个用户可加入多个租户；关系行在 tenant_members，不要在本表写死 tenant_id。
     memberships: Mapped[list["TenantMember"]] = relationship(back_populates="user")

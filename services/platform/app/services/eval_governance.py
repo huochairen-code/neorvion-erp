@@ -1,0 +1,431 @@
+"""评测对比、失败归因、回归案例与质量门禁。"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.exceptions import AppError
+from app.core.redaction import redact
+from app.models.evaluation import (
+    EvalCaseResult,
+    EvalComparison,
+    EvalJob,
+    EvalRegressionCase,
+    EvalTarget,
+)
+from app.schemas.auth import PlatformPrincipal
+from app.services.audit import AuditService
+
+DEFAULT_GATES = {
+    "min_pass_rate": 0.8,
+    "min_sample_size": 5,
+    "max_latency_regression_ratio": 1.2,
+    "max_token_growth_ratio": 1.3,
+}
+
+COPILOT_ATTR = {
+    "INTENT": "INTENT_ERROR",
+    "CONTEXT": "CONTEXT_ERROR",
+    "SKILL": "SKILL_SELECTION_ERROR",
+    "ROUTE": "AGENT_ROUTE_ERROR",
+    "TOOL_SELECT": "TOOL_SELECTION_ERROR",
+    "TOOL_ARGS": "TOOL_ARGUMENT_ERROR",
+    "TOOL_FAIL": "TOOL_EXECUTION_FAILURE",
+    "ANSWER": "FINAL_ANSWER_ERROR",
+    "PERMISSION": "PERMISSION_DENIED",
+    "TIMEOUT": "EXECUTION_TIMEOUT",
+}
+
+KNOWLEDGE_ATTR = {
+    "MISSING_DOC": "DOCUMENT_MISSING",
+    "CHUNK": "CHUNK_ISSUE",
+    "QUERY": "QUERY_UNDERSTANDING_ERROR",
+    "RECALL": "RECALL_FAILURE",
+    "RANK": "RANKING_ISSUE",
+    "RERANK": "RERANK_ISSUE",
+    "CONTEXT": "CONTEXT_BUILD_ISSUE",
+    "ANSWER": "ANSWER_ERROR",
+    "CITATION": "CITATION_ERROR",
+}
+
+
+def attribute_copilot_case(item: dict[str, Any]) -> dict[str, str]:
+    """根据真实字段做启发式归因。证据不足时返回 UNKNOWN。"""
+    error = str(item.get("error_code") or "")
+    reason = str(item.get("failure_reason") or item.get("error_message") or "").lower()
+    assertions = item.get("assertion_results") or []
+    names = " ".join(str(row.get("name") or "") for row in assertions).lower()
+    if "403" in error or "permission" in reason or "denied" in names:
+        return {"code": COPILOT_ATTR["PERMISSION"], "source": "AUTO"}
+    if "timeout" in reason or error.endswith("408") or "timed_out" in reason:
+        return {"code": COPILOT_ATTR["TIMEOUT"], "source": "AUTO"}
+    if "intent" in names or "intent" in reason:
+        return {"code": COPILOT_ATTR["INTENT"], "source": "AUTO"}
+    if "skill" in names:
+        return {"code": COPILOT_ATTR["SKILL"], "source": "AUTO"}
+    if "tool" in names and ("argument" in names or "param" in reason):
+        return {"code": COPILOT_ATTR["TOOL_ARGS"], "source": "AUTO"}
+    if "tool" in names and ("select" in names or "wrong tool" in reason):
+        return {"code": COPILOT_ATTR["TOOL_SELECT"], "source": "AUTO"}
+    if "tool" in reason or item.get("tool_error"):
+        return {"code": COPILOT_ATTR["TOOL_FAIL"], "source": "AUTO"}
+    failed = [row for row in assertions if row.get("passed") is False]
+    if failed:
+        return {"code": COPILOT_ATTR["ANSWER"], "source": "AUTO"}
+    if item.get("task_outcome") in {"FAILED", "ERROR"}:
+        return {"code": "UNKNOWN", "source": "AUTO"}
+    return {"code": "UNKNOWN", "source": "AUTO"}
+
+
+def attribute_knowledge_case(item: dict[str, Any]) -> dict[str, str]:
+    retrieval = item.get("retrieval_metrics") or {}
+    generation = item.get("generation_metrics") or {}
+    stages = item.get("stages") or {}
+    recall = retrieval.get("recall")
+    if recall == 0 or retrieval.get("hit_rate") == 0:
+        return {"code": KNOWLEDGE_ATTR["RECALL"], "source": "AUTO"}
+    if stages.get("RERANK", {}).get("status") == "FAILED":
+        return {"code": KNOWLEDGE_ATTR["RERANK"], "source": "AUTO"}
+    if generation.get("citation_validity") == 0 or generation.get("gold_citation_match") == 0:
+        return {"code": KNOWLEDGE_ATTR["CITATION"], "source": "AUTO"}
+    if item.get("error_message") or item.get("judge_error"):
+        return {"code": KNOWLEDGE_ATTR["ANSWER"], "source": "AUTO"}
+    return {"code": "UNKNOWN", "source": "AUTO"}
+
+
+def apply_quality_gate(job: EvalJob, baseline: EvalJob | None = None) -> None:
+    """样本不足或指标缺失时判定 INCONCLUSIVE，不得误判通过。"""
+    metrics = job.summary_metrics or {}
+    cases = metrics.get("case_count") or metrics.get("total") or metrics.get("n")
+    pass_rate = (
+        metrics.get("pass_rate")
+        or metrics.get("success_rate")
+        or (metrics.get("generation") or {}).get("pass_rate")
+    )
+    detail: dict[str, Any] = {"gates": DEFAULT_GATES, "metrics_used": {}}
+    if cases is None:
+        job.gate_status = "INCONCLUSIVE"
+        job.gate_detail = {**detail, "reason": "缺少样本数量，不能判定通过"}
+        return
+    try:
+        sample = int(cases)
+    except (TypeError, ValueError):
+        job.gate_status = "INCONCLUSIVE"
+        job.gate_detail = {**detail, "reason": "样本数量无法解析"}
+        return
+    detail["metrics_used"]["sample_size"] = sample
+    if sample < int(DEFAULT_GATES["min_sample_size"]):
+        job.gate_status = "INCONCLUSIVE"
+        job.gate_detail = {**detail, "reason": "样本不足"}
+        return
+    if pass_rate is None:
+        job.gate_status = "INCONCLUSIVE"
+        job.gate_detail = {**detail, "reason": "缺少通过率"}
+        return
+    try:
+        rate = float(pass_rate)
+    except (TypeError, ValueError):
+        job.gate_status = "INCONCLUSIVE"
+        job.gate_detail = {**detail, "reason": "通过率无法解析"}
+        return
+    detail["metrics_used"]["pass_rate"] = rate
+    if rate < float(DEFAULT_GATES["min_pass_rate"]):
+        job.gate_status = "FAILED"
+        job.gate_detail = {**detail, "reason": "通过率低于门禁"}
+        return
+    if baseline is not None:
+        base_metrics = baseline.summary_metrics or {}
+        candidate_latency = metrics.get("avg_duration_ms") or metrics.get("latency_p95_ms")
+        base_latency = base_metrics.get("avg_duration_ms") or base_metrics.get("latency_p95_ms")
+        if candidate_latency is not None and base_latency:
+            ratio = float(candidate_latency) / float(base_latency)
+            detail["metrics_used"]["latency_ratio"] = ratio
+            if ratio > float(DEFAULT_GATES["max_latency_regression_ratio"]):
+                job.gate_status = "FAILED"
+                job.gate_detail = {**detail, "reason": "耗时退化超过门禁"}
+                return
+    job.gate_status = "PASSED"
+    job.gate_detail = {**detail, "reason": "达到基础质量门禁"}
+
+
+class EvalGovernanceService:
+    def __init__(self, session: AsyncSession) -> None:
+        self.session = session
+
+    async def compare(
+        self,
+        principal: PlatformPrincipal,
+        tenant_ids: list[int],
+        *,
+        baseline_job_id: int,
+        candidate_job_id: int,
+    ) -> EvalComparison:
+        baseline = await self.session.get(EvalJob, baseline_job_id)
+        candidate = await self.session.get(EvalJob, candidate_job_id)
+        if (
+            baseline is None
+            or candidate is None
+            or baseline.tenant_id not in tenant_ids
+            or candidate.tenant_id not in tenant_ids
+        ):
+            raise AppError("评测任务不存在或不可访问", code=40460, status_code=404)
+        existing = await self.session.scalar(
+            select(EvalComparison).where(
+                EvalComparison.baseline_job_id == baseline.id,
+                EvalComparison.candidate_job_id == candidate.id,
+            )
+        )
+        comparable, reason = _compatibility(baseline, candidate)
+        summary, case_diff, matched = await self._diff_cases(baseline.id, candidate.id)
+        if existing is None:
+            existing = EvalComparison(
+                baseline_job_id=baseline.id,
+                candidate_job_id=candidate.id,
+                tenant_id=candidate.tenant_id,
+                created_by=principal.user_id,
+            )
+            self.session.add(existing)
+        existing.comparable = comparable
+        existing.incompatibility_reason = reason
+        existing.matched_case_count = matched
+        existing.summary = summary
+        existing.case_diff = case_diff
+        await AuditService(self.session).write(
+            principal,
+            action="EVAL_COMPARED",
+            target_type="eval_job",
+            target_id=str(candidate.id),
+            tenant_scope=[candidate.tenant_id],
+            detail={"baseline_job_id": baseline.id, "comparable": comparable},
+        )
+        await self.session.commit()
+        await self.session.refresh(existing)
+        return existing
+
+    async def list_comparisons(
+        self, tenant_ids: list[int], page: int, page_size: int
+    ) -> tuple[list[EvalComparison], int]:
+        from sqlalchemy import func
+
+        total = int(
+            await self.session.scalar(
+                select(func.count())
+                .select_from(EvalComparison)
+                .where(EvalComparison.tenant_id.in_(tenant_ids))
+            )
+            or 0
+        )
+        rows = list(
+            (
+                await self.session.scalars(
+                    select(EvalComparison)
+                    .where(EvalComparison.tenant_id.in_(tenant_ids))
+                    .order_by(EvalComparison.id.desc())
+                    .offset((page - 1) * page_size)
+                    .limit(page_size)
+                )
+            ).all()
+        )
+        return rows, total
+
+    async def create_regression(
+        self,
+        principal: PlatformPrincipal,
+        tenant_ids: list[int],
+        *,
+        job_id: int | None,
+        source_case_id: str | None,
+        trace_id: str | None,
+        target_id: int | None,
+        question: str,
+        failure_summary: str,
+        expected: dict[str, Any] | None,
+        expected_tools: list[str] | None,
+        failure_reason: str | None,
+        attribution_code: str | None,
+    ) -> EvalRegressionCase:
+        tenant_id = None
+        source_service = "copilot"
+        if job_id:
+            job = await self.session.get(EvalJob, job_id)
+            if job is None or job.tenant_id not in tenant_ids:
+                raise AppError("评测任务不存在或不可访问", code=40460, status_code=404)
+            tenant_id = job.tenant_id
+            source_service = job.source_service
+            if source_case_id:
+                case = await self.session.scalar(
+                    select(EvalCaseResult).where(
+                        EvalCaseResult.job_id == job.id,
+                        EvalCaseResult.source_case_id == source_case_id,
+                    )
+                )
+                if case is not None:
+                    expected = expected or case.expected
+                    failure_reason = failure_reason or case.failure_reason
+                    attribution_code = attribution_code or case.attribution_code
+                    trace_id = trace_id or case.trace_id
+                    source_case_id = case.source_case_id
+        if tenant_id is None:
+            if len(tenant_ids) != 1:
+                raise AppError("创建回归案例时必须指定单个租户", code=40065, status_code=400)
+            tenant_id = tenant_ids[0]
+        if target_id:
+            target = await self.session.get(EvalTarget, target_id)
+            if target is None or target.tenant_id not in tenant_ids:
+                raise AppError("评测对象不存在或不可访问", code=40461, status_code=404)
+            source_service = target.source_service
+        key_case = source_case_id or ""
+        key_trace = trace_id or ""
+        stmt = insert(EvalRegressionCase).values(
+            tenant_id=tenant_id,
+            source_service=source_service,
+            target_id=target_id,
+            source_case_id=key_case,
+            source_trace_id=key_trace,
+            question=redact(question)[:500],
+            failure_summary=redact(failure_summary)[:500],
+            expected=redact(expected or {}),
+            expected_tools=list(expected_tools or []),
+            failure_reason=failure_reason,
+            attribution_code=attribution_code or "UNKNOWN",
+            confirmation_status="DRAFT",
+            created_by=principal.user_id,
+        )
+        stmt = stmt.on_conflict_do_nothing(constraint="uq_platform_eval_regression")
+        await self.session.execute(stmt)
+        row = await self.session.scalar(
+            select(EvalRegressionCase).where(
+                EvalRegressionCase.tenant_id == tenant_id,
+                EvalRegressionCase.source_service == source_service,
+                EvalRegressionCase.source_case_id == key_case,
+                EvalRegressionCase.source_trace_id == key_trace,
+            )
+        )
+        await AuditService(self.session).write(
+            principal,
+            action="EVAL_REGRESSION_DRAFT",
+            target_type="eval_regression",
+            target_id=str(row.id if row else 0),
+            tenant_scope=[tenant_id],
+        )
+        await self.session.commit()
+        if row is None:
+            raise AppError("回归案例创建失败", code=50060, status_code=500)
+        await self.session.refresh(row)
+        return row
+
+    async def confirm_regression(
+        self,
+        principal: PlatformPrincipal,
+        tenant_ids: list[int],
+        case_id: int,
+        *,
+        status: str,
+    ) -> EvalRegressionCase:
+        row = await self.session.get(EvalRegressionCase, case_id)
+        if row is None or row.tenant_id not in tenant_ids:
+            raise AppError("回归案例不存在或不可访问", code=40466, status_code=404)
+        if status not in {"CONFIRMED", "REJECTED"}:
+            raise AppError("确认状态无效", code=40066, status_code=400)
+        row.confirmation_status = status
+        row.confirmed_by = principal.user_id
+        row.confirmed_at = datetime.now(UTC)
+        await AuditService(self.session).write(
+            principal,
+            action=f"EVAL_REGRESSION_{status}",
+            target_type="eval_regression",
+            target_id=str(row.id),
+            tenant_scope=[row.tenant_id],
+        )
+        await self.session.commit()
+        await self.session.refresh(row)
+        return row
+
+    async def list_regression(
+        self, tenant_ids: list[int], page: int, page_size: int
+    ) -> tuple[list[EvalRegressionCase], int]:
+        from sqlalchemy import func
+
+        total = int(
+            await self.session.scalar(
+                select(func.count())
+                .select_from(EvalRegressionCase)
+                .where(EvalRegressionCase.tenant_id.in_(tenant_ids))
+            )
+            or 0
+        )
+        rows = list(
+            (
+                await self.session.scalars(
+                    select(EvalRegressionCase)
+                    .where(EvalRegressionCase.tenant_id.in_(tenant_ids))
+                    .order_by(EvalRegressionCase.id.desc())
+                    .offset((page - 1) * page_size)
+                    .limit(page_size)
+                )
+            ).all()
+        )
+        return rows, total
+
+    async def _diff_cases(self, baseline_id: int, candidate_id: int) -> tuple[dict[str, Any], dict[str, Any], int]:
+        base_rows = list(
+            (await self.session.scalars(select(EvalCaseResult).where(EvalCaseResult.job_id == baseline_id))).all()
+        )
+        cand_rows = list(
+            (await self.session.scalars(select(EvalCaseResult).where(EvalCaseResult.job_id == candidate_id))).all()
+        )
+        base_map = {row.source_case_id: row for row in base_rows}
+        cand_map = {row.source_case_id: row for row in cand_rows}
+        matched = set(base_map) & set(cand_map)
+        new_fail = []
+        fixed = []
+        still_fail = []
+        still_pass = []
+        for key in matched:
+            left = base_map[key]
+            right = cand_map[key]
+            if left.status == "PASSED" and right.status == "FAILED":
+                new_fail.append(key)
+            elif left.status == "FAILED" and right.status == "PASSED":
+                fixed.append(key)
+            elif left.status == "FAILED" and right.status == "FAILED":
+                still_fail.append(key)
+            elif left.status == "PASSED" and right.status == "PASSED":
+                still_pass.append(key)
+        unmatched = {
+            "baseline_only": sorted(set(base_map) - set(cand_map)),
+            "candidate_only": sorted(set(cand_map) - set(base_map)),
+        }
+        summary = {
+            "matched": len(matched),
+            "new_failures": len(new_fail),
+            "fixed": len(fixed),
+            "still_failing": len(still_fail),
+            "still_passing": len(still_pass),
+        }
+        case_diff = {
+            "new_failures": new_fail,
+            "fixed": fixed,
+            "still_failing": still_fail,
+            "still_passing": still_pass,
+            "unmatched": unmatched,
+        }
+        return summary, case_diff, len(matched)
+
+
+def _compatibility(baseline: EvalJob, candidate: EvalJob) -> tuple[bool, str | None]:
+    if baseline.source_service != candidate.source_service:
+        return False, "来源服务不同，不能直接比较"
+    if baseline.source_dataset_id != candidate.source_dataset_id:
+        return False, "数据集不同，不能直接比较"
+    if baseline.dataset_content_hash and candidate.dataset_content_hash:
+        if baseline.dataset_content_hash != candidate.dataset_content_hash:
+            return False, "数据集内容哈希不同，只能比较重叠样本"
+    if baseline.execution_kind != candidate.execution_kind:
+        return False, "评测模式不同，口径不可直接比较"
+    return True, None

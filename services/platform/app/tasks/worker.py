@@ -4,14 +4,16 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from datetime import UTC, datetime
+
+from sqlalchemy import or_, select
 
 from app.core.config import settings
 from app.db.session import SessionLocal
-from app.services.data_sync import DataSyncService
-from app.services.evaluation import EvaluationHubService
-from sqlalchemy import select
 from app.models.data import SyncJob
 from app.models.evaluation import EvalJob
+from app.services.data_sync import DataSyncService
+from app.services.evaluation import EvaluationHubService
 
 logger = logging.getLogger(__name__)
 _tasks: set[asyncio.Task] = set()
@@ -71,21 +73,34 @@ async def _run_eval(job_id: int) -> None:
 
 
 async def recover_loop() -> None:
-    """服务重启后从数据库捞出 QUEUED/RUNNING 任务继续执行。"""
+    """服务重启后从数据库捞出 QUEUED 或租约过期的 RUNNING 任务。"""
     while True:
         try:
+            now = datetime.now(UTC)
             async with SessionLocal() as session:
                 sync_ids = list(
                     (
                         await session.scalars(
-                            select(SyncJob.id).where(SyncJob.status.in_(("QUEUED", "RUNNING")))
+                            select(SyncJob.id).where(
+                                or_(
+                                    SyncJob.status == "QUEUED",
+                                    (SyncJob.status == "RUNNING")
+                                    & ((SyncJob.lease_until.is_(None)) | (SyncJob.lease_until < now)),
+                                )
+                            )
                         )
                     ).all()
                 )
                 eval_ids = list(
                     (
                         await session.scalars(
-                            select(EvalJob.id).where(EvalJob.status.in_(("QUEUED", "RUNNING")))
+                            select(EvalJob.id).where(
+                                or_(
+                                    EvalJob.status == "QUEUED",
+                                    (EvalJob.status == "RUNNING")
+                                    & ((EvalJob.lease_until.is_(None)) | (EvalJob.lease_until < now)),
+                                )
+                            )
                         )
                     ).all()
                 )

@@ -59,7 +59,12 @@ class SyncCursor(Base):
     source_service: Mapped[str] = mapped_column(String(32), nullable=False)
     tenant_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     stream_name: Mapped[str] = mapped_column(String(64), nullable=False)
-    cursor_value: Mapped[str] = mapped_column(String(64), nullable=False, server_default="0")
+    cursor_value: Mapped[str] = mapped_column(Text, nullable=False, server_default="0")
+    cursor_kind: Mapped[str] = mapped_column(String(32), nullable=False, server_default="id")
+    last_source_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_item_count: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="0")
+    lag_seconds: Mapped[int | None] = mapped_column(BigInteger)
+    overlap_seconds: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="30")
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"))
 
 
@@ -68,6 +73,7 @@ class SyncJob(Base):
     __table_args__ = (
         UniqueConstraint("idempotency_key", name="uq_platform_sync_job_idempotency"),
         Index("ix_platform_sync_jobs_created", "created_at"),
+        Index("ix_platform_sync_jobs_status", "status", "lease_until"),
         CheckConstraint(
             "status IN ('QUEUED','RUNNING','SUCCESS','PARTIAL','FAILED')",
             name="ck_platform_sync_job_status",
@@ -83,6 +89,12 @@ class SyncJob(Base):
     stats: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
     error_message: Mapped[str | None] = mapped_column(Text)
     idempotency_key: Mapped[str] = mapped_column(String(96), nullable=False)
+    attempt: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="0")
+    max_attempts: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="3")
+    worker_id: Mapped[str | None] = mapped_column(String(64))
+    lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    timeout_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"))
@@ -147,4 +159,11 @@ class RuntimeEvent(Base):
     trace_id: Mapped[str | None] = mapped_column(String(128))
     run_id: Mapped[str | None] = mapped_column(String(64))
     schema_version: Mapped[str] = mapped_column(String(16), nullable=False, server_default="v1")
+    conversation_id: Mapped[str | None] = mapped_column(String(64))
+    operation_name: Mapped[str | None] = mapped_column(String(128))
+    duration_ms: Mapped[int | None] = mapped_column(BigInteger)
+    status: Mapped[str | None] = mapped_column(String(32))
+    span_id: Mapped[str | None] = mapped_column(String(128))
+    parent_span_id: Mapped[str | None] = mapped_column(String(128))
+    source_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     payload: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))

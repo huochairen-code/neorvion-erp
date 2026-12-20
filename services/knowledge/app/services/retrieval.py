@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.ai.factory import get_rerank_client
 from app.core.config import settings
 from app.core.exceptions import AppError
+from app.core.request_id import get_request_id
 from app.core.tenant import TenantContext
 from app.models.knowledge import (
     ChunkStatus,
@@ -232,9 +233,11 @@ class RetrievalService:
                         "candidate_k": candidate_k,
                         "similarity_threshold": similarity_threshold,
                         "rerank": rerank,
+                        "rrf_k": rrf_constant,
                     },
                     stages=stages,
                     latency_ms=latency_ms,
+                    request_id=get_request_id(),
                 )
             )
             await self.session.commit()

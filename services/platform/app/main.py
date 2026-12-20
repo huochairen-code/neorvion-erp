@@ -43,7 +43,7 @@ def create_app() -> FastAPI:
     app = FastAPI(
         title=settings.app_name,
         version=settings.app_version,
-        description="Neorvion Platform V1：统一数据、评测与安全风控中台。",
+        description="Neorvion Platform V2：数据采集可靠性、AI 可观测性与评测治理。",
         lifespan=lifespan,
         docs_url="/docs" if docs_enabled else None,
         redoc_url="/redoc" if docs_enabled else None,

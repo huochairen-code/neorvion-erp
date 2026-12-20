@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Header, Query
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -13,8 +13,9 @@ from app.core.exceptions import AppError
 from app.core.permissions import PermissionCode
 from app.core.tenant import TenantContext
 from app.db.session import open_tenant_session
-from app.models.agent_trace import AgentRun
-from app.models.conversation import ToolRun
+from app.models.agent_trace import AgentRun, AgentTaskRun
+from app.models.conversation import Message, ToolRun
+from app.models.ecosystem import SkillRun
 from app.models.evaluation import ModelCall
 from app.models.governance import AIGovernanceAudit
 from app.schemas.common import ApiResponse, ok
@@ -168,31 +169,45 @@ async def export_metrics(
     )
 
 
+def _parse_updated_after(raw: str | None):
+    if not raw:
+        return None
+    try:
+        return datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
 @router.get("/agent-runs")
 async def export_agent_runs(
     session: ExportDb,
     tenant_id: ExportTenantId,
     cursor: int = Query(default=0, ge=0),
     limit: int = Query(default=100, ge=1, le=200),
+    updated_after: str | None = Query(default=None),
+    id_after: int = Query(default=0, ge=0),
 ) -> ApiResponse[dict[str, Any]]:
-    rows = list(
-        (
-            await session.scalars(
-                select(AgentRun)
-                .where(AgentRun.tenant_id == tenant_id, AgentRun.id > cursor)
-                .order_by(AgentRun.id.asc())
-                .limit(limit)
-            )
-        ).all()
-    )
+    wm = func.coalesce(AgentRun.completed_at, AgentRun.heartbeat_at, AgentRun.started_at)
+    since = _parse_updated_after(updated_after)
+    stmt = select(AgentRun).where(AgentRun.tenant_id == tenant_id)
+    if since is not None:
+        stmt = stmt.where(or_(wm > since, and_(wm == since, AgentRun.id > id_after)))
+    else:
+        stmt = stmt.where(AgentRun.id > cursor)
+    rows = list((await session.scalars(stmt.order_by(wm.asc(), AgentRun.id.asc()).limit(limit))).all())
     items = [
         {
             "source_record_id": str(row.id),
             "tenant_id": tenant_id,
             "event_type": "copilot.agent_run",
             "occurred_at": row.started_at.isoformat() if row.started_at else None,
+            "source_updated_at": (row.completed_at or row.heartbeat_at or row.started_at).isoformat()
+            if (row.completed_at or row.heartbeat_at or row.started_at)
+            else None,
             "trace_id": row.request_id,
             "run_id": str(row.id),
+            "span_id": f"agent:{row.id}",
+            "operation_name": "agent.run",
             "payload": {
                 "status": row.status,
                 "graph_type": row.graph_type,
@@ -201,6 +216,9 @@ async def export_agent_runs(
                 "user_id": row.user_id,
                 "conversation_id": row.conversation_id,
                 "message_id": row.message_id,
+                "business_task_id": row.business_task_id,
+                "route_reason": row.route_reason,
+                "request_id": row.request_id,
             },
         }
         for row in rows
@@ -220,40 +238,55 @@ async def export_tool_runs(
     tenant_id: ExportTenantId,
     cursor: int = Query(default=0, ge=0),
     limit: int = Query(default=100, ge=1, le=200),
+    updated_after: str | None = Query(default=None),
+    id_after: int = Query(default=0, ge=0),
 ) -> ApiResponse[dict[str, Any]]:
-    rows = list(
-        (
-            await session.scalars(
-                select(ToolRun)
-                .where(ToolRun.tenant_id == tenant_id, ToolRun.id > cursor)
-                .order_by(ToolRun.id.asc())
-                .limit(limit)
-            )
-        ).all()
+    wm = func.coalesce(ToolRun.completed_at, ToolRun.created_at)
+    since = _parse_updated_after(updated_after)
+    stmt = (
+        select(ToolRun, Message.request_id)
+        .join(Message, and_(Message.tenant_id == ToolRun.tenant_id, Message.id == ToolRun.message_id))
+        .where(ToolRun.tenant_id == tenant_id)
     )
-    items = [
-        {
-            "source_record_id": str(row.id),
-            "tenant_id": tenant_id,
-            "event_type": "copilot.tool_run",
-            "occurred_at": row.created_at.isoformat() if row.created_at else None,
-            "trace_id": row.tool_call_id,
-            "run_id": str(row.message_id),
-            "payload": {
-                "tool_name": row.tool_name,
-                "status": row.status,
-                "duration_ms": row.duration_ms,
-                "error_code": row.error_code,
-                "permission_denied": row.error_code in _PERMISSION_DENIED_CODES,
-            },
-        }
-        for row in rows
-    ]
+    if since is not None:
+        stmt = stmt.where(or_(wm > since, and_(wm == since, ToolRun.id > id_after)))
+    else:
+        stmt = stmt.where(ToolRun.id > cursor)
+    result = (await session.execute(stmt.order_by(wm.asc(), ToolRun.id.asc()).limit(limit))).all()
+    items = []
+    last_id = cursor
+    for row, request_id in result:
+        last_id = row.id
+        items.append(
+            {
+                "source_record_id": str(row.id),
+                "tenant_id": tenant_id,
+                "event_type": "copilot.tool_run",
+                "occurred_at": row.created_at.isoformat() if row.created_at else None,
+                "source_updated_at": (row.completed_at or row.created_at).isoformat()
+                if (row.completed_at or row.created_at)
+                else None,
+                "trace_id": request_id or None,
+                "run_id": str(row.message_id),
+                "span_id": row.tool_call_id,
+                "operation_name": f"tool.{row.tool_name}",
+                "payload": {
+                    "tool_name": row.tool_name,
+                    "status": row.status,
+                    "duration_ms": row.duration_ms,
+                    "error_code": row.error_code,
+                    "permission_denied": row.error_code in _PERMISSION_DENIED_CODES,
+                    "conversation_id": row.conversation_id,
+                    "input_summary": (row.input_summary or "")[:200],
+                    "output_summary": (row.output_summary or "")[:200],
+                },
+            }
+        )
     return ok(
         {
             "items": items,
-            "next_cursor": rows[-1].id if rows else cursor,
-            "has_more": len(rows) == limit,
+            "next_cursor": last_id,
+            "has_more": len(items) == limit,
         }
     )
 
@@ -264,18 +297,21 @@ async def export_security_events(
     tenant_id: ExportTenantId,
     cursor: int = Query(default=0, ge=0),
     limit: int = Query(default=100, ge=1, le=200),
+    stream: str = Query(default="all", pattern="^(all|audit|tool)$"),
 ) -> ApiResponse[dict[str, Any]]:
-    """导出治理审计拒绝与工具权限拒绝。不含 Token / Prompt 原文。"""
-    audits = list(
-        (
-            await session.scalars(
-                select(AIGovernanceAudit)
-                .where(AIGovernanceAudit.tenant_id == tenant_id, AIGovernanceAudit.id > cursor)
-                .order_by(AIGovernanceAudit.id.asc())
-                .limit(limit)
-            )
-        ).all()
-    )
+    """导出治理审计拒绝与工具权限拒绝。不含 Token / Prompt 原文。分流 cursor 避免漏扫。"""
+    audits: list[AIGovernanceAudit] = []
+    if stream in {"all", "audit"}:
+        audits = list(
+            (
+                await session.scalars(
+                    select(AIGovernanceAudit)
+                    .where(AIGovernanceAudit.tenant_id == tenant_id, AIGovernanceAudit.id > cursor)
+                    .order_by(AIGovernanceAudit.id.asc())
+                    .limit(limit)
+                )
+            ).all()
+        )
     items: list[dict[str, Any]] = []
     for row in audits:
         action = (row.action or "").upper()
@@ -301,20 +337,22 @@ async def export_security_events(
                 },
             }
         )
-    denied_tools = list(
-        (
-            await session.scalars(
-                select(ToolRun)
-                .where(
-                    ToolRun.tenant_id == tenant_id,
-                    ToolRun.error_code.in_(_PERMISSION_DENIED_CODES),
-                    ToolRun.id > cursor,
+    denied_tools: list[ToolRun] = []
+    if stream in {"all", "tool"}:
+        denied_tools = list(
+            (
+                await session.scalars(
+                    select(ToolRun)
+                    .where(
+                        ToolRun.tenant_id == tenant_id,
+                        ToolRun.error_code.in_(_PERMISSION_DENIED_CODES),
+                        ToolRun.id > cursor,
+                    )
+                    .order_by(ToolRun.id.asc())
+                    .limit(limit)
                 )
-                .order_by(ToolRun.id.asc())
-                .limit(limit)
-            )
-        ).all()
-    )
+            ).all()
+        )
     for row in denied_tools:
         items.append(
             {
@@ -322,8 +360,9 @@ async def export_security_events(
                 "tenant_id": tenant_id,
                 "event_type": "copilot.tool_denied",
                 "occurred_at": row.created_at.isoformat() if row.created_at else None,
-                "trace_id": row.tool_call_id,
+                "trace_id": None,
                 "run_id": str(row.message_id),
+                "span_id": row.tool_call_id,
                 "risk_type": "PERMISSION_DENIED",
                 "severity": "HIGH",
                 "payload": {
@@ -341,6 +380,163 @@ async def export_security_events(
             "has_more": len(audits) == limit or len(denied_tools) == limit,
         }
     )
+
+
+@router.get("/skill-runs")
+async def export_skill_runs(
+    session: ExportDb,
+    tenant_id: ExportTenantId,
+    cursor: int = Query(default=0, ge=0),
+    limit: int = Query(default=100, ge=1, le=200),
+    updated_after: str | None = Query(default=None),
+    id_after: int = Query(default=0, ge=0),
+) -> ApiResponse[dict[str, Any]]:
+    wm = func.coalesce(SkillRun.finished_at, SkillRun.started_at, SkillRun.created_at)
+    since = _parse_updated_after(updated_after)
+    stmt = (
+        select(SkillRun, Message.request_id)
+        .outerjoin(
+            Message,
+            and_(Message.tenant_id == SkillRun.tenant_id, Message.id == SkillRun.message_id),
+        )
+        .where(SkillRun.tenant_id == tenant_id)
+    )
+    if since is not None:
+        stmt = stmt.where(or_(wm > since, and_(wm == since, SkillRun.id > id_after)))
+    else:
+        stmt = stmt.where(SkillRun.id > cursor)
+    result = (await session.execute(stmt.order_by(wm.asc(), SkillRun.id.asc()).limit(limit))).all()
+    items = []
+    last_id = cursor
+    for row, request_id in result:
+        last_id = row.id
+        items.append(
+            {
+                "source_record_id": str(row.id),
+                "tenant_id": tenant_id,
+                "event_type": "copilot.skill_run",
+                "occurred_at": (row.started_at or row.created_at).isoformat()
+                if (row.started_at or row.created_at)
+                else None,
+                "trace_id": request_id or None,
+                "run_id": str(row.message_id) if row.message_id else None,
+                "span_id": f"skill:{row.id}",
+                "operation_name": "skill.run",
+                "payload": {
+                    "status": row.status,
+                    "skill_id": row.skill_id,
+                    "skill_version": row.skill_version,
+                    "selection_method": row.selection_method,
+                    "conversation_id": row.conversation_id,
+                    "safe_error": row.safe_error,
+                },
+            }
+        )
+    return ok({"items": items, "next_cursor": last_id, "has_more": len(items) == limit})
+
+
+@router.get("/model-calls")
+async def export_model_calls(
+    session: ExportDb,
+    tenant_id: ExportTenantId,
+    cursor: int = Query(default=0, ge=0),
+    limit: int = Query(default=100, ge=1, le=200),
+    updated_after: str | None = Query(default=None),
+    id_after: int = Query(default=0, ge=0),
+) -> ApiResponse[dict[str, Any]]:
+    wm = func.coalesce(ModelCall.completed_at, ModelCall.started_at)
+    since = _parse_updated_after(updated_after)
+    stmt = select(ModelCall).where(ModelCall.tenant_id == tenant_id)
+    if since is not None:
+        stmt = stmt.where(or_(wm > since, and_(wm == since, ModelCall.id > id_after)))
+    else:
+        stmt = stmt.where(ModelCall.id > cursor)
+    rows = list((await session.scalars(stmt.order_by(wm.asc(), ModelCall.id.asc()).limit(limit))).all())
+    items = [
+        {
+            "source_record_id": str(row.id),
+            "tenant_id": tenant_id,
+            "event_type": "copilot.model_call",
+            "occurred_at": row.started_at.isoformat() if row.started_at else None,
+            "trace_id": row.request_id,
+            "run_id": str(row.agent_run_id) if row.agent_run_id else None,
+            "span_id": row.model_call_id,
+            "parent_span_id": f"agent:{row.agent_run_id}" if row.agent_run_id else None,
+            "operation_name": "model.call",
+            "payload": {
+                "status": row.status,
+                "model_name": row.model_name,
+                "model_provider": row.model_provider,
+                "duration_ms": row.duration_ms,
+                "input_tokens": row.input_tokens,
+                "output_tokens": row.output_tokens,
+                "estimated_cost": float(row.estimated_cost) if row.estimated_cost is not None else None,
+                "currency": row.currency,
+                "error_code": row.error_code,
+            },
+        }
+        for row in rows
+    ]
+    return ok(
+        {
+            "items": items,
+            "next_cursor": rows[-1].id if rows else cursor,
+            "has_more": len(rows) == limit,
+        }
+    )
+
+
+@router.get("/task-runs")
+async def export_task_runs(
+    session: ExportDb,
+    tenant_id: ExportTenantId,
+    cursor: int = Query(default=0, ge=0),
+    limit: int = Query(default=100, ge=1, le=200),
+    updated_after: str | None = Query(default=None),
+    id_after: int = Query(default=0, ge=0),
+) -> ApiResponse[dict[str, Any]]:
+    wm = func.coalesce(AgentTaskRun.completed_at, AgentTaskRun.started_at)
+    since = _parse_updated_after(updated_after)
+    stmt = (
+        select(AgentTaskRun, AgentRun.request_id)
+        .join(
+            AgentRun,
+            and_(AgentRun.tenant_id == AgentTaskRun.tenant_id, AgentRun.id == AgentTaskRun.agent_run_id),
+        )
+        .where(AgentTaskRun.tenant_id == tenant_id)
+    )
+    if since is not None:
+        stmt = stmt.where(or_(wm > since, and_(wm == since, AgentTaskRun.id > id_after)))
+    else:
+        stmt = stmt.where(AgentTaskRun.id > cursor)
+    result = (await session.execute(stmt.order_by(wm.asc(), AgentTaskRun.id.asc()).limit(limit))).all()
+    items = []
+    last_id = cursor
+    for row, request_id in result:
+        last_id = row.id
+        items.append(
+            {
+                "source_record_id": str(row.id),
+                "tenant_id": tenant_id,
+                "event_type": "copilot.agent_task",
+                "occurred_at": row.started_at.isoformat() if row.started_at else None,
+                "trace_id": request_id,
+                "run_id": str(row.agent_run_id),
+                "span_id": f"task:{row.id}",
+                "parent_span_id": f"agent:{row.agent_run_id}",
+                "operation_name": f"agent.{row.agent_name}",
+                "payload": {
+                    "status": row.status,
+                    "agent_name": row.agent_name,
+                    "task_id": row.task_id,
+                    "duration_ms": row.duration_ms,
+                    "model_calls": row.model_calls,
+                    "tool_calls": row.tool_calls,
+                    "error_code": row.error_code,
+                },
+            }
+        )
+    return ok({"items": items, "next_cursor": last_id, "has_more": len(items) == limit})
 
 
 @router.get("/evaluation/datasets")

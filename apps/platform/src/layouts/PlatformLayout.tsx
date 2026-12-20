@@ -1,7 +1,7 @@
 import { ThemeSettingsTrigger } from '@neorvion/theme';
 import { LogoutOutlined } from '@ant-design/icons';
 import { Button, Layout, Menu, Select, Space, Tag, type MenuProps } from 'antd';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { getMe, getTenants } from '@/api/platform';
 import { logoutAccount } from '@/api/auth';
@@ -18,8 +18,10 @@ function menuItems(isAdmin: boolean): MenuProps['items'] {
       label: '数据中台',
       children: [
         { key: '/data', label: '数据概览' },
-        { key: '/data/sources', label: '数据源与同步' },
-        { key: '/data/metrics', label: '指标分析' },
+        { key: '/data/sources', label: '数据源管理' },
+        { key: '/data/sync', label: '同步记录' },
+        { key: '/data/runtime', label: 'AI 运行记录' },
+        { key: '/data/performance', label: '性能分析' },
       ],
     },
     {
@@ -28,6 +30,8 @@ function menuItems(isAdmin: boolean): MenuProps['items'] {
       children: [
         { key: '/eval', label: '评测概览' },
         { key: '/eval/targets', label: '对象与任务' },
+        { key: '/eval/compare', label: '版本对比' },
+        { key: '/eval/regression', label: '回归案例' },
       ],
     },
     {
@@ -35,8 +39,9 @@ function menuItems(isAdmin: boolean): MenuProps['items'] {
       label: '安全风控',
       children: [
         { key: '/security', label: '安全概览' },
-        { key: '/security/events', label: '安全事件' },
+        { key: '/security/events', label: '风险事件' },
         { key: '/security/rules', label: '风险规则' },
+        { key: '/security/alerts', label: '告警记录' },
         { key: '/security/audit', label: '审计记录' },
       ],
     },
@@ -50,6 +55,7 @@ export function PlatformLayout() {
   const location = useLocation();
   const tenantId = useFilterStore((s) => s.tenantId);
   const setTenantId = useFilterStore((s) => s.setTenantId);
+  const client = useQueryClient();
   const me = useQuery({ queryKey: ['platform-me'], queryFn: getMe });
   const tenants = useQuery({ queryKey: ['platform-tenants'], queryFn: getTenants });
 
@@ -97,6 +103,7 @@ export function PlatformLayout() {
                   await logoutAccount();
                 } finally {
                   expireSession();
+                  client.clear();
                   navigate('/login', { replace: true });
                 }
               }}

@@ -51,6 +51,11 @@ export function expireSession() {
   useAuthStore.getState().markUnauthenticated();
 }
 
+export function clearSessionAndCache(clear?: () => void) {
+  expireSession();
+  clear?.();
+}
+
 export async function restoreSession(): Promise<string | null> {
   try {
     return await refreshSession();

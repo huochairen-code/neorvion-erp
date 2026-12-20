@@ -12,11 +12,22 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.clients import copilot_client, knowledge_client
 from app.core.exceptions import AppError
-from app.core.redaction import redact
+from app.core.redaction import redact, strip_io
 from app.models.evaluation import EvalCaseResult, EvalJob, EvalTarget
 from app.schemas.auth import PlatformPrincipal
 from app.services.audit import AuditService
+from app.services.eval_governance import (
+    apply_quality_gate,
+    attribute_copilot_case,
+    attribute_knowledge_case,
+)
+from app.tasks.claim import claim_eval_job, heartbeat_eval, worker_id
 from app.tasks.locks import acquire_lock, lock_key, release_lock
+
+_RUNNING_STATUSES = {"QUEUED", "RUNNING", "PENDING", "PAUSED", "PARTIAL_FAILED"}
+_SUCCESS_STATUSES = {"SUCCEEDED", "SUCCESS", "COMPLETED"}
+_FAILED_STATUSES = {"FAILED", "ERROR"}
+_CANCELLED_STATUSES = {"CANCELLED", "CANCELED"}
 
 
 class EvaluationHubService:
@@ -65,9 +76,11 @@ class EvaluationHubService:
             raise AppError("评测任务不存在或不可访问", code=40460, status_code=404)
         return job
 
-    async def list_case_results(self, job_id: int, tenant_ids: list[int]) -> list[EvalCaseResult]:
+    async def list_case_results(
+        self, job_id: int, tenant_ids: list[int], *, include_sensitive: bool
+    ) -> list[dict[str, Any]]:
         await self.get_job(job_id, tenant_ids)
-        return list(
+        rows = list(
             (
                 await self.session.scalars(
                     select(EvalCaseResult)
@@ -76,6 +89,27 @@ class EvaluationHubService:
                 )
             ).all()
         )
+        result = []
+        for row in rows:
+            expected = row.expected if include_sensitive else strip_io(row.expected)
+            actual = row.actual if include_sensitive else strip_io(row.actual)
+            result.append(
+                {
+                    "id": row.id,
+                    "job_id": row.job_id,
+                    "source_case_id": row.source_case_id,
+                    "status": row.status,
+                    "expected": expected,
+                    "actual": actual,
+                    "metrics": row.metrics,
+                    "failure_reason": row.failure_reason,
+                    "judge_type": row.judge_type,
+                    "attribution_code": row.attribution_code,
+                    "attribution_source": row.attribution_source,
+                    "trace_id": row.trace_id,
+                }
+            )
+        return result
 
     async def create_job(
         self,
@@ -98,6 +132,8 @@ class EvaluationHubService:
         key = idempotency_key or f"eval:{target_id}:{principal.user_id}:{uuid.uuid4().hex[:10]}"
         existing = await self.session.scalar(select(EvalJob).where(EvalJob.idempotency_key == key))
         if existing is not None:
+            if existing.tenant_id != target.tenant_id or existing.target_id != target.id:
+                raise AppError("幂等键已被其他评测任务占用", code=40961, status_code=409)
             return existing
         job = EvalJob(
             target_id=target.id,
@@ -110,6 +146,12 @@ class EvaluationHubService:
             status="QUEUED",
             triggered_by=principal.user_id,
             idempotency_key=key,
+            config_snapshot={
+                "target_name": target.display_name,
+                "target_extra": target.extra,
+                "execution_kind": execution_kind,
+                "requested_version": source_dataset_version_id or target.current_version,
+            },
         )
         self.session.add(job)
         await AuditService(self.session).write(
@@ -125,32 +167,42 @@ class EvaluationHubService:
         return job
 
     async def execute_job(self, job_id: int) -> EvalJob:
+        owner = worker_id()
         token = uuid.uuid4().hex
         if not await acquire_lock(lock_key("eval", job_id), token):
-            raise AppError("评测任务正在执行", code=40960, status_code=409)
-        try:
             job = await self.session.get(EvalJob, job_id)
             if job is None:
                 raise AppError("评测任务不存在", code=40460, status_code=404)
-            if job.status not in {"QUEUED", "RUNNING"}:
-                return job
-            job.status = "RUNNING"
-            job.started_at = datetime.now(UTC)
+            return job
+        try:
+            claimed = await claim_eval_job(self.session, job_id, owner=owner)
             await self.session.commit()
+            job = claimed or await self.session.get(EvalJob, job_id)
+            if job is None:
+                raise AppError("评测任务不存在", code=40460, status_code=404)
+            if claimed is None and job.status not in {"QUEUED", "RUNNING"}:
+                return job
+            if job.source_run_id:
+                await self.collect_job(job.id)
+                return await self.session.get(EvalJob, job_id) or job
             try:
+                await heartbeat_eval(self.session, job.id, owner=owner)
                 if job.source_service == "knowledge":
                     await self._start_knowledge(job)
                 elif job.source_service == "copilot":
                     await self._start_copilot(job)
                 else:
                     raise AppError("不支持的评测对象", code=40060, status_code=400)
+                await self.session.commit()
                 await self.collect_job(job.id)
             except AppError as exc:
+                job = await self.session.get(EvalJob, job_id) or job
                 job.status = "FAILED"
                 job.error_message = exc.message
                 job.finished_at = datetime.now(UTC)
+                job.lease_until = None
                 await self.session.commit()
-            return job
+            return await self.session.get(EvalJob, job_id) or job
         finally:
             await release_lock(lock_key("eval", job_id), token)
 
@@ -162,6 +214,8 @@ class EvaluationHubService:
             await self._collect_knowledge(job)
         else:
             await self._collect_copilot(job)
+        if job.status == "SUCCESS":
+            apply_quality_gate(job)
         await self.session.commit()
         await self.session.refresh(job)
         return job
@@ -242,6 +296,21 @@ class EvaluationHubService:
         )
         job.source_run_id = int(row["id"])
         job.source_dataset_version = row.get("dataset_version")
+        snapshot = dict(job.config_snapshot or {})
+        snapshot.update(
+            {
+                "source_run_id": row.get("id"),
+                "dataset_version": row.get("dataset_version"),
+                "config_snapshot": row.get("config_snapshot") or {},
+                "dataset_snapshot_meta": row.get("dataset_snapshot_meta") or {},
+            }
+        )
+        job.config_snapshot = redact(snapshot)
+        job.dataset_content_hash = str(
+            ((row.get("dataset_snapshot_meta") or {}).get("content_hash"))
+            or ((row.get("config_snapshot") or {}).get("metric_version"))
+            or ""
+        ) or None
         await self.session.flush()
 
     async def _start_copilot(self, job: EvalJob) -> None:
@@ -262,7 +331,9 @@ class EvaluationHubService:
                 ),
                 None,
             )
-        version_id = int((picked or versions[-1])["id"])
+        if picked is None:
+            raise AppError("指定的数据集版本不存在，拒绝回退到最新版本", code=40064, status_code=400)
+        version_id = int(picked["id"])
         job.source_dataset_version = version_id
         row = await copilot_client.post(
             "/api/v1/internal/platform/evaluation/runs",
@@ -276,6 +347,19 @@ class EvaluationHubService:
             },
         )
         job.source_run_id = int(row["id"])
+        snapshot = dict(job.config_snapshot or {})
+        snapshot.update(
+            {
+                "source_run_id": row.get("id"),
+                "dataset_version_id": version_id,
+                "content_hash": picked.get("content_hash"),
+                "config_snapshot": row.get("config_snapshot") or {},
+                "fingerprint": row.get("fingerprint"),
+                "execution_kind": row.get("execution_kind") or job.execution_kind,
+            }
+        )
+        job.config_snapshot = redact(snapshot)
+        job.dataset_content_hash = str(picked.get("content_hash") or "") or None
         await self.session.flush()
 
     async def _collect_knowledge(self, job: EvalJob) -> None:
@@ -285,25 +369,33 @@ class EvaluationHubService:
         )
         status = str(row.get("status") or "").upper()
         job.summary_metrics = redact(row.get("metrics") or {})
-        if status in {"SUCCEEDED", "SUCCESS", "COMPLETED"}:
-            job.status = "SUCCESS"
+        snapshot = dict(job.config_snapshot or {})
+        if row.get("config_snapshot"):
+            snapshot["config_snapshot"] = row.get("config_snapshot")
+        if row.get("usage"):
+            snapshot["usage"] = row.get("usage")
+        job.config_snapshot = redact(snapshot)
+        job.status = _map_job_status(status)
+        if job.status in {"SUCCESS", "FAILED", "CANCELLED"}:
             job.finished_at = datetime.now(UTC)
-        elif status in {"FAILED", "CANCELLED", "CANCELED"}:
-            job.status = "FAILED" if status == "FAILED" else "CANCELLED"
-            job.error_message = row.get("error_message")
-            job.finished_at = datetime.now(UTC)
-        else:
-            job.status = "RUNNING"
+            job.lease_until = None
+            job.error_message = row.get("error_message") or row.get("error_detail")
         results = await knowledge_client.get(
             f"/api/v1/internal/platform/evaluation/runs/{job.source_run_id}/results",
             tenant_id=job.tenant_id,
         )
         for item in results or []:
-            failed = bool(item.get("error_message")) or str(item.get("result_status")) != "SUCCESS"
+            result_status = str(item.get("result_status") or "").upper()
+            failed = bool(item.get("error_message")) or result_status not in {"SUCCESS", "SUCCEEDED", ""}
+            if result_status in {"PENDING", "RUNNING", "SKIPPED"}:
+                case_status = "SKIPPED" if result_status == "SKIPPED" else "PENDING"
+            else:
+                case_status = "FAILED" if failed else "PASSED"
+            attribution = attribute_knowledge_case(item)
             stmt = insert(EvalCaseResult).values(
                 job_id=job.id,
                 source_case_id=str(item.get("case_id")),
-                status="FAILED" if failed else "PASSED",
+                status=case_status,
                 expected=redact({"answer": item.get("expected_answer")}),
                 actual=redact(
                     {
@@ -315,10 +407,14 @@ class EvaluationHubService:
                     {
                         "retrieval": item.get("retrieval_metrics"),
                         "generation": item.get("generation_metrics"),
+                        "stages": item.get("stages"),
                     }
                 ),
                 failure_reason=item.get("error_message") or item.get("judge_error"),
-                judge_type="DETERMINISTIC",
+                judge_type=_knowledge_judge_type(item),
+                attribution_code=attribution["code"],
+                attribution_source=attribution["source"],
+                trace_id=item.get("request_id") or item.get("trace_id"),
             )
             stmt = stmt.on_conflict_do_update(
                 constraint="uq_platform_eval_case",
@@ -328,6 +424,10 @@ class EvaluationHubService:
                     "actual": stmt.excluded.actual,
                     "metrics": stmt.excluded.metrics,
                     "failure_reason": stmt.excluded.failure_reason,
+                    "judge_type": stmt.excluded.judge_type,
+                    "attribution_code": stmt.excluded.attribution_code,
+                    "attribution_source": stmt.excluded.attribution_source,
+                    "trace_id": stmt.excluded.trace_id,
                 },
             )
             await self.session.execute(stmt)
@@ -343,26 +443,36 @@ class EvaluationHubService:
             tenant_id=job.tenant_id,
         )
         job.summary_metrics = redact(metrics if isinstance(metrics, dict) else {"raw": metrics})
-        if status in {"SUCCEEDED", "SUCCESS", "COMPLETED"}:
-            job.status = "SUCCESS"
+        snapshot = dict(job.config_snapshot or {})
+        snapshot["config_snapshot"] = detail.get("config_snapshot") or snapshot.get("config_snapshot") or {}
+        snapshot["fingerprint"] = detail.get("fingerprint")
+        job.config_snapshot = redact(snapshot)
+        job.status = _map_job_status(status)
+        if job.status in {"SUCCESS", "FAILED", "CANCELLED"}:
             job.finished_at = datetime.now(UTC)
-        elif status in {"FAILED", "CANCELLED"}:
-            job.status = status
-            job.finished_at = datetime.now(UTC)
-        else:
-            job.status = "RUNNING"
+            job.lease_until = None
         for item in detail.get("cases") or []:
             outcome = str(item.get("task_outcome") or item.get("status") or "").upper()
-            failed = outcome in {"FAILED", "ERROR"} or str(item.get("status")).upper() == "FAILED"
+            if outcome in {"PENDING", "RUNNING", "QUEUED", "SKIPPED"}:
+                case_status = "SKIPPED" if outcome == "SKIPPED" else "PENDING"
+            else:
+                failed = outcome in {"FAILED", "ERROR"} or str(item.get("status")).upper() == "FAILED"
+                assertions = item.get("assertion_results") or []
+                assertion_failed = any(row.get("passed") is False for row in assertions)
+                case_status = "FAILED" if failed or assertion_failed else "PASSED"
+            attribution = attribute_copilot_case(item)
             stmt = insert(EvalCaseResult).values(
                 job_id=job.id,
                 source_case_id=str(item.get("case_key") or item.get("id")),
-                status="FAILED" if failed else "PASSED",
+                status=case_status,
                 expected=redact({"assertions": item.get("assertion_results")}),
                 actual=redact({"answer": item.get("actual_answer")}),
                 metrics=redact(item.get("metrics") or {}),
                 failure_reason=_copilot_failure_reason(item),
                 judge_type=_judge_type(item),
+                attribution_code=attribution["code"],
+                attribution_source=attribution["source"],
+                trace_id=item.get("request_id") or item.get("trace_id"),
             )
             stmt = stmt.on_conflict_do_update(
                 constraint="uq_platform_eval_case",
@@ -373,9 +483,22 @@ class EvaluationHubService:
                     "metrics": stmt.excluded.metrics,
                     "failure_reason": stmt.excluded.failure_reason,
                     "judge_type": stmt.excluded.judge_type,
+                    "attribution_code": stmt.excluded.attribution_code,
+                    "attribution_source": stmt.excluded.attribution_source,
+                    "trace_id": stmt.excluded.trace_id,
                 },
             )
             await self.session.execute(stmt)
+
+
+def _map_job_status(status: str) -> str:
+    if status in _SUCCESS_STATUSES:
+        return "SUCCESS"
+    if status in _FAILED_STATUSES:
+        return "FAILED"
+    if status in _CANCELLED_STATUSES:
+        return "CANCELLED"
+    return "RUNNING"
 
 
 def _copilot_failure_reason(item: dict[str, Any]) -> str | None:
@@ -392,4 +515,12 @@ def _judge_type(item: dict[str, Any]) -> str:
         return "HUMAN"
     if item.get("judge_model"):
         return "LLM_JUDGE"
+    return "DETERMINISTIC"
+
+
+def _knowledge_judge_type(item: dict[str, Any]) -> str:
+    if item.get("judge_model"):
+        return "LLM_JUDGE"
+    if item.get("human_review"):
+        return "HUMAN"
     return "DETERMINISTIC"

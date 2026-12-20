@@ -24,7 +24,12 @@ async def set_role(
         from app.core.exceptions import AppError
 
         raise AppError("不能取消当前登录平台管理员的平台权限", code=40041, status_code=400)
-    return ok(await ScopeService().set_role(user_id, payload.platform_role), "已更新平台角色")
+    return ok(
+        await ScopeService().set_role(
+            user_id, payload.platform_role, actor_user_id=principal.user_id
+        ),
+        "已更新平台角色",
+    )
 
 
 @router.get("/tenants")

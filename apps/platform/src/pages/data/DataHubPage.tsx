@@ -8,7 +8,9 @@ import {
   getEvents,
   getMe,
   getMetrics,
+  getSyncHealth,
   getSyncJobs,
+  retrySyncJob,
   syncSource,
 } from '@/api/platform';
 import { useFilterStore } from '@/stores/filter-store';
@@ -61,12 +63,14 @@ export function DataSourcesPage() {
   const me = useQuery({ queryKey: ['platform-me'], queryFn: getMe });
   const sources = useQuery({ queryKey: ['data-sources'], queryFn: getDataSources });
   const jobs = useQuery({ queryKey: ['sync-jobs'], queryFn: () => getSyncJobs() });
+  const health = useQuery({ queryKey: ['sync-health', tenantId], queryFn: getSyncHealth });
   const sync = useMutation({
     mutationFn: syncSource,
     onSuccess: () => {
       message.success('已排队同步');
       void client.invalidateQueries({ queryKey: ['data-sources'] });
       void client.invalidateQueries({ queryKey: ['sync-jobs'] });
+      void client.invalidateQueries({ queryKey: ['sync-health'] });
     },
     onError: (error: Error) => message.error(error.message),
   });
@@ -103,6 +107,33 @@ export function DataSourcesPage() {
           ]}
         />
       </Card>
+      <Card title="同步健康状态">
+        <Table
+          rowKey={(row) => `${row.source_service}-${row.tenant_id}-${row.stream_name}`}
+          dataSource={((health.data?.cursors as Array<Record<string, unknown>>) ?? []) as Array<{
+            source_service: string;
+            tenant_id: number;
+            stream_name: string;
+            lag_seconds: number | null;
+            last_item_count: number;
+            updated_at: string | null;
+          }>}
+          pagination={false}
+          locale={{ emptyText: '还没有游标。完成一次同步后会出现延迟统计。' }}
+          columns={[
+            { title: '服务', dataIndex: 'source_service' },
+            { title: '租户', dataIndex: 'tenant_id' },
+            { title: '数据流', dataIndex: 'stream_name' },
+            { title: '最近条数', dataIndex: 'last_item_count' },
+            {
+              title: '延迟(秒)',
+              dataIndex: 'lag_seconds',
+              render: (v: number | null) => (v == null ? '无数据' : v),
+            },
+            { title: '游标更新时间', dataIndex: 'updated_at', render: (v: string | null) => v || '-' },
+          ]}
+        />
+      </Card>
       <Card title="同步记录">
         <Table
           rowKey="id"
@@ -112,8 +143,33 @@ export function DataSourcesPage() {
             { title: 'ID', dataIndex: 'id' },
             { title: '服务', dataIndex: 'source_service' },
             { title: '状态', dataIndex: 'status', render: (v: string) => <Tag>{v}</Tag> },
+            {
+              title: '数量',
+              dataIndex: 'stats',
+              render: (stats: Record<string, unknown>) =>
+                `租户 ${Number(stats?.tenants ?? 0)} / 事件 ${Number(stats?.events_upserted ?? 0)} / 指标 ${Number(stats?.metrics_upserted ?? 0)}`,
+            },
             { title: '创建时间', dataIndex: 'created_at' },
             { title: '错误', dataIndex: 'error_message', render: (v: string | null) => v || '-' },
+            {
+              title: '操作',
+              render: (_, row) =>
+                me.data?.platform_role === 'ADMIN' && (row.status === 'FAILED' || row.status === 'PARTIAL') ? (
+                  <Button
+                    type="link"
+                    onClick={() =>
+                      retrySyncJob(row.id).then(() => {
+                        void client.invalidateQueries({ queryKey: ['sync-jobs'] });
+                        void client.invalidateQueries({ queryKey: ['sync-health'] });
+                      })
+                    }
+                  >
+                    重试
+                  </Button>
+                ) : (
+                  '-'
+                ),
+            },
           ]}
         />
       </Card>

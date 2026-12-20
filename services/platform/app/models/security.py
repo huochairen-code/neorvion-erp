@@ -43,6 +43,9 @@ class RiskRule(Base):
     threshold: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
     description: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
     detection_status: Mapped[str] = mapped_column(String(16), nullable=False, server_default="IMPLEMENTED")
+    last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_run_status: Mapped[str | None] = mapped_column(String(16))
+    last_match_count: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="0")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"))
 
@@ -53,6 +56,7 @@ class SecurityEvent(Base):
         UniqueConstraint("source_service", "source_event_id", name="uq_platform_security_event"),
         Index("ix_platform_security_status", "status", "occurred_at"),
         Index("ix_platform_security_tenant", "tenant_id", "occurred_at"),
+        Index("ix_platform_security_fingerprint", "fingerprint", "last_seen_at"),
         CheckConstraint(
             "status IN ('OPEN','IN_PROGRESS','RESOLVED','FALSE_POSITIVE')",
             name="ck_platform_security_status",
@@ -74,6 +78,12 @@ class SecurityEvent(Base):
     ingested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"))
     payload: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
     rule_code: Mapped[str | None] = mapped_column(String(64))
+    fingerprint: Mapped[str | None] = mapped_column(String(160))
+    occurrence_count: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="1")
+    first_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    cooldown_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    recovered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class RiskAction(Base):
@@ -106,3 +116,31 @@ class PlatformAuditLog(Base):
     tenant_scope: Mapped[list[int] | None] = mapped_column(JSONB)
     detail: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"))
+
+
+class RiskAlert(Base):
+    """站内告警。同一指纹在冷却窗口内不重复告警。"""
+
+    __tablename__ = "platform_risk_alerts"
+    __table_args__ = (
+        UniqueConstraint("fingerprint", "window_start", name="uq_platform_risk_alert_window"),
+        Index("ix_platform_risk_alerts_status", "status", "created_at"),
+        CheckConstraint("status IN ('OPEN','ACKED','CLOSED')", name="ck_platform_risk_alert_status"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    event_id: Mapped[int | None] = mapped_column(
+        BigInteger,
+        ForeignKey("platform_security_events.id", ondelete="SET NULL"),
+    )
+    tenant_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    rule_code: Mapped[str] = mapped_column(String(64), nullable=False)
+    fingerprint: Mapped[str] = mapped_column(String(160), nullable=False)
+    severity: Mapped[str] = mapped_column(String(16), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, server_default="OPEN")
+    title: Mapped[str] = mapped_column(String(160), nullable=False)
+    message: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    window_start: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"))
+    acked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

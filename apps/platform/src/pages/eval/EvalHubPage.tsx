@@ -124,6 +124,7 @@ export function EvalJobDetailPage() {
           <Descriptions.Item label="状态">{job?.status}</Descriptions.Item>
           <Descriptions.Item label="服务">{job?.source_service}</Descriptions.Item>
           <Descriptions.Item label="源 Run">{job?.source_run_id ?? '-'}</Descriptions.Item>
+          <Descriptions.Item label="质量门禁">{job?.gate_status || 'PENDING'}</Descriptions.Item>
           <Descriptions.Item label="错误">{job?.error_message || '-'}</Descriptions.Item>
         </Descriptions>
         <pre className="mt-3 overflow-auto text-xs">{JSON.stringify(job?.summary_metrics, null, 2)}</pre>
@@ -138,6 +139,7 @@ export function EvalJobDetailPage() {
             columns={[
               { title: 'Case', dataIndex: 'source_case_id' },
               { title: '判定', dataIndex: 'judge_type' },
+              { title: '归因', dataIndex: 'attribution_code' },
               { title: '原因', dataIndex: 'failure_reason' },
               { title: '预期', dataIndex: 'expected', render: (v) => <pre className="text-xs">{JSON.stringify(v)}</pre> },
               { title: '实际', dataIndex: 'actual', render: (v) => <pre className="text-xs">{JSON.stringify(v)}</pre> },

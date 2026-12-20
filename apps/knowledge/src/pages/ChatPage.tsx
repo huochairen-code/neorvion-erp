@@ -19,6 +19,7 @@ import {
   deleteConversation,
   fetchConversation,
   fetchConversations,
+  saveMemoryPreference,
   streamConversationMessage,
   updateConversation,
 } from '@/api/rag';
@@ -49,6 +50,8 @@ export function ChatPage() {
   const [baseIds, setBaseIds] = useState<number[]>([]);
   const [activeCitation, setActiveCitation] = useState<StreamCitation | null>(null);
   const [chunkBody, setChunkBody] = useState<string>('');
+  const [preferenceText, setPreferenceText] = useState('默认使用中文，解释尽量通俗。');
+  const [savingPreference, setSavingPreference] = useState(false);
   const listRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -364,7 +367,7 @@ export function ChatPage() {
                   </Button>
                 )}
               </Space.Compact>
-              <div className="mt-2">
+              <div className="mt-2 flex flex-wrap items-center gap-2">
                 <Button
                   type="link"
                   size="small"
@@ -372,6 +375,35 @@ export function ChatPage() {
                   onClick={() => void ask('重新生成', lastAssistant?.id)}
                 >
                   重新生成
+                </Button>
+                <Input
+                  size="small"
+                  className="max-w-xs"
+                  value={preferenceText}
+                  onChange={(event) => setPreferenceText(event.target.value)}
+                  placeholder="通用回答偏好"
+                />
+                <Button
+                  size="small"
+                  loading={savingPreference}
+                  disabled={!preferenceText.trim()}
+                  onClick={async () => {
+                    setSavingPreference(true);
+                    try {
+                      await saveMemoryPreference({
+                        memory_key: 'copilot.response.style',
+                        content: preferenceText.trim(),
+                        request_id: crypto.randomUUID().replaceAll('-', ''),
+                      });
+                      message.success('已提交待确认偏好，请到 Copilot 记忆管理页确认并授权');
+                    } catch (error) {
+                      message.error(error instanceof Error ? error.message : '保存偏好失败');
+                    } finally {
+                      setSavingPreference(false);
+                    }
+                  }}
+                >
+                  保存为回答偏好
                 </Button>
               </div>
             </div>

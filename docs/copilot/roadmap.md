@@ -1,5 +1,17 @@
 # Neorvion ERP Copilot 路线图
 
+## V21：跨服务记忆共享与权限治理（代码完成，真实环境未验收）
+
+- Copilot 承载统一 Memory API；Knowledge 通过 `neorvion_memory` Client 查询/提交候选，禁止直连 Copilot 库。
+- 作用域 `SERVICE_PRIVATE` / `USER_SHARED` / `TENANT_SHARED`；GLOBAL 拒绝。V20 旧数据默认仍为 Copilot 私有。
+- 双身份：Service Token + 用户 Token。IAM 仅为记忆候选增加 `memory:service:candidate`，不解除 Service Token 只读限制。
+- 未新增 Redis 记忆结果缓存。Memory API 失败时问答降级继续。
+- 学习文档：[V21 实现说明](./v21-cross-service-memory.md)、[学习指南](./v21-learning-guide.md)。
+- [ ] Alembic `20261220_0024` 真实 upgrade/downgrade
+- [ ] Knowledge 服务身份真实签发、吊销与 Audience 校验
+- [ ] Copilot → Knowledge / Knowledge → Copilot 浏览器 E2E
+- [ ] 真实 PostgreSQL 并发与生产验收
+
 ## V20：自动记忆提取与长期记忆形成（代码完成，真实环境未验收）
 
 - V19 长期记忆此前未落地；V20 补齐最小 `copilot_user_memories` 存储，不另建第二套系统。

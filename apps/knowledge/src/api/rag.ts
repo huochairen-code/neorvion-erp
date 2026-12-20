@@ -98,6 +98,13 @@ export function deleteConversation(id: number) {
   return unwrapApi(apiClient.delete<ApiResponse<null>>(`/api/v1/conversations/${id}`));
 }
 
+export function saveMemoryPreference(payload: { memory_key?: string; content: string; request_id: string }) {
+  return unwrapApi(apiClient.post<ApiResponse<{ memory_id?: number; status?: string }>>(
+    '/api/v1/memory-preferences',
+    payload,
+  ));
+}
+
 export function fetchModels(signal?: AbortSignal) {
   return unwrapApi(
     apiClient.get<ApiResponse<KnowledgeModelProfile[]>>('/api/v1/models', { signal }),

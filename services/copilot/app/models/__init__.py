@@ -51,9 +51,13 @@ from app.models.insight import (
 )
 from app.models.intent import IntentContext
 from app.models.memory import (
+    MemoryAccessAudit,
+    MemoryCandidateIdempotency,
     MemoryExtractionJob,
     MemoryRevision,
+    MemoryShareGrant,
     MemorySource,
+    TenantMemory,
     UserMemory,
     UserMemorySetting,
 )
@@ -118,4 +122,8 @@ __all__ = [
     "MemoryExtractionJob",
     "MemorySource",
     "MemoryRevision",
+    "MemoryShareGrant",
+    "TenantMemory",
+    "MemoryCandidateIdempotency",
+    "MemoryAccessAudit",
 ]

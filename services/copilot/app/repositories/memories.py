@@ -9,9 +9,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.conversation import Conversation, ConversationStatus, Message
 from app.models.memory import (
+    MemoryAccessAudit,
+    MemoryCandidateIdempotency,
     MemoryExtractionJob,
     MemoryRevision,
+    MemoryShareGrant,
     MemorySource,
+    TenantMemory,
     UserMemory,
     UserMemorySetting,
 )
@@ -45,6 +49,7 @@ class MemoryRepository:
             tenant_id=self.tenant_id,
             user_id=self.user_id,
             auto_extract_enabled=True,
+            cross_service_share_enabled=False,
         )
         self.session.add(row)
         await self.session.flush()
@@ -91,8 +96,14 @@ class MemoryRepository:
             statement = statement.with_for_update()
         return await self.session.scalar(statement)
 
-    async def lock_key_rows(self, memory_key: str) -> list[UserMemory]:
-        """锁定同一 Key 的现行版本，防止并发写出多条 ACTIVE。"""
+    async def lock_key_rows(
+        self,
+        memory_key: str,
+        *,
+        scope: str = "SERVICE_PRIVATE",
+        owner_service: str = "copilot",
+    ) -> list[UserMemory]:
+        """锁定同一命名空间 Key 的现行版本，防止并发写出多条 ACTIVE。"""
         rows = list(
             (
                 await self.session.scalars(
@@ -100,6 +111,8 @@ class MemoryRepository:
                     .where(
                         *self._owned_memories(),
                         UserMemory.memory_key == memory_key,
+                        UserMemory.scope == scope,
+                        UserMemory.owner_service == owner_service,
                         UserMemory.status.in_(("ACTIVE", "CANDIDATE", "DELETED")),
                     )
                     .order_by(UserMemory.id.desc())
@@ -277,3 +290,159 @@ class MemoryRepository:
         if int(getattr(result, "rowcount", 0) or 0) == 0:
             return None
         return await self.get_job(job_id, lock=True)
+
+    async def query_active_for_policy(self, *, limit: int = 80) -> list[UserMemory]:
+        return list(
+            (
+                await self.session.scalars(
+                    select(UserMemory)
+                    .where(*self._owned_memories(), UserMemory.status == "ACTIVE")
+                    .order_by(UserMemory.last_confirmed_at.desc().nullslast(), UserMemory.updated_at.desc())
+                    .limit(limit)
+                )
+            ).all()
+        )
+
+    async def list_grants(self) -> list[MemoryShareGrant]:
+        return list(
+            (
+                await self.session.scalars(
+                    select(MemoryShareGrant).where(
+                        MemoryShareGrant.tenant_id == self.tenant_id,
+                        MemoryShareGrant.user_id == self.user_id,
+                    )
+                )
+            ).all()
+        )
+
+    async def active_granted_services(self) -> frozenset[str]:
+        rows = await self.list_grants()
+        return frozenset(item.target_service for item in rows if item.status == "ACTIVE")
+
+    async def upsert_grant(self, target_service: str, *, enabled: bool) -> MemoryShareGrant:
+        row = await self.session.scalar(
+            select(MemoryShareGrant)
+            .where(
+                MemoryShareGrant.tenant_id == self.tenant_id,
+                MemoryShareGrant.user_id == self.user_id,
+                MemoryShareGrant.target_service == target_service,
+            )
+            .with_for_update()
+        )
+        now = datetime.now(UTC)
+        if row is None:
+            row = MemoryShareGrant(
+                tenant_id=self.tenant_id,
+                user_id=self.user_id,
+                target_service=target_service,
+                status="ACTIVE" if enabled else "REVOKED",
+                granted_at=now,
+                revoked_at=None if enabled else now,
+            )
+            self.session.add(row)
+            await self.session.flush()
+            return row
+        if enabled:
+            row.status = "ACTIVE"
+            row.granted_at = now
+            row.revoked_at = None
+        else:
+            row.status = "REVOKED"
+            row.revoked_at = now
+        await self.session.flush()
+        return row
+
+    async def get_idempotency(self, source_service: str, request_id: str) -> MemoryCandidateIdempotency | None:
+        return await self.session.scalar(
+            select(MemoryCandidateIdempotency).where(
+                MemoryCandidateIdempotency.tenant_id == self.tenant_id,
+                MemoryCandidateIdempotency.user_id == self.user_id,
+                MemoryCandidateIdempotency.source_service == source_service,
+                MemoryCandidateIdempotency.request_id == request_id,
+            )
+        )
+
+    async def save_idempotency(
+        self,
+        source_service: str,
+        request_id: str,
+        *,
+        memory_id: int | None,
+        skip_reason: str | None,
+    ) -> MemoryCandidateIdempotency:
+        row = MemoryCandidateIdempotency(
+            tenant_id=self.tenant_id,
+            user_id=self.user_id,
+            source_service=source_service,
+            request_id=request_id,
+            memory_id=memory_id,
+            skip_reason=skip_reason,
+        )
+        self.session.add(row)
+        await self.session.flush()
+        return row
+
+    async def list_tenant_memories(self, *, status: str | None = None) -> list[TenantMemory]:
+        filters = [TenantMemory.tenant_id == self.tenant_id]
+        if status:
+            filters.append(TenantMemory.status == status)
+        else:
+            filters.append(TenantMemory.status.in_(("ACTIVE", "CANDIDATE")))
+        return list(
+            (
+                await self.session.scalars(
+                    select(TenantMemory).where(*filters).order_by(TenantMemory.updated_at.desc())
+                )
+            ).all()
+        )
+
+    async def get_tenant_memory(self, memory_id: int, *, lock: bool = False) -> TenantMemory | None:
+        statement = select(TenantMemory).where(
+            TenantMemory.tenant_id == self.tenant_id,
+            TenantMemory.id == memory_id,
+        )
+        if lock:
+            statement = statement.with_for_update()
+        return await self.session.scalar(statement)
+
+    async def lock_tenant_key(self, memory_key: str) -> list[TenantMemory]:
+        return list(
+            (
+                await self.session.scalars(
+                    select(TenantMemory)
+                    .where(
+                        TenantMemory.tenant_id == self.tenant_id,
+                        TenantMemory.memory_key == memory_key,
+                        TenantMemory.status.in_(("ACTIVE", "CANDIDATE", "DELETED")),
+                    )
+                    .with_for_update()
+                )
+            ).all()
+        )
+
+    async def add_access_audit(
+        self,
+        *,
+        caller_service: str,
+        action: str,
+        allowed: bool,
+        deny_reason: str | None,
+        request_id: str | None,
+        memory_ids: list[int],
+        memory_versions: list[int],
+        latency_ms: int | None,
+    ) -> None:
+        self.session.add(
+            MemoryAccessAudit(
+                tenant_id=self.tenant_id,
+                user_id=self.user_id,
+                caller_service=caller_service,
+                action=action,
+                allowed=allowed,
+                deny_reason=deny_reason,
+                request_id=request_id,
+                memory_ids=memory_ids,
+                memory_versions=memory_versions,
+                latency_ms=latency_ms,
+            )
+        )

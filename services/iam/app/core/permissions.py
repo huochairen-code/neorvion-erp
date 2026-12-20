@@ -174,6 +174,13 @@ class PermissionCode(StrEnum):
     COPILOT_SKILL_RUN = "copilot:skill:run"
     COPILOT_SKILL_MANAGE = "copilot:skill:manage"
 
+    MEMORY_READ = "memory:read"
+    MEMORY_MANAGE = "memory:manage"
+    MEMORY_SERVICE_READ = "memory:service:read"
+    MEMORY_SERVICE_CANDIDATE = "memory:service:candidate"
+    MEMORY_TENANT_READ = "memory:tenant:read"
+    MEMORY_TENANT_MANAGE = "memory:tenant:manage"
+
     IAM_USERS_READ = "iam:users:read"
     IAM_USERS_UPDATE = "iam:users:update"
     IAM_USERS_DISABLE = "iam:users:disable"
@@ -492,6 +499,27 @@ PERMISSION_CATALOG: tuple[tuple[str, str, str, str], ...] = (
         "copilot",
         "审批需要职责分离的高风险 Copilot 动作",
     ),
+    (PermissionCode.MEMORY_READ, "读取自身记忆", "memory", "读取当前租户下本人的长期记忆"),
+    (PermissionCode.MEMORY_MANAGE, "管理自身记忆", "memory", "确认、修改、删除和授权共享本人记忆"),
+    (
+        PermissionCode.MEMORY_SERVICE_READ,
+        "服务读取记忆",
+        "memory",
+        "经用户授权后由服务读取允许共享的记忆",
+    ),
+    (
+        PermissionCode.MEMORY_SERVICE_CANDIDATE,
+        "服务提交记忆候选",
+        "memory",
+        "仅允许服务提交待确认候选，不能覆盖正式记忆或执行 ERP 写操作",
+    ),
+    (PermissionCode.MEMORY_TENANT_READ, "读取租户公共记忆", "memory", "读取本租户公共配置型记忆"),
+    (
+        PermissionCode.MEMORY_TENANT_MANAGE,
+        "管理租户公共记忆",
+        "memory",
+        "管理租户公共记忆，不能借此查看其他成员私人记忆",
+    ),
     (PermissionCode.IAM_USERS_READ, "查看平台用户", "iam", "平台管理员查看全局用户"),
     (PermissionCode.IAM_USERS_UPDATE, "编辑平台用户", "iam", "平台管理员修改用户资料"),
     (PermissionCode.IAM_USERS_DISABLE, "停用平台用户", "iam", "平台管理员停用账号并失效会话"),
@@ -571,6 +599,8 @@ _READ_CODES: tuple[str, ...] = (
     PermissionCode.EVENT_READ,
     PermissionCode.KNOWLEDGE_READ,
     PermissionCode.COPILOT_USE,
+    PermissionCode.MEMORY_READ,
+    PermissionCode.MEMORY_TENANT_READ,
 )
 
 DEFAULT_ROLE_TEMPLATES: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
@@ -641,6 +671,9 @@ DEFAULT_ROLE_TEMPLATES: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
             PermissionCode.KNOWLEDGE_CREATE,
             PermissionCode.KNOWLEDGE_UPDATE,
             PermissionCode.COPILOT_USE,
+            PermissionCode.MEMORY_READ,
+            PermissionCode.MEMORY_MANAGE,
+            PermissionCode.MEMORY_TENANT_READ,
         ),
     ),
     (
@@ -699,6 +732,9 @@ DEFAULT_ROLE_TEMPLATES: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
             PermissionCode.ANALYTICS_INVENTORY_READ,
             PermissionCode.KNOWLEDGE_READ,
             PermissionCode.COPILOT_USE,
+            PermissionCode.MEMORY_READ,
+            PermissionCode.MEMORY_MANAGE,
+            PermissionCode.MEMORY_TENANT_READ,
         ),
     ),
     (
@@ -1874,6 +1910,56 @@ PERMISSION_TREE: tuple[PermissionTreeDef, ...] = (
                         title="管理 Agent Skills",
                         type="ACTION",
                         permission_code=PermissionCode.COPILOT_SKILL_MANAGE,
+                    ),
+                ),
+            ),
+        ),
+    ),
+    PermissionTreeDef(
+        key="dir:memory",
+        title="跨服务记忆",
+        type="DIRECTORY",
+        children=(
+            PermissionTreeDef(
+                key="menu:memory",
+                title="记忆权限",
+                type="MENU",
+                children=(
+                    PermissionTreeDef(
+                        key="action:memory-read",
+                        title="读取自身记忆",
+                        type="ACTION",
+                        permission_code=PermissionCode.MEMORY_READ,
+                    ),
+                    PermissionTreeDef(
+                        key="action:memory-manage",
+                        title="管理自身记忆",
+                        type="ACTION",
+                        permission_code=PermissionCode.MEMORY_MANAGE,
+                    ),
+                    PermissionTreeDef(
+                        key="action:memory-service-read",
+                        title="服务读取记忆",
+                        type="ACTION",
+                        permission_code=PermissionCode.MEMORY_SERVICE_READ,
+                    ),
+                    PermissionTreeDef(
+                        key="action:memory-service-candidate",
+                        title="服务提交记忆候选",
+                        type="ACTION",
+                        permission_code=PermissionCode.MEMORY_SERVICE_CANDIDATE,
+                    ),
+                    PermissionTreeDef(
+                        key="action:memory-tenant-read",
+                        title="读取租户公共记忆",
+                        type="ACTION",
+                        permission_code=PermissionCode.MEMORY_TENANT_READ,
+                    ),
+                    PermissionTreeDef(
+                        key="action:memory-tenant-manage",
+                        title="管理租户公共记忆",
+                        type="ACTION",
+                        permission_code=PermissionCode.MEMORY_TENANT_MANAGE,
                     ),
                 ),
             ),

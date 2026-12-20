@@ -10,8 +10,10 @@ import {
   listMemoryJobs,
   openMemorySource,
   patchMemory,
+  patchMemoryGrant,
   patchMemorySettings,
   rejectMemory,
+  shareMemory,
   type MemoryExtractionJob,
   type UserMemory,
 } from '@/api/memories';
@@ -68,8 +70,27 @@ export default function MemorySettingsPage() {
   });
   const refresh = () => void query.invalidateQueries({ queryKey: key });
   const toggle = useMutation({
-    mutationFn: patchMemorySettings,
+    mutationFn: (auto_extract_enabled: boolean) => patchMemorySettings({ auto_extract_enabled }),
     onSuccess: refresh,
+  });
+  const toggleShare = useMutation({
+    mutationFn: (cross_service_share_enabled: boolean) =>
+      patchMemorySettings({ cross_service_share_enabled }),
+    onSuccess: refresh,
+  });
+  const grantKnowledge = useMutation({
+    mutationFn: (enabled: boolean) => patchMemoryGrant('knowledge', enabled),
+    onSuccess: () => {
+      message.success('已更新 Knowledge 共享授权');
+      refresh();
+    },
+  });
+  const share = useMutation({
+    mutationFn: ({ id, enabled }: { id: number; enabled: boolean }) => shareMemory(id, 'knowledge', enabled),
+    onSuccess: (_data, variables) => {
+      message.success(variables.enabled ? '已授权 Knowledge 读取该记忆' : '已撤销 Knowledge 读取');
+      refresh();
+    },
   });
   const confirm = useMutation({
     mutationFn: confirmMemory,
@@ -120,22 +141,44 @@ export default function MemorySettingsPage() {
         <Title level={3} className="!mb-1">
           记忆管理
         </Title>
-        <Text type="secondary">长期偏好只属于当前租户下的你自己。关闭自动提取不会删除已有记忆。</Text>
+        <Text type="secondary">
+          长期偏好只属于当前租户下的你自己。关闭自动提取或跨服务共享都不会删除已有记忆。
+        </Text>
       </div>
       <Alert
         type="info"
         showIcon
-        message="自动提取与清除记忆是两件不同的事"
-        description="关闭自动提取后，新对话不再创建提取任务；已排队任务会跑完但在写入前若开关已关闭则跳过。删除记忆会留下墓碑，旧任务重放不会让它重新生效。"
+        message="自动提取、跨服务共享和删除是三件不同的事"
+        description="关闭自动提取后，新对话不再创建提取任务。关闭共享后，Knowledge 等其他服务不能再读取个人共享记忆，但 Copilot 本地私有记忆仍可用。删除才会留下墓碑。"
       />
       <Card>
-        <Space>
-          <Text>自动记忆提取</Text>
-          <Switch
-            checked={settings.data?.auto_extract_enabled ?? true}
-            loading={toggle.isPending}
-            onChange={(checked) => toggle.mutate(checked)}
-          />
+        <Space direction="vertical">
+          <Space>
+            <Text>自动记忆提取</Text>
+            <Switch
+              checked={settings.data?.auto_extract_enabled ?? true}
+              loading={toggle.isPending}
+              onChange={(checked) => toggle.mutate(checked)}
+            />
+          </Space>
+          <Space>
+            <Text>跨服务共享记忆</Text>
+            <Switch
+              checked={settings.data?.cross_service_share_enabled ?? false}
+              loading={toggleShare.isPending}
+              onChange={(checked) => toggleShare.mutate(checked)}
+            />
+            <Button
+              size="small"
+              onClick={() => grantKnowledge.mutate(true)}
+              loading={grantKnowledge.isPending}
+            >
+              授权 Knowledge
+            </Button>
+            <Button size="small" onClick={() => grantKnowledge.mutate(false)} loading={grantKnowledge.isPending}>
+              撤销 Knowledge
+            </Button>
+          </Space>
         </Space>
       </Card>
       <Space wrap>
@@ -169,6 +212,13 @@ export default function MemorySettingsPage() {
           columns={[
             { title: '类型', dataIndex: 'memory_type', render: (value: string) => TYPE_LABEL[value] ?? value },
             { title: 'Key', dataIndex: 'memory_key' },
+            { title: '作用域', dataIndex: 'scope', render: (value: string) => value || 'SERVICE_PRIVATE' },
+            { title: '来源服务', dataIndex: 'source_service', render: (value: string) => value || 'copilot' },
+            {
+              title: '允许的服务',
+              dataIndex: 'allowed_services',
+              render: (value: string[] | undefined) => (value?.length ? value.join(', ') : '-'),
+            },
             { title: '内容', dataIndex: 'content' },
             {
               title: '状态',
@@ -222,6 +272,15 @@ export default function MemorySettingsPage() {
                         }}
                       >
                         编辑
+                      </Button>
+                      <Button
+                        size="small"
+                        onClick={() => share.mutate({ id: row.id, enabled: true })}
+                      >
+                        授权 Knowledge
+                      </Button>
+                      <Button size="small" onClick={() => share.mutate({ id: row.id, enabled: false })}>
+                        撤销共享
                       </Button>
                       <Button size="small" danger onClick={() => remove.mutate(row.id)}>
                         删除

@@ -145,6 +145,7 @@ class ContextEnvelope(BaseModel):
     memories: list[MemoryContextItem] = Field(default_factory=list)
     used_memory_ids: list[int] = Field(default_factory=list)
     used_memory_versions: list[int] = Field(default_factory=list)
+    memory_context_tokens: int = 0
     trace_id: str = ""
     stage: ContextStage = "execution"
     view: ContextView | None = None
@@ -182,5 +183,8 @@ class ContextEnvelope(BaseModel):
             "used_memory_ids": self.used_memory_ids,
             "used_memory_versions": self.used_memory_versions,
             "memory_count": len(self.memories),
+            "memory_context_tokens": self.memory_context_tokens,
+            "memory_scopes": [item.scope for item in self.memories],
+            "memory_source_services": [item.source_service for item in self.memories],
             "stage": self.stage,
         }

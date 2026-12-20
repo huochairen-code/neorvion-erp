@@ -8,9 +8,10 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.tenant import TenantContext
+from app.memory.catalog import SERVICE_COPILOT
 from app.memory.conflict import decide_write
 from app.memory.schemas import ExistingMemoryView, NormalizedCandidate
-from app.models.memory import MemoryStatus, UserMemory
+from app.models.memory import MemoryScope, MemoryStatus, UserMemory
 from app.repositories.memories import MemoryRepository
 
 
@@ -32,8 +33,16 @@ class MemoryApplyService:
         user_text: str,
         evidence_at: datetime | None,
         actor: str = "EXTRACTION",
+        source_kind: str = "EXTRACTION",
+        scope: str = MemoryScope.SERVICE_PRIVATE.value,
+        source_service: str = SERVICE_COPILOT,
+        owner_service: str | None = None,
+        force_candidate: bool = False,
     ) -> dict[str, int]:
-        stats = {"written": 0, "candidate": 0, "skipped": 0, "extracted": len(candidates)}
+        stats = {"written": 0, "candidate": 0, "skipped": 0, "extracted": len(candidates), "memory_id": 0}
+        namespace = owner_service if owner_service is not None else (
+            source_service if scope == MemoryScope.SERVICE_PRIVATE.value else ""
+        )
         for item in candidates:
             try:
                 async with self.session.begin_nested():
@@ -47,11 +56,18 @@ class MemoryApplyService:
                         user_text=user_text,
                         evidence_at=evidence_at,
                         actor=actor,
+                        source_kind=source_kind,
+                        scope=scope,
+                        source_service=source_service,
+                        owner_service=namespace,
+                        force_candidate=force_candidate,
                     )
             except IntegrityError:
                 stats["skipped"] += 1
                 continue
             action = result.get("action")
+            if result.get("memory_id"):
+                stats["memory_id"] = int(result["memory_id"] or 0)
             if action in {"CREATE", "SUPERSEDE", "DEDUP", "DELETE"}:
                 stats["written"] += 1
                 if result.get("status") == MemoryStatus.CANDIDATE.value:
@@ -75,16 +91,27 @@ class MemoryApplyService:
         user_text: str,
         evidence_at: datetime | None,
         actor: str,
-    ) -> dict[str, str | None]:
-        rows = await self.repo.lock_key_rows(candidate.memory_key)
+        source_kind: str,
+        scope: str,
+        source_service: str,
+        owner_service: str,
+        force_candidate: bool,
+    ) -> dict[str, str | int | None]:
+        rows = await self.repo.lock_key_rows(
+            candidate.memory_key, scope=scope, owner_service=owner_service
+        )
         existing_row = _pick_existing(rows)
         existing = _view(existing_row) if existing_row is not None else None
         decision = decide_write(
             existing, candidate, evidence_at=evidence_at, current_user_text=user_text
         )
         now = datetime.now(UTC)
+        if force_candidate and decision.action in {"CREATE", "SUPERSEDE"}:
+            decision = decision.model_copy(
+                update={"action": "CANDIDATE", "target_status": MemoryStatus.CANDIDATE}
+            )
         if decision.action == "SKIP":
-            return {"action": "SKIP", "status": None}
+            return {"action": "SKIP", "status": None, "memory_id": existing_row.id if existing_row else 0}
         if decision.action == "DEDUP" and existing_row is not None:
             existing_row.last_confirmed_at = now
             await self.repo.add_source(
@@ -104,7 +131,7 @@ class MemoryApplyService:
                 extraction_job_id=extraction_job_id,
             )
             await self.session.flush()
-            return {"action": "DEDUP", "status": existing_row.status}
+            return {"action": "DEDUP", "status": existing_row.status, "memory_id": existing_row.id}
         if decision.action == "DELETE" and existing_row is not None:
             previous = existing_row.status
             previous_content = existing_row.content
@@ -119,7 +146,7 @@ class MemoryApplyService:
                 extraction_job_id=extraction_job_id,
             )
             await self.session.flush()
-            return {"action": "DELETE", "status": MemoryStatus.DELETED.value}
+            return {"action": "DELETE", "status": MemoryStatus.DELETED.value, "memory_id": existing_row.id}
 
         target = decision.target_status or MemoryStatus.CANDIDATE
         if decision.action in {"SUPERSEDE", "CANDIDATE"} and existing_row is not None:
@@ -133,6 +160,10 @@ class MemoryApplyService:
                     version=existing_row.version,
                     supersedes_id=existing_row.id,
                     now=now,
+                    source_kind=source_kind,
+                    scope=scope,
+                    source_service=source_service,
+                    owner_service=owner_service,
                 )
                 await self._attach(
                     created,
@@ -146,7 +177,7 @@ class MemoryApplyService:
                     from_status=None,
                 )
                 await self.session.flush()
-                return {"action": "CANDIDATE", "status": created.status}
+                return {"action": "CANDIDATE", "status": created.status, "memory_id": created.id}
             previous = existing_row.status
             previous_content = existing_row.content
             existing_row.status = MemoryStatus.SUPERSEDED.value
@@ -156,6 +187,10 @@ class MemoryApplyService:
                 version=existing_row.version + 1,
                 supersedes_id=existing_row.id,
                 now=now,
+                source_kind=source_kind,
+                scope=scope,
+                source_service=source_service,
+                owner_service=owner_service,
             )
             await self.repo.add_revision(
                 existing_row,
@@ -177,10 +212,18 @@ class MemoryApplyService:
                 from_status=previous,
             )
             await self.session.flush()
-            return {"action": "SUPERSEDE", "status": created.status}
+            return {"action": "SUPERSEDE", "status": created.status, "memory_id": created.id}
 
         created = await self._insert_memory(
-            candidate, status=target, version=1, supersedes_id=None, now=now
+            candidate,
+            status=target,
+            version=1,
+            supersedes_id=None,
+            now=now,
+            source_kind=source_kind,
+            scope=scope,
+            source_service=source_service,
+            owner_service=owner_service,
         )
         await self._attach(
             created,
@@ -194,7 +237,7 @@ class MemoryApplyService:
             from_status=None,
         )
         await self.session.flush()
-        return {"action": "CREATE", "status": created.status}
+        return {"action": "CREATE", "status": created.status, "memory_id": created.id}
 
     async def _insert_memory(
         self,
@@ -204,6 +247,10 @@ class MemoryApplyService:
         version: int,
         supersedes_id: int | None,
         now: datetime,
+        source_kind: str,
+        scope: str,
+        source_service: str,
+        owner_service: str,
     ) -> UserMemory:
         row = UserMemory(
             tenant_id=self.context.tenant_id,
@@ -213,12 +260,16 @@ class MemoryApplyService:
             content=candidate.content,
             structured_value=candidate.value,
             status=status.value,
-            source="EXTRACTION" if supersedes_id is None else "EXTRACTION",
+            source=source_kind,
             explicit=candidate.explicit,
             confidence=candidate.confidence,
             version=version,
             supersedes_id=supersedes_id,
             last_confirmed_at=now if status == MemoryStatus.ACTIVE else None,
+            scope=scope,
+            source_service=source_service,
+            owner_service=owner_service,
+            allowed_services=[],
         )
         self.session.add(row)
         await self.session.flush()

@@ -1426,6 +1426,7 @@ dependencies = [
     { name = "langchain-postgres" },
     { name = "langchain-text-splitters" },
     { name = "neorvion-db" },
+    { name = "neorvion-memory" },
     { name = "neorvion-security" },
     { name = "pgvector" },
     { name = "psycopg", extra = ["binary"] },
@@ -1458,6 +1459,7 @@ requires-dist = [
     { name = "langchain-postgres", specifier = ">=0.0.19" },
     { name = "langchain-text-splitters", specifier = ">=1.0.0" },
     { name = "neorvion-db", editable = "../../packages/python/neorvion_db" },
+    { name = "neorvion-memory", editable = "../../packages/python/neorvion_memory" },
     { name = "neorvion-security", editable = "../../packages/python/neorvion_security" },
     { name = "pgvector", specifier = ">=0.3.6" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.2.9" },
@@ -1475,6 +1477,21 @@ dev = [
     { name = "pytest", specifier = ">=8.4.2" },
     { name = "pytest-asyncio", specifier = ">=0.25.3" },
     { name = "ruff", specifier = ">=0.13.1" },
+]
+
+[[package]]
+name = "neorvion-memory"
+version = "0.1.0"
+source = { editable = "../../packages/python/neorvion_memory" }
+dependencies = [
+    { name = "httpx" },
+    { name = "pydantic" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "httpx", specifier = ">=0.28.1,<1" },
+    { name = "pydantic", specifier = ">=2.10.0,<3" },
 ]
 
 [[package]]

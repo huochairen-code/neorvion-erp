@@ -69,6 +69,8 @@ async def get_tenant_context(request: Request) -> TenantContext:
     except SecurityError as exc:
         raise from_security_error(exc) from exc
     set_tenant_context(tenant_id=context.tenant_id, user_id=context.user_id)
+    if claims.subject_type == "USER":
+        request.state.access_token = token
     return context
 
 

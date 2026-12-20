@@ -20,6 +20,7 @@ from app.schemas.service_identity import ServiceIdentityCreate, ServiceTokenRequ
 
 _hasher = PasswordHasher()
 _READ_ONLY_SUFFIXES = (":read",)
+_MEMORY_CANDIDATE_SCOPE = "memory:service:candidate"
 
 
 class ServiceIdentityService:
@@ -45,9 +46,14 @@ class ServiceIdentityService:
         scopes = sorted(set(payload.allowed_scopes))
         known_scopes = {item[0] for item in PERMISSION_CATALOG}
         if not set(scopes).issubset(known_scopes) or any(
-            not scope.endswith(_READ_ONLY_SUFFIXES) for scope in scopes
+            not (scope.endswith(_READ_ONLY_SUFFIXES) or scope == _MEMORY_CANDIDATE_SCOPE)
+            for scope in scopes
         ):
-            raise AppError("SERVICE 仅允许申请目录内只读权限", code=40073, status_code=400)
+            raise AppError(
+                "SERVICE 仅允许申请目录内只读权限或记忆候选提交权限",
+                code=40073,
+                status_code=400,
+            )
         secret = f"nsvc_{secrets.token_urlsafe(40)}"
         row = ServiceIdentity(
             public_id=f"svc_{uuid4().hex}",

@@ -25,7 +25,9 @@ from app.models.rag import (
 )
 from app.repositories.rag import ConversationRepository
 from app.evaluation.prompt import SYSTEM_PROMPT, build_rag_messages
+from app.memory.client import empty_memory_result, get_memory_client, memory_system_text
 from app.services.retrieval import RetrievalService, RetrievedHit
+from neorvion_memory import MemoryAuthError, MemoryQueryRequest
 
 _REFUSE = "知识库中没有足够依据回答该问题。我不会把缺少证据的猜测当成事实。"
 _SYSTEM = SYSTEM_PROMPT
@@ -36,9 +38,16 @@ def _sse(event: str, data: dict) -> str:
 
 
 class ChatService:
-    def __init__(self, session: AsyncSession, context: TenantContext) -> None:
+    def __init__(
+        self,
+        session: AsyncSession,
+        context: TenantContext,
+        *,
+        access_token: str | None = None,
+    ) -> None:
         self.session = session
         self.context = context
+        self.access_token = access_token
         self.conversations = ConversationRepository(session, context.tenant_id)
 
     async def create_conversation(self, title: str | None, knowledge_base_ids: list[int] | None) -> Conversation:
@@ -175,7 +184,25 @@ class ChatService:
             before_id=history_cutoff,
             exclude_user_id=current_user_id,
         )
-        prompt = self._build_messages(question_text, result.hits, history).messages
+        memory_result, memory_latency_ms = await self._load_memories(question_text)
+        yield _sse(
+            "memory",
+            {
+                "used_memory_ids": [item.memory_id for item in memory_result.items],
+                "used_memory_versions": [item.version for item in memory_result.items],
+                "count": len(memory_result.items),
+                "latency_ms": memory_latency_ms,
+                "tokens": memory_result.used_tokens,
+                "degraded": memory_result.degraded,
+                "degrade_reason": memory_result.degrade_reason,
+            },
+        )
+        prompt = self._build_messages(
+            question_text,
+            result.hits,
+            history,
+            memory_text=memory_system_text(memory_result.items),
+        ).messages
         chunks: list[str] = []
         usage = None
         try:
@@ -353,13 +380,64 @@ class ChatService:
         question: str,
         hits: list[RetrievedHit],
         history: list[Message],
+        memory_text: str | None = None,
     ):
         return build_rag_messages(
             question,
             hits,
             history,
             budget=settings.chat_max_context_chars,
+            memory_text=memory_text,
         )
+
+    async def _load_memories(self, question: str):
+        started = datetime.now(UTC)
+        if self.context.api_key_id is not None or self.context.subject_type != "USER":
+            return empty_memory_result("non_user"), 0
+        if not (self.access_token or "").strip():
+            return empty_memory_result("missing_user_token"), 0
+        try:
+            result = await get_memory_client().query_memories(
+                MemoryQueryRequest(
+                    scene="knowledge",
+                    memory_keys=["copilot.response.language", "copilot.response.style"],
+                    limit=4,
+                    token_budget=240,
+                ),
+                user_access_token=self.access_token,
+                tenant_id=self.context.tenant_id,
+            )
+        except MemoryAuthError:
+            result = empty_memory_result("memory_denied")
+        latency = int((datetime.now(UTC) - started).total_seconds() * 1000)
+        del question
+        return result, latency
+
+    async def save_preference(self, *, memory_key: str, content: str, request_id: str) -> dict:
+        if self.context.api_key_id is not None or self.context.subject_type != "USER":
+            raise AppError("API Key 不能写入个人长期记忆", code=40388, status_code=403)
+        if not (self.access_token or "").strip():
+            raise AppError("缺少用户身份", code=40100, status_code=401)
+        from neorvion_memory import MemoryAuthError, MemoryCandidateRequest, MemoryUnavailableError, MemoryValidationError
+
+        try:
+            return (
+                await get_memory_client().submit_candidate(
+                    MemoryCandidateRequest(
+                        memory_key=memory_key,
+                        content=content,
+                        request_id=request_id,
+                    ),
+                    user_access_token=self.access_token,
+                    tenant_id=self.context.tenant_id,
+                )
+            ).model_dump()
+        except MemoryAuthError as exc:
+            raise AppError(exc.message, code=exc.code, status_code=exc.status_code) from exc
+        except MemoryValidationError as exc:
+            raise AppError(exc.message, code=exc.code, status_code=exc.status_code) from exc
+        except MemoryUnavailableError as exc:
+            raise AppError(exc.message, code=exc.code, status_code=exc.status_code) from exc
 
     async def _complete_assistant(
         self,

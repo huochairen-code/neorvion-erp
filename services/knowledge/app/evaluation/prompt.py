@@ -201,6 +201,7 @@ def build_rag_messages(
     history: list | None = None,
     *,
     budget: int | None = None,
+    memory_text: str | None = None,
 ) -> PromptTrace:
     """构造生成 Prompt。history 只用于线上多轮；评测传入空列表。"""
     budget_chars = int(budget if budget is not None else settings.chat_max_context_chars)
@@ -210,6 +211,8 @@ def build_rag_messages(
     omitted_ids = packed.omitted_ids
     evidence = [format_evidence_block(index, hit) for index, hit in enumerate(packed.selected, start=1)]
     messages = [{"role": "system", "content": SYSTEM_PROMPT}]
+    if memory_text:
+        messages.append({"role": "system", "content": memory_text})
     if evidence:
         messages.append({"role": "system", "content": "【知识库摘录】\n" + "\n\n".join(evidence)})
     for item in history or []:
@@ -237,6 +240,7 @@ def build_rag_messages(
             "budget_used_chars": packed.used_chars,
             "budget_limit_chars": budget_chars,
             "context_pack_version": CONTEXT_PACK_VERSION,
+            "memory_used": bool(memory_text),
         },
         omitted_chunk_ids=omitted_ids,
         truncation_reason=packed.truncation_reason,

@@ -1,6 +1,12 @@
-from neorvion_db import build_registry
+from neorvion_db import RegistryError, build_registry
 
-import app.models  # noqa: F401
 from app.db.base import Base
+import app.models  # noqa: F401
 
 REGISTRY = build_registry(Base, {})
+_registered = {row.table_name for row in REGISTRY.registrations()}
+if "copilot_conversations" not in _registered or "copilot_skills" not in _registered:
+    raise RegistryError(
+        "隔离登记缺少 copilot_conversations / copilot_skills，"
+        "通常是 app.db 在模型映射完成前冻住了空登记表"
+    )

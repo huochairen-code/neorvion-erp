@@ -1,7 +1,7 @@
-"""V20 用户长期记忆、提取任务、来源与变更历史。
+"""V20 用户长期记忆；V21 补充作用域、来源服务与共享授权。
 
-隔离边界是 tenant_id + user_id。不把个人记忆提升为租户级或全局记忆。
-不替代 V17 任务短期记忆或 V18 Envelope。
+隔离边界仍是 tenant_id + user_id。TENANT_SHARED 使用独立表，禁止 user_id=0。
+GLOBAL 作用域不开放。不替代 V17 任务短期记忆或 V18 Envelope。
 """
 
 from __future__ import annotations
@@ -71,10 +71,25 @@ class MemoryRevisionOp(StrEnum):
     RESTORE = "RESTORE"
     PATCH = "PATCH"
     DEDUP = "DEDUP"
+    SHARE = "SHARE"
+    UNSHARE = "UNSHARE"
+    SCOPE = "SCOPE"
+
+
+class MemoryScope(StrEnum):
+    SERVICE_PRIVATE = "SERVICE_PRIVATE"
+    USER_SHARED = "USER_SHARED"
+    TENANT_SHARED = "TENANT_SHARED"
+    GLOBAL = "GLOBAL"
+
+
+class ShareGrantStatus(StrEnum):
+    ACTIVE = "ACTIVE"
+    REVOKED = "REVOKED"
 
 
 class UserMemorySetting(TimestampMixin, TenantMixin, Base):
-    """每个租户用户一份记忆偏好。关闭自动提取不会删除已有记忆。"""
+    """每个租户用户一份记忆偏好。关闭自动提取或共享都不会删除已有记忆。"""
 
     __tablename__ = "copilot_user_memory_settings"
     __table_args__ = (
@@ -87,10 +102,14 @@ class UserMemorySetting(TimestampMixin, TenantMixin, Base):
     auto_extract_enabled: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default=text("true")
     )
+    # 跨服务共享总开关。关闭后其他服务不能再读 USER_SHARED，不影响 Copilot 私有记忆。
+    cross_service_share_enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("false")
+    )
 
 
 class UserMemory(TimestampMixin, TenantMixin, Base):
-    """跨会话长期记忆。同一 memory_key 同时最多一条 ACTIVE 和一条 CANDIDATE。"""
+    """跨会话长期记忆。唯一约束包含作用域与服务命名空间，避免跨服务互相覆盖。"""
 
     __tablename__ = "copilot_user_memories"
     __table_args__ = (
@@ -108,6 +127,15 @@ class UserMemory(TimestampMixin, TenantMixin, Base):
         CheckConstraint(
             "source IN ('EXTRACTION','USER','SYSTEM')",
             name="ck_copilot_user_memories_source",
+        ),
+        CheckConstraint(
+            "scope IN ('SERVICE_PRIVATE','USER_SHARED')",
+            name="ck_copilot_user_memories_scope",
+        ),
+        CheckConstraint(
+            "(scope = 'SERVICE_PRIVATE' AND owner_service <> '') OR "
+            "(scope = 'USER_SHARED' AND owner_service = '')",
+            name="ck_copilot_user_memories_owner_ns",
         ),
         CheckConstraint("version >= 1", name="ck_copilot_user_memories_version"),
         CheckConstraint(
@@ -129,18 +157,22 @@ class UserMemory(TimestampMixin, TenantMixin, Base):
             "updated_at",
         ),
         Index(
-            "uq_copilot_user_memories_active_key",
+            "uq_copilot_user_memories_active_ns",
             "tenant_id",
             "user_id",
             "memory_key",
+            "scope",
+            "owner_service",
             unique=True,
             postgresql_where=text("status = 'ACTIVE'"),
         ),
         Index(
-            "uq_copilot_user_memories_candidate_key",
+            "uq_copilot_user_memories_candidate_ns",
             "tenant_id",
             "user_id",
             "memory_key",
+            "scope",
+            "owner_service",
             unique=True,
             postgresql_where=text("status = 'CANDIDATE'"),
         ),
@@ -162,6 +194,18 @@ class UserMemory(TimestampMixin, TenantMixin, Base):
     supersedes_id: Mapped[int | None] = mapped_column(BigInteger)
     last_confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # SERVICE_PRIVATE / USER_SHARED。GLOBAL 与 TENANT_SHARED 不写本表。
+    scope: Mapped[str] = mapped_column(
+        String(24), nullable=False, server_default="SERVICE_PRIVATE"
+    )
+    # 记忆最初来自哪个服务。不等于当前允许谁读取。
+    source_service: Mapped[str] = mapped_column(String(32), nullable=False, server_default="copilot")
+    # SERVICE_PRIVATE 归属于哪个服务；USER_SHARED 必须为空字符串。
+    owner_service: Mapped[str] = mapped_column(String(32), nullable=False, server_default="copilot")
+    # USER_SHARED 允许使用的服务白名单。空数组表示沿用用户级授权 ∩ 目录。
+    allowed_services: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False, server_default=text("'[]'::jsonb")
+    )
 
 
 class MemoryExtractionJob(TimestampMixin, TenantMixin, Base):
@@ -287,7 +331,8 @@ class MemoryRevision(TenantMixin, Base):
         UniqueConstraint("tenant_id", "id", name="uq_copilot_memory_revisions_tenant_id"),
         CheckConstraint(
             "operation IN ("
-            "'CREATE','UPSERT','SUPERSEDE','DELETE','CONFIRM','REJECT','RESTORE','PATCH','DEDUP')",
+            "'CREATE','UPSERT','SUPERSEDE','DELETE','CONFIRM','REJECT','RESTORE',"
+            "'PATCH','DEDUP','SHARE','UNSHARE','SCOPE')",
             name="ck_copilot_memory_revisions_operation",
         ),
         CheckConstraint(
@@ -314,6 +359,141 @@ class MemoryRevision(TenantMixin, Base):
     from_content: Mapped[str | None] = mapped_column(Text)
     to_content: Mapped[str | None] = mapped_column(Text)
     extraction_job_id: Mapped[int | None] = mapped_column(BigInteger)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=text("now()"), nullable=False
+    )
+
+
+class MemoryShareGrant(TimestampMixin, TenantMixin, Base):
+    """用户授权某个服务读取自己的 USER_SHARED 记忆。撤销后新请求立即失效。"""
+
+    __tablename__ = "copilot_memory_share_grants"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id", name="uq_copilot_memory_share_grants_tenant_id"),
+        UniqueConstraint(
+            "tenant_id",
+            "user_id",
+            "target_service",
+            name="uq_copilot_memory_share_grants_target",
+        ),
+        CheckConstraint(
+            "status IN ('ACTIVE','REVOKED')",
+            name="ck_copilot_memory_share_grants_status",
+        ),
+        Index(
+            "ix_copilot_memory_share_grants_owner",
+            "tenant_id",
+            "user_id",
+            "status",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    # 被授权读取 USER_SHARED 的目标服务，例如 knowledge。
+    target_service: Mapped[str] = mapped_column(String(32), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, server_default="ACTIVE")
+    granted_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=text("now()"), nullable=False
+    )
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class TenantMemory(TimestampMixin, TenantMixin, Base):
+    """租户公共记忆。独立建表，不使用 user_id=0 绕过个人隔离。"""
+
+    __tablename__ = "copilot_tenant_memories"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id", name="uq_copilot_tenant_memories_tenant_id"),
+        CheckConstraint(
+            "memory_type IN ("
+            "'USER_PREFERENCE','USER_PROFILE','BUSINESS_PREFERENCE',"
+            "'WORKFLOW_PREFERENCE','USER_CONSTRAINT')",
+            name="ck_copilot_tenant_memories_type",
+        ),
+        CheckConstraint(
+            "status IN ('CANDIDATE','ACTIVE','SUPERSEDED','DELETED')",
+            name="ck_copilot_tenant_memories_status",
+        ),
+        CheckConstraint("version >= 1", name="ck_copilot_tenant_memories_version"),
+        Index(
+            "uq_copilot_tenant_memories_active_key",
+            "tenant_id",
+            "memory_key",
+            unique=True,
+            postgresql_where=text("status = 'ACTIVE'"),
+        ),
+        Index("ix_copilot_tenant_memories_status", "tenant_id", "status", "updated_at"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    memory_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    memory_key: Mapped[str] = mapped_column(String(96), nullable=False)
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    structured_value: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, server_default=text("'{}'::jsonb")
+    )
+    status: Mapped[str] = mapped_column(String(16), nullable=False, server_default="ACTIVE")
+    source_service: Mapped[str] = mapped_column(String(32), nullable=False, server_default="copilot")
+    version: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
+    created_by: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    updated_by: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class MemoryCandidateIdempotency(TenantMixin, Base):
+    """消费者候选写入幂等。网络重试同一 request_id 不得产生重复 CANDIDATE。"""
+
+    __tablename__ = "copilot_memory_candidate_idempotency"
+    __table_args__ = (
+        UniqueConstraint(
+            "tenant_id",
+            "id",
+            name="uq_copilot_memory_candidate_idempotency_tenant_id",
+        ),
+        UniqueConstraint(
+            "tenant_id",
+            "user_id",
+            "source_service",
+            "request_id",
+            name="uq_copilot_memory_candidate_idempotency_req",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    source_service: Mapped[str] = mapped_column(String(32), nullable=False)
+    request_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    memory_id: Mapped[int | None] = mapped_column(BigInteger)
+    skip_reason: Mapped[str | None] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=text("now()"), nullable=False
+    )
+
+
+class MemoryAccessAudit(TenantMixin, Base):
+    """记忆访问审计。只记录 ID/动作/拒绝原因，不记录记忆正文或 Token。"""
+
+    __tablename__ = "copilot_memory_access_audits"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id", name="uq_copilot_memory_access_audits_tenant_id"),
+        Index("ix_copilot_memory_access_audits_created", "tenant_id", "created_at"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    caller_service: Mapped[str] = mapped_column(String(32), nullable=False)
+    action: Mapped[str] = mapped_column(String(32), nullable=False)
+    allowed: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    deny_reason: Mapped[str | None] = mapped_column(String(64))
+    request_id: Mapped[str | None] = mapped_column(String(64))
+    memory_ids: Mapped[list[int]] = mapped_column(
+        JSONB, nullable=False, server_default=text("'[]'::jsonb")
+    )
+    memory_versions: Mapped[list[int]] = mapped_column(
+        JSONB, nullable=False, server_default=text("'[]'::jsonb")
+    )
+    latency_ms: Mapped[int | None] = mapped_column(Integer)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=text("now()"), nullable=False
     )

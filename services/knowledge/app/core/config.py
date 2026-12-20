@@ -94,6 +94,14 @@ class Settings(BaseSettings):
     eval_token_reserve: int = 1500
     eval_continue_on_error: bool = True
     api_key_rate_limit_per_minute: int = 60
+    memory_enabled: bool = True
+    memory_api_url: str = "http://127.0.0.1:8013"
+    memory_jwt_audience: str = "neorvion-copilot"
+    memory_timeout_seconds: float = 2.5
+    memory_service_id: str = ""
+    memory_service_secret: str = ""
+    memory_service_code: str = "knowledge"
+    iam_service_token_url: str = "http://127.0.0.1:8010/api/v1/service-tokens"
 
     def resolved_provider(self, kind: str) -> str:
         if self.model_provider == "mock":

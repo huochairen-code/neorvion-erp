@@ -243,6 +243,7 @@ class ContextBuilder:
             memories=memories,
             used_memory_ids=[item.memory_id for item in memories],
             used_memory_versions=[item.version for item in memories],
+            memory_context_tokens=memory_tokens,
             trace_id=request_id,
             stage="execution",
             view="single_agent",

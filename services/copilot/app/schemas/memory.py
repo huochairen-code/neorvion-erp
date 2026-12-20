@@ -45,6 +45,10 @@ class UserMemoryOut(BaseModel):
     created_at: datetime
     updated_at: datetime
     sources: list[MemorySourceOut] = Field(default_factory=list)
+    scope: str = "SERVICE_PRIVATE"
+    source_service: str = "copilot"
+    owner_service: str = "copilot"
+    allowed_services: list[str] = Field(default_factory=list)
 
 
 class UserMemoryPatch(BaseModel):
@@ -52,16 +56,35 @@ class UserMemoryPatch(BaseModel):
 
     content: str | None = Field(default=None, min_length=1, max_length=500)
     structured_value: dict[str, Any] | None = None
+    scope: Literal["SERVICE_PRIVATE", "USER_SHARED"] | None = None
+    allowed_services: list[str] | None = Field(default=None, max_length=8)
+
+
+class MemoryShareIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    target_service: str = Field(min_length=2, max_length=32)
+    enabled: bool = True
+
+
+class MemoryGrantOut(BaseModel):
+    target_service: str
+    status: str
+    granted_at: datetime | None = None
+    revoked_at: datetime | None = None
 
 
 class MemorySettingsOut(BaseModel):
     auto_extract_enabled: bool
+    cross_service_share_enabled: bool = False
+    grants: list[MemoryGrantOut] = Field(default_factory=list)
 
 
 class MemorySettingsPatch(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    auto_extract_enabled: bool
+    auto_extract_enabled: bool | None = None
+    cross_service_share_enabled: bool | None = None
 
 
 class MemoryExtractionJobOut(BaseModel):
@@ -98,3 +121,29 @@ class MemoryJobListOut(BaseModel):
     total: int
     page: int
     page_size: int
+
+
+class TenantMemoryIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    memory_key: str = Field(min_length=1, max_length=96)
+    content: str = Field(min_length=1, max_length=500)
+    structured_value: dict[str, Any] = Field(default_factory=dict)
+
+
+class TenantMemoryOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    memory_type: str
+    memory_key: str
+    content: str
+    structured_value: dict[str, Any]
+    status: str
+    source_service: str
+    version: int
+    created_by: int
+    updated_by: int
+    created_at: datetime
+    updated_at: datetime
+    scope: str = "TENANT_SHARED"

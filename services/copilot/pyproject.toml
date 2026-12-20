@@ -11,6 +11,7 @@ dependencies = [
     "httpx>=0.28.1,<1",
     "langgraph>=1.2.12,<1.3",
     "neorvion-db",
+    "neorvion-memory",
     "neorvion-security",
     "pydantic-settings>=2.10.1,<3",
     "psycopg[binary]>=3.2.9,<4",
@@ -26,6 +27,7 @@ dependencies = [
 [tool.uv.sources]
 neorvion-security = { path = "../../packages/python/neorvion_security", editable = true }
 neorvion-db = { path = "../../packages/python/neorvion_db", editable = true }
+neorvion-memory = { path = "../../packages/python/neorvion_memory", editable = true }
 
 [dependency-groups]
 dev = [
@@ -49,7 +51,7 @@ select = ["E", "F", "I", "UP", "B"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["."]
+pythonpath = [".", "../../packages/python/neorvion_memory"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 
@@ -58,6 +60,6 @@ venvPath = "."
 venv = ".venv"
 pythonVersion = "3.12"
 pythonPlatform = "All"
-extraPaths = [".", "../../packages/python/neorvion_security", "../../packages/python/neorvion_db"]
+extraPaths = [".", "../../packages/python/neorvion_security", "../../packages/python/neorvion_db", "../../packages/python/neorvion_memory"]
 exclude = ["tests", "alembic", ".venv"]
 

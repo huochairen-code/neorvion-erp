@@ -27,6 +27,10 @@ export interface UserMemory {
   created_at: string;
   updated_at: string;
   sources: MemorySource[];
+  scope: string;
+  source_service: string;
+  owner_service: string;
+  allowed_services: string[];
 }
 
 export interface MemoryList {
@@ -36,8 +40,17 @@ export interface MemoryList {
   page_size: number;
 }
 
+export interface MemoryGrant {
+  target_service: string;
+  status: string;
+  granted_at: string | null;
+  revoked_at: string | null;
+}
+
 export interface MemorySettings {
   auto_extract_enabled: boolean;
+  cross_service_share_enabled: boolean;
+  grants: MemoryGrant[];
 }
 
 export interface MemoryExtractionJob {
@@ -75,8 +88,16 @@ export const listMemories = (
 export const getMemorySettings = (signal?: AbortSignal) =>
   unwrap(api.get<ApiResponse<MemorySettings>>('/api/v1/memories/settings', { signal }));
 
-export const patchMemorySettings = (auto_extract_enabled: boolean) =>
-  unwrap(api.patch<ApiResponse<MemorySettings>>('/api/v1/memories/settings', { auto_extract_enabled }));
+export const patchMemorySettings = (payload: {
+  auto_extract_enabled?: boolean;
+  cross_service_share_enabled?: boolean;
+}) => unwrap(api.patch<ApiResponse<MemorySettings>>('/api/v1/memories/settings', payload));
+
+export const shareMemory = (id: number, target_service: string, enabled: boolean) =>
+  unwrap(api.post<ApiResponse<UserMemory>>(`/api/v1/memories/${id}/share`, { target_service, enabled }));
+
+export const patchMemoryGrant = (target_service: string, enabled: boolean) =>
+  unwrap(api.post<ApiResponse<MemorySettings>>('/api/v1/memories/grants', { target_service, enabled }));
 
 export const patchMemory = (id: number, payload: { content?: string; structured_value?: Record<string, unknown> }) =>
   unwrap(api.patch<ApiResponse<UserMemory>>(`/api/v1/memories/${id}`, payload));

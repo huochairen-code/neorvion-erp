@@ -7,7 +7,10 @@ class ServiceIdentityCreate(BaseModel):
     name: str = Field(min_length=3, max_length=100)
     tenant_ids: list[int] = Field(min_length=1, description="允许访问的租户白名单")
     allowed_audiences: list[str] = Field(min_length=1, description="允许申请的业务服务 Audience")
-    allowed_scopes: list[str] = Field(min_length=1, description="允许申请的只读权限编码")
+    allowed_scopes: list[str] = Field(
+        min_length=1,
+        description="允许申请的只读权限编码；记忆候选提交仅可额外包含 memory:service:candidate",
+    )
     allowed_resources: dict[str, list[str]] = Field(
         default_factory=dict, description="按资源类型限制的标识白名单"
     )

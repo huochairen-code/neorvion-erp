@@ -169,6 +169,12 @@ class ChatAskIn(BaseModel):
         return value.strip().upper()
 
 
+class MemoryPreferenceIn(BaseModel):
+    memory_key: str = Field(default="copilot.response.style", min_length=1, max_length=96)
+    content: str = Field(min_length=1, max_length=500)
+    request_id: str = Field(min_length=8, max_length=64)
+
+
 class ModelProfileOut(BaseModel):
     id: int | None
     kind: str

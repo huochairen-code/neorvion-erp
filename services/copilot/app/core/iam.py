@@ -5,7 +5,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from cryptography.hazmat.primitives import serialization
-from neorvion_security import JwtVerifier, SnapshotStore
+from neorvion_security import HttpAuthorityClient, JwtVerifier, SnapshotStore
 from redis import Redis
 
 from app.core.config import settings
@@ -55,6 +55,15 @@ def jwt_verifier() -> JwtVerifier:
 @lru_cache
 def snapshot_store() -> SnapshotStore:
     return SnapshotStore(iam_redis_client, ttl_seconds=settings.iam_snapshot_ttl_seconds)
+
+
+@lru_cache
+def authority_client() -> HttpAuthorityClient:
+    return HttpAuthorityClient(
+        url=settings.iam_authorize_url.strip(),
+        internal_key=settings.iam_internal_key,
+        timeout_seconds=settings.iam_auth_timeout_seconds,
+    )
 
 
 def ping_iam_store() -> bool:

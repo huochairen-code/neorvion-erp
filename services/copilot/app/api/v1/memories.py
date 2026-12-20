@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Query
 
-from app.api.deps import CopilotContext, DbSession, GovernanceReadContext
+from app.api.deps import CopilotContext, DbSession, GovernanceReadContext, TenantMemoryManageContext
 from app.memory.service import MemoryService
 from app.schemas.common import ApiResponse, ok
 from app.schemas.memory import (
@@ -8,6 +8,9 @@ from app.schemas.memory import (
     MemoryListOut,
     MemorySettingsOut,
     MemorySettingsPatch,
+    MemoryShareIn,
+    TenantMemoryIn,
+    TenantMemoryOut,
     UserMemoryOut,
     UserMemoryPatch,
 )
@@ -42,7 +45,29 @@ async def get_settings(context: CopilotContext, db: DbSession):
 
 @router.patch("/settings", response_model=ApiResponse[MemorySettingsOut])
 async def patch_settings(payload: MemorySettingsPatch, context: CopilotContext, db: DbSession):
-    return ok(await _service(db, context).patch_settings(payload.auto_extract_enabled))
+    return ok(
+        await _service(db, context).patch_settings(
+            auto_extract_enabled=payload.auto_extract_enabled,
+            cross_service_share_enabled=payload.cross_service_share_enabled,
+        )
+    )
+
+
+@router.post("/grants", response_model=ApiResponse[MemorySettingsOut])
+async def patch_grant(payload: MemoryShareIn, context: CopilotContext, db: DbSession):
+    return ok(await _service(db, context).patch_grant(payload.target_service, enabled=payload.enabled))
+
+
+@router.get("/tenant", response_model=ApiResponse[list[TenantMemoryOut]])
+async def list_tenant_memories(context: CopilotContext, db: DbSession):
+    return ok(await _service(db, context).list_tenant_memories())
+
+
+@router.post("/tenant", response_model=ApiResponse[TenantMemoryOut])
+async def create_tenant_memory(
+    payload: TenantMemoryIn, context: TenantMemoryManageContext, db: DbSession
+):
+    return ok(await MemoryService(db, context).create_tenant_memory(payload))
 
 
 @router.get("/jobs", response_model=ApiResponse[MemoryJobListOut])
@@ -80,6 +105,24 @@ async def reject_memory(memory_id: int, context: CopilotContext, db: DbSession):
 @router.delete("/{memory_id}", response_model=ApiResponse[UserMemoryOut])
 async def delete_memory(memory_id: int, context: CopilotContext, db: DbSession):
     return ok(await _service(db, context).delete_memory(memory_id))
+
+
+@router.post("/{memory_id}/share", response_model=ApiResponse[UserMemoryOut])
+async def share_memory(
+    memory_id: int, payload: MemoryShareIn, context: CopilotContext, db: DbSession
+):
+    return ok(
+        await _service(db, context).share_memory(
+            memory_id, payload.target_service, enabled=payload.enabled
+        )
+    )
+
+
+@router.delete("/tenant/{memory_id}", response_model=ApiResponse[TenantMemoryOut])
+async def delete_tenant_memory(
+    memory_id: int, context: TenantMemoryManageContext, db: DbSession
+):
+    return ok(await MemoryService(db, context).delete_tenant_memory(memory_id))
 
 
 @router.get("/{memory_id}/sources/{conversation_id}", response_model=ApiResponse[dict])

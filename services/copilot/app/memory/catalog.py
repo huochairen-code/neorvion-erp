@@ -1,10 +1,21 @@
-"""规范化 memory_key 目录。模型不得为同一偏好发明无限多个 Key。"""
+"""规范化 memory_key 目录。模型不得为同一偏好发明无限多个 Key，也不得自主决定作用域。"""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 
-from app.models.memory import MemoryType
+from app.models.memory import MemoryScope, MemoryType
+
+SERVICE_COPILOT = "copilot"
+SERVICE_KNOWLEDGE = "knowledge"
+KNOWN_SERVICES: frozenset[str] = frozenset({SERVICE_COPILOT, SERVICE_KNOWLEDGE})
+
+PERM_MEMORY_READ = "memory:read"
+PERM_MEMORY_MANAGE = "memory:manage"
+PERM_MEMORY_SERVICE_READ = "memory:service:read"
+PERM_MEMORY_SERVICE_CANDIDATE = "memory:service:candidate"
+PERM_MEMORY_TENANT_READ = "memory:tenant:read"
+PERM_MEMORY_TENANT_MANAGE = "memory:tenant:manage"
 
 
 @dataclass(frozen=True, slots=True)
@@ -15,6 +26,11 @@ class MemoryKeySpec:
     auto_save: bool
     task_prefixes: tuple[str, ...]
     description: str
+    allowed_scopes: tuple[str, ...]
+    readable_services: tuple[str, ...]
+    candidate_services: tuple[str, ...]
+    default_candidate_scope: str
+    scenes: tuple[str, ...]
 
 
 MEMORY_KEY_SPECS: tuple[MemoryKeySpec, ...] = (
@@ -29,7 +45,12 @@ MEMORY_KEY_SPECS: tuple[MemoryKeySpec, ...] = (
         ),
         auto_save=True,
         task_prefixes=("sales", "analytics.sales"),
-        description="销售分析默认币种",
+        description="销售分析默认币种，仅 Copilot 销售业务使用",
+        allowed_scopes=(MemoryScope.SERVICE_PRIVATE.value,),
+        readable_services=(SERVICE_COPILOT,),
+        candidate_services=(SERVICE_COPILOT,),
+        default_candidate_scope=MemoryScope.SERVICE_PRIVATE.value,
+        scenes=("sales", "analytics"),
     ),
     MemoryKeySpec(
         key="copilot.response.language",
@@ -37,7 +58,16 @@ MEMORY_KEY_SPECS: tuple[MemoryKeySpec, ...] = (
         aliases=("ui.language", "response.language", "language", "answer.language"),
         auto_save=True,
         task_prefixes=(),
-        description="回答默认语言",
+        description="回答默认语言，用户授权后可跨服务共享",
+        allowed_scopes=(
+            MemoryScope.SERVICE_PRIVATE.value,
+            MemoryScope.USER_SHARED.value,
+            MemoryScope.TENANT_SHARED.value,
+        ),
+        readable_services=(SERVICE_COPILOT, SERVICE_KNOWLEDGE),
+        candidate_services=(SERVICE_COPILOT, SERVICE_KNOWLEDGE),
+        default_candidate_scope=MemoryScope.USER_SHARED.value,
+        scenes=("chat", "knowledge", "generic"),
     ),
     MemoryKeySpec(
         key="copilot.response.style",
@@ -45,7 +75,16 @@ MEMORY_KEY_SPECS: tuple[MemoryKeySpec, ...] = (
         aliases=("answer.style", "response.style"),
         auto_save=True,
         task_prefixes=(),
-        description="回答风格或详细程度",
+        description="回答风格或详细程度，用户授权后可跨服务共享",
+        allowed_scopes=(
+            MemoryScope.SERVICE_PRIVATE.value,
+            MemoryScope.USER_SHARED.value,
+            MemoryScope.TENANT_SHARED.value,
+        ),
+        readable_services=(SERVICE_COPILOT, SERVICE_KNOWLEDGE),
+        candidate_services=(SERVICE_COPILOT, SERVICE_KNOWLEDGE),
+        default_candidate_scope=MemoryScope.USER_SHARED.value,
+        scenes=("chat", "knowledge", "generic"),
     ),
     MemoryKeySpec(
         key="inventory.default_warehouse",
@@ -53,7 +92,12 @@ MEMORY_KEY_SPECS: tuple[MemoryKeySpec, ...] = (
         aliases=("warehouse.default", "inventory.warehouse"),
         auto_save=False,
         task_prefixes=("inventory", "warehouse"),
-        description="默认仓库；推断结果只能作为候选",
+        description="默认仓库；推断结果只能作为候选，仅库存业务使用",
+        allowed_scopes=(MemoryScope.SERVICE_PRIVATE.value,),
+        readable_services=(SERVICE_COPILOT,),
+        candidate_services=(SERVICE_COPILOT,),
+        default_candidate_scope=MemoryScope.SERVICE_PRIVATE.value,
+        scenes=("inventory",),
     ),
     MemoryKeySpec(
         key="sales.default_period",
@@ -62,6 +106,11 @@ MEMORY_KEY_SPECS: tuple[MemoryKeySpec, ...] = (
         auto_save=False,
         task_prefixes=("sales", "analytics.sales"),
         description="销售分析默认时间范围",
+        allowed_scopes=(MemoryScope.SERVICE_PRIVATE.value,),
+        readable_services=(SERVICE_COPILOT,),
+        candidate_services=(SERVICE_COPILOT,),
+        default_candidate_scope=MemoryScope.SERVICE_PRIVATE.value,
+        scenes=("sales", "analytics"),
     ),
     MemoryKeySpec(
         key="after_sale.default_window",
@@ -70,6 +119,11 @@ MEMORY_KEY_SPECS: tuple[MemoryKeySpec, ...] = (
         auto_save=False,
         task_prefixes=("after_sale",),
         description="售后分析默认时间窗口",
+        allowed_scopes=(MemoryScope.SERVICE_PRIVATE.value,),
+        readable_services=(SERVICE_COPILOT,),
+        candidate_services=(SERVICE_COPILOT,),
+        default_candidate_scope=MemoryScope.SERVICE_PRIVATE.value,
+        scenes=("after_sale",),
     ),
     MemoryKeySpec(
         key="user.profile.role",
@@ -77,7 +131,12 @@ MEMORY_KEY_SPECS: tuple[MemoryKeySpec, ...] = (
         aliases=("user.role", "profile.role"),
         auto_save=True,
         task_prefixes=(),
-        description="用户工作角色或岗位",
+        description="用户陈述的岗位，不能作为 IAM 权限证明",
+        allowed_scopes=(MemoryScope.SERVICE_PRIVATE.value, MemoryScope.USER_SHARED.value),
+        readable_services=(SERVICE_COPILOT, SERVICE_KNOWLEDGE),
+        candidate_services=(SERVICE_COPILOT,),
+        default_candidate_scope=MemoryScope.SERVICE_PRIVATE.value,
+        scenes=("chat", "generic"),
     ),
     MemoryKeySpec(
         key="user.profile.department",
@@ -85,7 +144,12 @@ MEMORY_KEY_SPECS: tuple[MemoryKeySpec, ...] = (
         aliases=("user.department", "profile.department"),
         auto_save=True,
         task_prefixes=(),
-        description="用户所属部门",
+        description="用户所属部门，不能作为租户成员证明",
+        allowed_scopes=(MemoryScope.SERVICE_PRIVATE.value, MemoryScope.USER_SHARED.value),
+        readable_services=(SERVICE_COPILOT, SERVICE_KNOWLEDGE),
+        candidate_services=(SERVICE_COPILOT,),
+        default_candidate_scope=MemoryScope.SERVICE_PRIVATE.value,
+        scenes=("chat", "generic"),
     ),
     MemoryKeySpec(
         key="user.constraint.must_confirm_write",
@@ -93,7 +157,12 @@ MEMORY_KEY_SPECS: tuple[MemoryKeySpec, ...] = (
         aliases=("constraint.write_confirm", "user.confirm_write"),
         auto_save=True,
         task_prefixes=(),
-        description="写操作必须再次确认等长期约束",
+        description="只能增加个人确认要求，不能降低系统审批规则",
+        allowed_scopes=(MemoryScope.SERVICE_PRIVATE.value,),
+        readable_services=(SERVICE_COPILOT,),
+        candidate_services=(SERVICE_COPILOT,),
+        default_candidate_scope=MemoryScope.SERVICE_PRIVATE.value,
+        scenes=("chat",),
     ),
 )
 
@@ -120,3 +189,7 @@ def canonical_memory_key(raw: str | None) -> str | None:
     if mapped:
         return mapped
     return None
+
+
+def known_service(service_id: str) -> bool:
+    return service_id in KNOWN_SERVICES

@@ -9,8 +9,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.ai.factory import get_chat_adapter
 from app.core.context import set_tenant_context
 from app.core.exceptions import AppError, from_security_error
-from app.core.iam import verify_tenant_access
+from app.core.iam import authority_client, jwt_verifier, snapshot_store, verify_tenant_access
+from app.core.config import settings
 from app.core.permissions import PermissionCode
+from app.memory.catalog import known_service
+from app.memory.policy import MemoryCaller
 from app.core.tenant import TENANT_HEADER, TenantContext
 from app.db.session import open_tenant_session
 from app.erp.client import get_erp_client
@@ -194,3 +197,89 @@ def get_workflow() -> MultiAgentWorkflow:
 
 
 WorkflowDep = Annotated[MultiAgentWorkflow, Depends(get_workflow)]
+
+_USER_AUTH_HEADER = "X-User-Authorization"
+
+
+def _logical_service_code(claims) -> str:
+    codes = claims.resources.get("service") or ()
+    if len(codes) != 1 or not known_service(str(codes[0])):
+        raise AppError("服务身份必须声明唯一的可验证服务编码", code=40373, status_code=403)
+    return str(codes[0])
+
+
+async def get_memory_dual_context(request: Request) -> MemoryCaller:
+    """同时校验 Service Token 与用户 Token。Service Token 不能代替用户授权。"""
+    service_token = _extract_bearer_token(request)
+    user_header = request.headers.get(_USER_AUTH_HEADER) or ""
+    if not user_header.startswith("Bearer "):
+        raise AppError("跨服务记忆必须同时提供用户身份", code=40100, status_code=401)
+    user_token = user_header.removeprefix("Bearer ").strip()
+    if not user_token:
+        raise AppError("跨服务记忆必须同时提供用户身份", code=40100, status_code=401)
+    tenant_id = _parse_tenant_id(request.headers.get(TENANT_HEADER))
+    try:
+        service_claims = jwt_verifier().verify_access(service_token)
+        user_claims = jwt_verifier().verify_access(user_token)
+    except TimeoutError as exc:
+        raise AppError("身份授权服务响应超时", code=50313, status_code=503) from exc
+    except SecurityError as exc:
+        raise from_security_error(exc) from exc
+    if service_claims.subject_type != "SERVICE":
+        raise AppError("内部记忆接口必须使用服务身份", code=40374, status_code=403)
+    if user_claims.subject_type != "USER":
+        raise AppError("内部记忆接口必须附带真实用户身份", code=40374, status_code=403)
+    if tenant_id not in service_claims.tenant_scope:
+        raise AppError("服务身份不能访问该租户", code=40370, status_code=403)
+    if settings.iam_jwt_audience not in service_claims.audience:
+        raise AppError("服务 Token Audience 不匹配", code=40371, status_code=403)
+    if settings.iam_authorize_url.strip() and settings.iam_internal_key.strip():
+        try:
+            authority_client().authorize(
+                access_token=service_token,
+                tenant_id=tenant_id,
+                audience=settings.iam_jwt_audience,
+                codes=[],
+            )
+        except SecurityError as exc:
+            raise from_security_error(exc) from exc
+    try:
+        user_context = snapshot_store().load(claims=user_claims, tenant_id=tenant_id)
+    except SecurityError as exc:
+        raise from_security_error(exc) from exc
+    if user_context.user_id <= 0 or user_context.tenant_id != tenant_id:
+        raise AppError("用户不属于该租户", code=40311, status_code=403)
+    set_tenant_context(tenant_id=user_context.tenant_id, user_id=user_context.user_id)
+    request.state.access_token = user_token
+    request.state.service_token = service_token
+    return MemoryCaller(
+        tenant_id=user_context.tenant_id,
+        user_id=user_context.user_id,
+        service_id=_logical_service_code(service_claims),
+        user_permissions=user_context.permission_codes,
+        service_scopes=frozenset(service_claims.scopes),
+        is_local=False,
+        subject_type="USER",
+    )
+
+
+MemoryDualContext = Annotated[MemoryCaller, Depends(get_memory_dual_context)]
+
+
+async def get_memory_dual_db(caller: MemoryDualContext) -> AsyncIterator[AsyncSession]:
+    session = open_tenant_session(caller.tenant_id)
+    try:
+        yield session
+    finally:
+        await session.close()
+
+
+MemoryDualDb = Annotated[AsyncSession, Depends(get_memory_dual_db)]
+
+
+async def get_tenant_memory_manage_context(context: CopilotContext) -> TenantContext:
+    AuthorizationService().require_all(context, (PermissionCode.MEMORY_TENANT_MANAGE,))
+    return context
+
+
+TenantMemoryManageContext = Annotated[TenantContext, Depends(get_tenant_memory_manage_context)]

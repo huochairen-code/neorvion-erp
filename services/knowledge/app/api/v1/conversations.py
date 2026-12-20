@@ -15,6 +15,7 @@ from app.schemas.rag import (
     ConversationListOut,
     ConversationOut,
     ConversationUpdateIn,
+    MemoryPreferenceIn,
     MessageOut,
 )
 from app.services.chat import ChatService
@@ -144,7 +145,11 @@ async def ask(
     context: Annotated[TenantContext, Depends(require_api_scope("chat"))],
     session: DbSession,
 ) -> StreamingResponse:
-    service = ChatService(session, context)
+    service = ChatService(
+        session,
+        context,
+        access_token=getattr(request.state, "access_token", None),
+    )
 
     async def event_stream():
         async for chunk in service.stream_answer(
@@ -168,3 +173,22 @@ async def ask(
             "X-Accel-Buffering": "no",
         },
     )
+
+
+@router.post("/memory-preferences", response_model=ApiResponse[dict], summary="保存通用回答偏好")
+async def save_memory_preference(
+    payload: MemoryPreferenceIn,
+    request: Request,
+    context: KnowledgeReadContext,
+    session: DbSession,
+) -> ApiResponse[dict]:
+    result = await ChatService(
+        session,
+        context,
+        access_token=getattr(request.state, "access_token", None),
+    ).save_preference(
+        memory_key=payload.memory_key,
+        content=payload.content,
+        request_id=payload.request_id,
+    )
+    return ok(result, "已提交待确认的回答偏好")

@@ -8,6 +8,8 @@ class PermissionCode(StrEnum):
     KNOWLEDGE_CREATE = "knowledge:create"
     KNOWLEDGE_UPDATE = "knowledge:update"
     KNOWLEDGE_DELETE = "knowledge:delete"
+    MEMORY_READ = "memory:read"
+    MEMORY_MANAGE = "memory:manage"
 
 
 HIGH_RISK_PERMISSION_CODES: frozenset[str] = frozenset({PermissionCode.KNOWLEDGE_DELETE})

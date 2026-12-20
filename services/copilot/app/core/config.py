@@ -39,6 +39,7 @@ class Settings(BaseSettings):
     iam_redis_read_timeout_seconds: float = 1.5
     iam_auth_timeout_seconds: float = 4.0
     iam_service_token_url: str = "http://127.0.0.1:8010/api/v1/service-tokens"
+    iam_authorize_url: str = "http://127.0.0.1:8010/api/v1/internal/authorize"
     iam_internal_key: str = ""
     insight_service_id: str = ""
     insight_service_secret: SecretStr = SecretStr("")

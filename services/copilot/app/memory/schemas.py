@@ -99,3 +99,6 @@ class MemoryContextItem(BaseModel):
     memory_type: str
     memory_key: str
     content: str
+    scope: str = "SERVICE_PRIVATE"
+    source_service: str = "copilot"
+    owner_service: str = "copilot"

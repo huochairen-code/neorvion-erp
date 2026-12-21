@@ -132,6 +132,10 @@ async def scheduler_loop() -> None:
                     job_ids = await EvalPlanService(session).dispatch_due()
                 for job_id in job_ids:
                     await schedule_eval(job_id)
+                if settings.scheduled_sync_enabled:
+                    await _maybe_scheduled_sync()
+                if settings.scheduled_security_scan_enabled:
+                    await _maybe_security_scan()
                 if settings.report_daily_enabled:
                     await _maybe_daily_report()
             except Exception:
@@ -139,6 +143,53 @@ async def scheduler_loop() -> None:
             finally:
                 await release_lock(lock_key("scheduler", "tick"), token)
         await asyncio.sleep(settings.scheduler_poll_seconds)
+
+
+async def _scheduled_tenant_ids() -> list[int]:
+    """优先用已同步过的租户；没有游标时再问 IAM。失败则跳过，不阻塞 Copilot。"""
+    async with SessionLocal() as session:
+        from app.models.data import SyncCursor
+
+        known = list((await session.scalars(select(SyncCursor.tenant_id).distinct())).all())
+    ids = sorted({int(item) for item in known if item})
+    if ids:
+        return ids
+    try:
+        from app.services.scope import ScopeService
+
+        tenants = await ScopeService().list_tenants()
+        return [item.id for item in tenants if item.status == "ACTIVE"]
+    except Exception:
+        logger.warning("scheduled tenant discovery failed", exc_info=True)
+        return []
+
+
+async def _maybe_scheduled_sync() -> None:
+    tenant_ids = await _scheduled_tenant_ids()
+    if not tenant_ids:
+        return
+    async with SessionLocal() as session:
+        service = DataSyncService(session)
+        jobs = []
+        for source in ("copilot", "knowledge", "erp"):
+            job = await service.enqueue_scheduled_sync(source_service=source, tenant_ids=tenant_ids)
+            if job is not None:
+                jobs.append(job.id)
+    for job_id in jobs:
+        await schedule_sync(job_id)
+
+
+async def _maybe_security_scan() -> None:
+    tenant_ids = await _scheduled_tenant_ids()
+    if not tenant_ids:
+        return
+    try:
+        async with SessionLocal() as session:
+            from app.services.security import SecurityService
+
+            await SecurityService(session).ingest_and_detect(tenant_ids)
+    except Exception:
+        logger.exception("scheduled security scan failed")
 
 
 async def _maybe_daily_report() -> None:

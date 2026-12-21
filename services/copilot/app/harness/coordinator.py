@@ -239,6 +239,8 @@ class AgentHarness:
             trace_id=request.request_id,
             source="EVALUATION_REPLAY",
             invoked_runtime=False,
+            stop_reason=str(fixture.get("stop_reason") or "") or None,
+            retry_attempts=_optional_int(fixture.get("retry_attempts")),
         )
         return request, result
 

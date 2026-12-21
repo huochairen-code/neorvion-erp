@@ -1,5 +1,16 @@
 # Neorvion ERP Copilot 路线图
 
+## V24：Harness 可观测性、评测与治理闭环（代码完成，真实环境未验收）
+
+- 统一关联字段：`trace_id`（通常=request_id）与 `run_id`（message_id）不必一一对应；Span 由现有 AgentRun/TaskRun/ModelCall/ToolRun 重建。
+- Copilot 导出补齐取消、分位数、output_tokens、Harness 终止原因；Platform 定时拉取 + 安全事件游标翻页。未引入 Kafka。
+- 历史 Run 转评测草稿（默认 NEEDS_REVIEW）；V24 确定性回归集覆盖已修复的最大订单误匹配等问题。LIVE/E2E 仍关闭。
+- 本地发布门禁：`python -m app.tasks.release_gate --catalog` / `--fail-demo`。
+- 学习文档：[学习指南](./v24-learning-guide.md)、[Harness 系列总结](./harness-architecture-guide.md)。
+- [ ] 真实模型 + Platform 定时同步联调
+- [ ] 浏览器：评测中心 from-run / 门禁 / Trace Span
+- [ ] 生产验收
+
 ## V23：Harness 执行控制与故障恢复（代码完成，真实环境未验收）
 
 - 在 V22 契约上落地真实执行限制：模型/工具/图步数/委派/重试次数硬限制，Run 截止约束单次超时。

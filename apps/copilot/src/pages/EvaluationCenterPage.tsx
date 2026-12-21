@@ -14,6 +14,9 @@ import {
   importV9EvaluationCases,
   importV14SkillCases,
   importV15IntentCases,
+  importV24RegressionCases,
+  createCaseFromRun,
+  runReleaseGate,
   listEvaluationDatasets,
   listEvaluationRuns,
   listEvaluationVersions,
@@ -36,8 +39,10 @@ function DatasetPanel() {
   const [open, setOpen] = useState(false);
   const [selectedDataset, setSelectedDataset] = useState<number>();
   const [caseOpen, setCaseOpen] = useState(false);
+  const [fromRunOpen, setFromRunOpen] = useState(false);
   const [form] = Form.useForm<{ name: string; description?: string }>();
   const [caseForm] = Form.useForm<{ external_key: string; case_type: string; user_input: string; status: 'READY' | 'NEEDS_REVIEW' | 'DISABLED' }>();
+  const [fromRunForm] = Form.useForm<{ agent_run_id: number; external_key?: string }>();
   const datasets = useQuery({
     queryKey: ['tenant', tenantId, 'agent-evaluation-datasets'],
     queryFn: ({ signal }) => listEvaluationDatasets(signal),
@@ -76,6 +81,22 @@ function DatasetPanel() {
     mutationFn: importV15IntentCases,
     onSuccess: () => void client.invalidateQueries({ queryKey: ['tenant', tenantId, 'agent-evaluation-dataset', selectedDataset] }),
   });
+  const importV24 = useMutation({
+    mutationFn: importV24RegressionCases,
+    onSuccess: () => void client.invalidateQueries({ queryKey: ['tenant', tenantId, 'agent-evaluation-dataset', selectedDataset] }),
+  });
+  const fromRun = useMutation({
+    mutationFn: (values: { agent_run_id: number | string; external_key?: string }) =>
+      createCaseFromRun(selectedDataset!, {
+        agent_run_id: Number(values.agent_run_id),
+        external_key: values.external_key,
+      }),
+    onSuccess: () => {
+      setFromRunOpen(false);
+      fromRunForm.resetFields();
+      void client.invalidateQueries({ queryKey: ['tenant', tenantId, 'agent-evaluation-dataset', selectedDataset] });
+    },
+  });
   const freeze = useMutation({
     mutationFn: freezeEvaluationDataset,
     onSuccess: () => void client.invalidateQueries({ queryKey: ['tenant', tenantId, 'agent-evaluation-datasets'] }),
@@ -103,6 +124,7 @@ function DatasetPanel() {
                 <Button size="small" loading={importV9.isPending} onClick={() => { setSelectedDataset(row.id); importV9.mutate(row.id); }}>导入 V9 100题</Button>
                 <Button size="small" loading={importV14.isPending} onClick={() => { setSelectedDataset(row.id); importV14.mutate(row.id); }}>导入 V14.3 Skill 120题</Button>
                 <Button size="small" loading={importV15.isPending} onClick={() => { setSelectedDataset(row.id); importV15.mutate(row.id); }}>导入 V15 Intent 125题</Button>
+                <Button size="small" loading={importV24.isPending} onClick={() => { setSelectedDataset(row.id); importV24.mutate(row.id); }}>导入 V24 回归用例</Button>
                 <Button size="small" loading={freeze.isPending} onClick={() => freeze.mutate(row.id)}>冻结新版本</Button>
               </Space>,
             },
@@ -122,13 +144,29 @@ function DatasetPanel() {
         </Form>
       </Modal>
       <Modal width={980} title="评测 Case" open={selectedDataset != null} onCancel={() => setSelectedDataset(undefined)} footer={null}>
-        <Button className="mb-3" type="primary" onClick={() => setCaseOpen(true)}>新增 Case</Button>
+        <Space className="mb-3">
+          <Button type="primary" onClick={() => setCaseOpen(true)}>新增 Case</Button>
+          <Button onClick={() => setFromRunOpen(true)}>从历史 Run 生成草稿</Button>
+        </Space>
         <Table rowKey="id" size="small" pagination={{ pageSize: 10 }} dataSource={detail.data?.cases ?? []} columns={[
           { title: 'Key', dataIndex: 'external_key' },
           { title: '分类', dataIndex: 'case_type' },
           { title: '问题', dataIndex: 'user_input', ellipsis: true },
           { title: '审核', dataIndex: 'status', render: (value) => <Tag>{value}</Tag> },
         ]} expandable={{ expandedRowRender: (row) => <pre className="max-h-64 overflow-auto text-xs">{JSON.stringify({ expected_behavior: row.expected_behavior, expected_tools: row.expected_tools, expected_arguments: row.expected_arguments, expected_evidence: row.expected_evidence, forbidden_actions: row.forbidden_actions }, null, 2)}</pre> }} />
+      </Modal>
+      <Modal
+        title="从历史 Run 生成评测草稿"
+        open={fromRunOpen}
+        onCancel={() => setFromRunOpen(false)}
+        onOk={() => fromRunForm.validateFields().then((values) => fromRun.mutate(values))}
+        confirmLoading={fromRun.isPending}
+      >
+        <Alert className="mb-3" type="info" showIcon message="生成结果默认为 NEEDS_REVIEW，不会复制 Token 或完整业务正文。" />
+        <Form form={fromRunForm} layout="vertical">
+          <Form.Item name="agent_run_id" label="本租户 AgentRun ID" rules={[{ required: true }]}><Input type="number" /></Form.Item>
+          <Form.Item name="external_key" label="稳定 Key（可选）"><Input /></Form.Item>
+        </Form>
       </Modal>
       <Modal title="新增结构化 Case" open={caseOpen} onCancel={() => setCaseOpen(false)} onOk={() => caseForm.validateFields().then((values) => createCase.mutate(values))} confirmLoading={createCase.isPending}>
         <Form form={caseForm} layout="vertical" initialValues={{ status: 'NEEDS_REVIEW' }}>
@@ -283,6 +321,7 @@ function ComparisonPanel() {
   const [baseline, setBaseline] = useState<number>();
   const [candidate, setCandidate] = useState<number>();
   const compare = useMutation({ mutationFn: () => createEvaluationComparison(baseline!, candidate!) });
+  const gate = useMutation({ mutationFn: () => runReleaseGate({ baseline_run_id: baseline, candidate_run_id: candidate! }) });
   const options = (runs.data?.items ?? []).map((run) => ({ label: `#${run.id} ${run.mode} ${run.status}`, value: run.id }));
   const result = compare.data as { comparable?: boolean; incomparable_reason?: string; report?: Record<string, unknown> } | undefined;
   return <Card title="Baseline / Candidate 回归对比">
@@ -290,7 +329,9 @@ function ComparisonPanel() {
       <Select className="w-56" placeholder="Baseline Run" options={options} onChange={setBaseline} />
       <Select className="w-56" placeholder="Candidate Run" options={options} onChange={setCandidate} />
       <Button type="primary" disabled={!baseline || !candidate || baseline === candidate} loading={compare.isPending} onClick={() => compare.mutate()}>生成配对报告</Button>
+      <Button disabled={!candidate} loading={gate.isPending} onClick={() => gate.mutate()}>发布门禁</Button>
     </Space>
+    {gate.data ? <Alert className="mt-3" type={(gate.data as { status?: string }).status === 'PASS' ? 'success' : (gate.data as { status?: string }).status === 'FAIL' ? 'error' : 'warning'} showIcon message={`门禁 ${(gate.data as { status?: string }).status}`} description={(gate.data as { reason?: string }).reason} /> : null}
     {result ? <div className="mt-4">
       {result.comparable ? <Alert type="success" showIcon message="冻结版本与环境严格可比" /> : <Alert type="warning" showIcon message="非严格可比" description={result.incomparable_reason} />}
       <pre className="mt-3 max-h-[480px] overflow-auto rounded-xl bg-slate-950 p-3 text-xs text-slate-100">{JSON.stringify(result.report, null, 2)}</pre>
@@ -303,7 +344,7 @@ function TracePanel() {
   const [input, setInput] = useState('');
   const [runId, setRunId] = useState<number>();
   const trace = useQuery({ queryKey: ['tenant', tenantId, 'agent-trace', runId], queryFn: ({ signal }) => getAgentTrace(runId!, signal), enabled: runId != null });
-  const data = trace.data as { agent_run?: Record<string, unknown>; tasks?: Array<Record<string, unknown>>; model_calls?: Array<Record<string, unknown>>; tool_runs?: Array<Record<string, unknown>>; evidences?: Array<Record<string, unknown>> } | undefined;
+  const data = trace.data as { agent_run?: Record<string, unknown>; correlation?: Record<string, unknown>; spans?: Array<Record<string, unknown>>; tasks?: Array<Record<string, unknown>>; model_calls?: Array<Record<string, unknown>>; tool_runs?: Array<Record<string, unknown>>; evidences?: Array<Record<string, unknown>> } | undefined;
   const tree = data ? [{ title: `AgentRun #${String(data.agent_run?.id ?? '')}`, key: 'run', children: (data.tasks ?? []).map((task, index) => ({ title: `${String(task.agent_name)} · ${String(task.status)}`, key: `task-${index}`, children: [
     ...(data.model_calls ?? []).filter((item) => item.agent_task_id === task.task_id).map((item, callIndex) => ({ title: `ModelCall ${String(item.status)} · ${String(item.duration_ms ?? '-')} ms`, key: `model-${index}-${callIndex}` })),
     ...(data.tool_runs ?? []).filter((item) => item.agent_task_id === task.task_id).map((item, toolIndex) => ({ title: `Tool ${String(item.tool_name)} · ${String(item.status)}`, key: `tool-${index}-${toolIndex}` })),
@@ -311,7 +352,9 @@ function TracePanel() {
   ] })) }] : [];
   return <Card title="Agent Trace Viewer">
     <Space><Input value={input} onChange={(event) => setInput(event.target.value)} placeholder="AgentRun ID" /><Button type="primary" onClick={() => setRunId(Number(input))} disabled={!Number(input)}>加载 Trace</Button></Space>
+    {data?.correlation ? <pre className="mt-3 max-h-32 overflow-auto rounded bg-slate-50 p-2 text-xs">{JSON.stringify(data.correlation, null, 2)}</pre> : null}
     {tree.length ? <Tree className="mt-4" defaultExpandAll treeData={tree} /> : <Empty className="mt-8" description="输入可访问的 AgentRun ID" />}
+    {data?.spans?.length ? <pre className="mt-3 max-h-64 overflow-auto rounded-xl bg-slate-950 p-3 text-xs text-slate-100">{JSON.stringify(data.spans, null, 2)}</pre> : null}
   </Card>;
 }
 

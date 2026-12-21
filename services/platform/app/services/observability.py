@@ -216,7 +216,11 @@ class ObservabilityService:
             "token_usage": sum(tokens) if tokens else None,
             "estimated_cost": sum(costs) if costs else None,
             "cost_basis": "源服务 model_calls.estimated_cost 估算，不是账单。",
-            "note": "统计样本为 Platform 已重建的 Trace，时间范围为最近窗口。",
+            "harness_budget_exhausted": sum(
+                1 for row in rows if (row.error_type or "") == "BUDGET_EXCEEDED" or (row.status or "") == "BUDGET_EXCEEDED"
+            ),
+            "cancelled_count": sum(1 for row in rows if row.status in {"CANCELLED"}),
+            "note": "统计样本为 Platform 已重建的 Trace，时间范围为最近窗口。运行成功不等于业务正确。P95 在样本不足时可能来自源指标而非本页。",
         }
 
     async def _related_events(self, tenant_ids: list[int], trace_id: str) -> tuple[list[dict[str, Any]], int]:
@@ -261,6 +265,7 @@ class ObservabilityService:
         cost = _sum_float(events, "estimated_cost")
         status = str(payload.get("status") or root.status or "UNKNOWN")
         error = payload.get("error_code") or payload.get("error_message")
+        error_type = str(payload.get("stop_reason") or payload.get("failure_class") or payload.get("error_code") or "") or None
         stmt = insert(PlatformTrace).values(
             tenant_id=tenant_id,
             source_service=source,
@@ -271,7 +276,7 @@ class ObservabilityService:
             task_id=str(payload.get("business_task_id") or "") or None,
             operation_name=root.operation_name or root.event_type,
             status=status,
-            error_type=str(payload.get("error_code") or "") or None,
+            error_type=error_type,
             error_message=str(error)[:300] if error else None,
             started_at=root.occurred_at,
             ended_at=ended,
@@ -284,6 +289,10 @@ class ObservabilityService:
                 {
                     "graph_type": payload.get("graph_type"),
                     "route_reason": payload.get("route_reason"),
+                    "execution_source": payload.get("execution_source"),
+                    "stop_reason": payload.get("stop_reason"),
+                    "failure_class": payload.get("failure_class"),
+                    "attempt_id": payload.get("attempt_id") or payload.get("execution_attempt"),
                     "event_count": len(events),
                 }
             ),

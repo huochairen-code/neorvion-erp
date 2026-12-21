@@ -35,12 +35,16 @@ def test_copilot_metrics_mark_cost_basis() -> None:
         {
             "agent_run_count": 10,
             "agent_success_rate": 0.8,
+            "output_tokens": 30,
+            "harness_loop_detected": 2,
             "estimated_cost": 1.2,
             "currency": "USD",
             "cost_basis": "copilot_model_calls.estimated_cost",
         },
     )}
     assert specs["copilot.agent_run_count"]["value"] == 10
+    assert specs["copilot.output_tokens"]["value"] == 30
+    assert specs["copilot.harness_loop_detected"]["value"] == 2
     assert "estimated_cost" in str(specs["copilot.estimated_cost"]["payload"])
 
 
@@ -48,6 +52,12 @@ def test_judge_type_distinguishes_human_llm_and_deterministic() -> None:
     assert _judge_type({"human_override": True}) == "HUMAN"
     assert _judge_type({"judge_model": "gpt"}) == "LLM_JUDGE"
     assert _judge_type({}) == "DETERMINISTIC"
+
+
+def test_missing_percentile_is_unavailable() -> None:
+    specs = {item["key"]: item for item in _metric_specs("copilot", {"agent_run_count": 1})}
+    assert specs["copilot.agent_p99_duration_ms"]["availability"] == "UNAVAILABLE"
+    assert specs["copilot.output_tokens"]["value"] is None
 
 
 def test_lock_key_format() -> None:

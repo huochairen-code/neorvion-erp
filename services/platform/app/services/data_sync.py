@@ -100,6 +100,39 @@ class DataSyncService:
         await self.session.refresh(job)
         return job
 
+    async def enqueue_scheduled_sync(self, *, source_service: str, tenant_ids: list[int]) -> SyncJob | None:
+        """定时采集。Copilot 执行不依赖这次同步。已有同小时任务则跳过。"""
+        if not tenant_ids or source_service not in SOURCE_CLIENTS:
+            return None
+        hour_key = datetime.now(UTC).strftime("%Y%m%d%H")
+        idempotency_key = f"scheduled:{source_service}:{hour_key}"
+        existing = await self.session.scalar(
+            select(SyncJob).where(SyncJob.idempotency_key == idempotency_key)
+        )
+        if existing is not None:
+            return existing
+        running = await self.session.scalar(
+            select(SyncJob.id).where(
+                SyncJob.source_service == source_service,
+                SyncJob.trigger == "SCHEDULED",
+                SyncJob.status.in_({"QUEUED", "RUNNING"}),
+            )
+        )
+        if running is not None:
+            return None
+        job = SyncJob(
+            source_service=source_service,
+            trigger="SCHEDULED",
+            status="QUEUED",
+            actor_user_id=0,
+            tenant_ids=tenant_ids,
+            idempotency_key=idempotency_key,
+        )
+        self.session.add(job)
+        await self.session.commit()
+        await self.session.refresh(job)
+        return job
+
     async def retry_job(self, principal: PlatformPrincipal, job_id: int) -> SyncJob:
         old = await self.get_job(job_id)
         if old.status not in {"FAILED", "PARTIAL"}:
@@ -472,10 +505,20 @@ def _metric_specs(source: str, payload: dict[str, Any]) -> list[dict[str, Any]]:
             _num("copilot.agent_run_count", payload.get("agent_run_count"), "count"),
             _num("copilot.agent_success_rate", payload.get("agent_success_rate"), "ratio"),
             _num("copilot.agent_failure_rate", payload.get("agent_failure_rate"), "ratio"),
+            _num("copilot.agent_cancelled_count", payload.get("agent_cancelled_count"), "count"),
             _num("copilot.agent_avg_duration_ms", payload.get("agent_avg_duration_ms"), "ms"),
+            _num("copilot.agent_p50_duration_ms", payload.get("agent_p50_duration_ms"), "ms"),
+            _num("copilot.agent_p95_duration_ms", payload.get("agent_p95_duration_ms"), "ms"),
+            _num("copilot.agent_p99_duration_ms", payload.get("agent_p99_duration_ms"), "ms"),
             _num("copilot.tool_run_count", payload.get("tool_run_count"), "count"),
             _num("copilot.model_call_count", payload.get("model_call_count"), "count"),
             _num("copilot.input_tokens", payload.get("input_tokens"), "token"),
+            _num("copilot.output_tokens", payload.get("output_tokens"), "token"),
+            _num("copilot.harness_budget_exhausted", payload.get("harness_budget_exhausted"), "count"),
+            _num("copilot.harness_loop_detected", payload.get("harness_loop_detected"), "count"),
+            _num("copilot.harness_run_timeout", payload.get("harness_run_timeout"), "count"),
+            _num("copilot.harness_tool_timeout", payload.get("harness_tool_timeout"), "count"),
+            _num("copilot.tool_policy_denied", payload.get("tool_policy_denied"), "count"),
             _money(
                 "copilot.estimated_cost",
                 payload.get("estimated_cost"),

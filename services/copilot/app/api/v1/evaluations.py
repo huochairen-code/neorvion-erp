@@ -4,6 +4,7 @@ from app.api.deps import DbSession, EvaluationManageContext, EvaluationReadConte
 from app.schemas.common import ApiResponse, ok
 from app.schemas.evaluation import (
     EvaluationCaseCreate,
+    EvaluationCaseFromRunCreate,
     EvaluationCaseImport,
     EvaluationCaseOut,
     EvaluationCasePatch,
@@ -16,6 +17,7 @@ from app.schemas.evaluation import (
     EvaluationDatasetPatch,
     EvaluationDatasetVersionOut,
     EvaluationHumanReview,
+    EvaluationReleaseGateCreate,
     EvaluationRunCreate,
     EvaluationRunDetailOut,
     EvaluationRunOut,
@@ -111,6 +113,28 @@ async def import_v15_intent_cases(
     dataset_id: int, context: EvaluationManageContext, db: DbSession
 ):
     return ok(await _service(db, context).import_v15_intent_catalog(dataset_id))
+
+
+@router.post(
+    "/datasets/{dataset_id}/cases/import-v24-regression", response_model=ApiResponse[dict]
+)
+async def import_v24_regression_cases(
+    dataset_id: int, context: EvaluationManageContext, db: DbSession
+):
+    return ok(await _service(db, context).import_v24_regression_catalog(dataset_id))
+
+
+@router.post(
+    "/datasets/{dataset_id}/cases/from-run", response_model=ApiResponse[EvaluationCaseOut]
+)
+async def create_case_from_run(
+    dataset_id: int,
+    payload: EvaluationCaseFromRunCreate,
+    context: EvaluationManageContext,
+    db: DbSession,
+):
+    """历史 Run 转评测草稿。默认 NEEDS_REVIEW，不能绕过 ToolPolicy。"""
+    return ok(await _service(db, context).add_case_from_agent_run(dataset_id, payload))
 
 
 @router.patch("/cases/{case_id}", response_model=ApiResponse[EvaluationCaseOut])
@@ -228,3 +252,11 @@ async def create_comparison(
 @router.get("/comparisons/{comparison_id}", response_model=ApiResponse[EvaluationComparisonOut])
 async def get_comparison(comparison_id: int, context: EvaluationReadContext, db: DbSession):
     return ok(await _service(db, context).comparison(comparison_id))
+
+
+@router.post("/release-gate", response_model=ApiResponse[dict])
+async def release_gate(
+    payload: EvaluationReleaseGateCreate, context: EvaluationReadContext, db: DbSession
+):
+    """本地回归门禁。LIVE/E2E 返回 BLOCKED，缺少样本不得 PASS。"""
+    return ok(await _service(db, context).release_gate(payload))

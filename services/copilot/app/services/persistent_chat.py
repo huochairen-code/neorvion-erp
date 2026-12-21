@@ -336,6 +336,44 @@ class PersistentChatService:
         )
         await self.session.commit()
         runtime.agent_run_id = agent_run.id
+        from app.harness.observability import make_span
+
+        await self.repo.record_observability_span(
+            agent_run.id,
+            make_span(
+                operation_name="request.receive",
+                span_id=f"request:{turn.request_id}",
+                parent_span_id=f"agent:{agent_run.id}",
+                trace_id=turn.request_id,
+                started_at=agent_run.started_at,
+                ended_at=agent_run.started_at,
+                duration_ms=0,
+                status="SUCCEEDED",
+                input_summary="已通过身份校验并创建 AgentRun",
+                output_summary=str(getattr(runtime, "execution_source", None) or "CHAT"),
+            ),
+        )
+        intent = getattr(runtime.context, "intent_resolution", None) or getattr(
+            runtime, "intent_resolution", None
+        )
+        if intent is not None:
+            decision = getattr(intent, "decision", None) or getattr(intent, "public_status", None)
+            await self.repo.record_observability_span(
+                agent_run.id,
+                make_span(
+                    operation_name="intent.resolve",
+                    span_id=f"intent:{agent_run.id}",
+                    parent_span_id=f"agent:{agent_run.id}",
+                    trace_id=turn.request_id,
+                    started_at=agent_run.started_at,
+                    ended_at=agent_run.started_at,
+                    duration_ms=0,
+                    status="SUCCEEDED",
+                    input_summary="意图识别",
+                    output_summary=str(decision or "applied"),
+                ),
+            )
+        await self.session.commit()
         yield {"event": "run_start", "data": self._ids(turn)}
         for preflight in runtime.preflight_events:
             async for output in self._record_event(preflight, turn, runtime, agent_run.id, skill_session):

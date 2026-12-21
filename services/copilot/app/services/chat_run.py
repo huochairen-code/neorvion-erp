@@ -74,6 +74,8 @@ class ChatLiveRun:
     phase: str = "preparing"
     business_task_id: int | None = None
     parent_run_id: int | None = None
+    agent_run_id: int | None = None
+    execution_source: str = "CHAT"
 
     async def cancel_requested(self) -> bool:
         return self.cancel.is_set()
@@ -90,7 +92,12 @@ class ChatLiveRun:
             request_id=self.request_id,
             task_id=self.business_task_id,
             parent_run_id=self.parent_run_id,
+            agent_run_id=self.agent_run_id,
             event_id=self.seq,
+            tenant_id=self.tenant_id,
+            actor_id=self.user_id,
+            attempt_id=self.execution_generation,
+            execution_source=self.execution_source,
         )
         payload["event_id"] = self.seq
         payload["sequence"] = self.seq
@@ -826,6 +833,9 @@ async def _execute(
             live.heartbeat_task.cancel()
         live.heartbeat_task = asyncio.create_task(owned_heartbeat(), name=f"chat-heartbeat-{live.message_id}")
         async for event in service.events(turn, runtime, cancel_requested, _active_skill(skill_session)):
+            if runtime.agent_run_id:
+                live.agent_run_id = int(runtime.agent_run_id)
+            live.execution_source = str(getattr(runtime, "execution_source", None) or live.execution_source)
             name = str(event.get("event") or "message")
             data = event.get("data") if isinstance(event.get("data"), dict) else {}
             seq = live.publish(name, data)

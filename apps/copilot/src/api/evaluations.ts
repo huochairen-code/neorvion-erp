@@ -125,6 +125,17 @@ export const importV14SkillCases = (datasetId: number) =>
 export const importV15IntentCases = (datasetId: number) =>
   unwrap(api.post(`/api/v1/evaluations/datasets/${datasetId}/cases/import-v15-intents`));
 
+export const importV24RegressionCases = (datasetId: number) =>
+  unwrap(api.post(`/api/v1/evaluations/datasets/${datasetId}/cases/import-v24-regression`));
+
+export const createCaseFromRun = (
+  datasetId: number,
+  payload: { agent_run_id: number; external_key?: string; mark_ready?: boolean },
+) => unwrap(api.post(`/api/v1/evaluations/datasets/${datasetId}/cases/from-run`, payload));
+
+export const runReleaseGate = (payload: { baseline_run_id?: number; candidate_run_id: number }) =>
+  unwrap(api.post('/api/v1/evaluations/release-gate', payload));
+
 export const freezeEvaluationDataset = (id: number) =>
   unwrap(api.post(`/api/v1/evaluations/datasets/${id}/freeze`));
 

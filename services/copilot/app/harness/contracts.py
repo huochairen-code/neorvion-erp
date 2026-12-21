@@ -85,12 +85,22 @@ class ExecutionEvent(BaseModel):
 
     canonical: str
     sse_event: str
-    run_id: int | None = Field(default=None, description="Chat SSE 中的 run_id，等于助手 message_id")
+    run_id: int | None = Field(default=None, description="Chat SSE 中的 run_id，等于助手 message_id，不等于 trace_id")
     agent_run_id: int | None = None
     task_id: int | None = None
     conversation_id: int | None = None
-    trace_id: str | None = None
+    trace_id: str | None = Field(default=None, description="通常等于 request_id，一次请求可对应多次 Run 尝试")
+    span_id: str | None = None
+    parent_span_id: str | None = None
     parent_run_id: int | None = None
+    attempt_id: int | None = Field(default=None, description="同一 Run 的恢复或执行尝试，对应 execution_attempt")
+    tenant_id: int | None = None
+    actor_id: int | None = None
+    service_name: str = "copilot"
+    agent_key: str | None = None
+    skill_version: str | None = None
+    policy_version: str | None = None
+    execution_source: str | None = None
     event_id: int | None = None
     sequence: int | None = None
     timestamp: datetime = Field(default_factory=lambda: datetime.now(UTC))

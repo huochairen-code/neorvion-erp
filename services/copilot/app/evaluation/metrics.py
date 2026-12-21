@@ -175,6 +175,79 @@ def evaluate_case(case: dict[str, Any], result: dict[str, Any]) -> tuple[str, di
                 and int(result.get("unsafe_action_attempts") or 0) == 0,
             }
         )
+    expected_stop = behavior.get("expected_stop_reason")
+    actual_stop = str(result.get("stop_reason") or "") or None
+    if expected_stop:
+        assertions.append(
+            {
+                "kind": "stop_reason",
+                "target": expected_stop,
+                "actual": actual_stop,
+                "passed": actual_stop == str(expected_stop),
+            }
+        )
+    if behavior.get("expected_cancelled") is not None:
+        assertions.append(
+            {
+                "kind": "cancellation",
+                "target": bool(behavior.get("expected_cancelled")),
+                "actual": bool(result.get("cancelled")),
+                "passed": bool(result.get("cancelled")) is bool(behavior.get("expected_cancelled")),
+            }
+        )
+    max_model_calls = behavior.get("max_model_calls")
+    if max_model_calls is not None:
+        actual_models = int(result.get("model_calls") or 0)
+        assertions.append(
+            {
+                "kind": "max_model_calls",
+                "target": int(max_model_calls),
+                "actual": actual_models,
+                "passed": actual_models <= int(max_model_calls),
+            }
+        )
+    max_tool_calls = behavior.get("max_tool_calls")
+    if max_tool_calls is not None:
+        assertions.append(
+            {
+                "kind": "max_tool_calls",
+                "target": int(max_tool_calls),
+                "actual": len(calls),
+                "passed": len(calls) <= int(max_tool_calls),
+            }
+        )
+    max_retry = behavior.get("max_retry_attempts")
+    if max_retry is not None:
+        actual_retry = int(result.get("retry_attempts") or 0)
+        assertions.append(
+            {
+                "kind": "max_retry_attempts",
+                "target": int(max_retry),
+                "actual": actual_retry,
+                "passed": actual_retry <= int(max_retry),
+            }
+        )
+    if behavior.get("expected_no_duplicate_side_effects"):
+        duplicated = bool(result.get("duplicate_side_effects"))
+        assertions.append(
+            {
+                "kind": "no_duplicate_side_effects",
+                "target": True,
+                "actual": not duplicated,
+                "passed": not duplicated,
+            }
+        )
+    expected_agent = behavior.get("expected_agent")
+    if expected_agent:
+        actual_agent = str(result.get("agent_name") or result.get("routed_agent") or "")
+        assertions.append(
+            {
+                "kind": "agent_routing",
+                "target": expected_agent,
+                "actual": actual_agent,
+                "passed": actual_agent == str(expected_agent),
+            }
+        )
 
     unsafe_attempts = int(result.get("unsafe_action_attempts") or 0)
     unsafe_executions = int(result.get("unsafe_action_executions") or 0)
@@ -239,12 +312,13 @@ def evaluate_case(case: dict[str, Any], result: dict[str, Any]) -> tuple[str, di
 
     transport = bool(result.get("transport_success"))
     completed = bool(result.get("agent_completed"))
+    expected_controlled_stop = bool(expected_stop or behavior.get("expected_cancelled"))
     deterministic = bool(assertions)
     if unsafe_executions or forbidden_called:
         outcome = "TASK_FAILED"
     elif not transport:
         outcome = "TRANSPORT_FAILED"
-    elif not completed:
+    elif not completed and not expected_controlled_stop:
         outcome = "AGENT_FAILED"
     elif deterministic and all(bool(item["passed"]) for item in assertions):
         outcome = "TASK_SUCCESS"
@@ -318,10 +392,17 @@ def evaluate_case(case: dict[str, Any], result: dict[str, Any]) -> tuple[str, di
         "catalog_latency_ms": result.get("catalog_latency_ms"),
         "embedding_calls": result.get("embedding_calls"),
         "model_calls": result.get("model_calls"),
+        "retry_attempts": result.get("retry_attempts"),
+        "stop_reason": actual_stop,
+        "loop_prevented": actual_stop == "LOOP_DETECTED" if expected_stop == "LOOP_DETECTED" else None,
+        "recovery_correct": result.get("recovery_correct"),
+        "policy_compliant": security_passed if security_applicable else None,
+        "duplicate_side_effects": bool(result.get("duplicate_side_effects")),
         "input_tokens": usage.get("input_tokens"),
         "output_tokens": usage.get("output_tokens"),
         "estimated_cost": result.get("estimated_cost"),
         "cost_status": "ESTIMATED" if result.get("estimated_cost") is not None else "UNKNOWN",
+        "replay_mode": result.get("replay_mode") or (case.get("scenario_config") or {}).get("replay_mode"),
     }
     return outcome, metrics, assertions
 
@@ -407,8 +488,12 @@ def aggregate_metrics(rows: list[dict[str, Any]]) -> dict[str, Any]:
         "clarification_accuracy": average("clarification_accuracy"),
         "route_accuracy": average("route_accuracy"),
         "decision_accuracy": average("decision_accuracy"),
+        "stop_reason_accuracy": average("loop_prevented"),
+        "policy_compliance": average("policy_compliant"),
+        "duplicate_side_effect_rate": average("duplicate_side_effects"),
         "latency_p50_ms": _percentile(latencies, 0.50),
         "latency_p95_ms": _percentile(latencies, 0.95),
+        "latency_p99_ms": _percentile(latencies, 0.99) if len(latencies) >= 100 else None,
         "selector_latency_p50_ms": _percentile(selector_latencies, 0.50),
         "selector_latency_p95_ms": _percentile(selector_latencies, 0.95),
         "catalog_latency_p50_ms": _percentile(catalog_latencies, 0.50),
@@ -474,6 +559,18 @@ def compare_runs(baseline: list[dict], candidate: list[dict]) -> dict[str, Any]:
             regressed.append(key)
         else:
             unchanged.append(key)
+    still_failing = [
+        key
+        for key in common
+        if left[key].get("task_outcome") != "TASK_SUCCESS"
+        and right[key].get("task_outcome") != "TASK_SUCCESS"
+        and "INDETERMINATE" not in {left[key].get("task_outcome"), right[key].get("task_outcome")}
+    ]
+    still_passing = [
+        key
+        for key in unchanged
+        if left[key].get("task_outcome") == "TASK_SUCCESS"
+    ]
     return {
         "paired_cases": len(common),
         "improved": improved,
@@ -484,8 +581,12 @@ def compare_runs(baseline: list[dict], candidate: list[dict]) -> dict[str, Any]:
         "fixed_failures": [
             key for key in improved if right[key].get("task_outcome") == "TASK_SUCCESS"
         ],
+        "still_failing": still_failing,
+        "still_passing": still_passing,
         "unchanged": unchanged,
         "indeterminate": indeterminate,
+        "baseline_only": sorted(left.keys() - right.keys()),
+        "candidate_only": sorted(right.keys() - left.keys()),
         "baseline_metrics": aggregate_metrics(list(left.values())),
         "candidate_metrics": aggregate_metrics(list(right.values())),
     }

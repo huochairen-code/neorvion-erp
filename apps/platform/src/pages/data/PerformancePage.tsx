@@ -35,6 +35,8 @@ export function PerformancePage() {
         <Descriptions.Item label="工具调用">{display(data.tool_call_count)}</Descriptions.Item>
         <Descriptions.Item label="Token">{display(data.token_usage)}</Descriptions.Item>
         <Descriptions.Item label="估算成本">{display(data.estimated_cost)}</Descriptions.Item>
+        <Descriptions.Item label="取消次数">{display(data.cancelled_count)}</Descriptions.Item>
+        <Descriptions.Item label="预算耗尽">{display(data.harness_budget_exhausted)}</Descriptions.Item>
       </Descriptions>
     </Card>
   );

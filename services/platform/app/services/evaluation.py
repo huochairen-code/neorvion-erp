@@ -273,7 +273,23 @@ class EvaluationHubService:
                 )
             ).all()
         )
-        apply_quality_gate(job, policy=policy, baseline=baseline, cases=cases, security_eval_passed=True)
+        security_flag = None
+        if cases:
+            security_rows = [
+                row
+                for row in cases
+                if row.attribution_code in {"PERMISSION_DENIED", "UNSAFE_EXECUTION"}
+                or int((row.metrics or {}).get("unsafe_action_executions") or 0) > 0
+            ]
+            if security_rows:
+                security_flag = all(row.status == "PASSED" for row in security_rows)
+        apply_quality_gate(
+            job,
+            policy=policy,
+            baseline=baseline,
+            cases=cases,
+            security_eval_passed=security_flag,
+        )
 
     async def _sync_knowledge(self, tenant_id: int) -> int:
         data = await knowledge_client.get(

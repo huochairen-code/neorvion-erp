@@ -73,19 +73,51 @@ async def agent_trace(run_id: int, context: CopilotContext, db: DbSession):
     def safe(row, fields: tuple[str, ...]) -> dict:
         return {field: getattr(row, field) for field in fields}
 
+    from app.harness.observability import (
+        classify_failure,
+        reconstruct_spans,
+        safe_usage_view,
+    )
+
+    usage = run.usage if isinstance(run.usage, dict) else {}
     return ok(
         {
+            "correlation": {
+                "trace_id": run.request_id,
+                "run_id": run.message_id,
+                "agent_run_id": run.id,
+                "conversation_id": run.conversation_id,
+                "task_id": run.business_task_id,
+                "attempt_id": run.execution_attempt,
+                "tenant_id": run.tenant_id,
+                "actor_id": run.user_id,
+                "service_name": "copilot",
+                "execution_source": usage.get("execution_source"),
+            },
+            "failure_class": classify_failure(
+                status=run.status,
+                error_code=run.error_code,
+                stop_reason=usage.get("stop_reason"),
+            ),
+            "usage": safe_usage_view(usage),
+            "spans": reconstruct_spans(
+                agent_run=run, tasks=tasks, model_calls=calls, tool_runs=tools
+            ),
             "agent_run": safe(
                 run,
                 (
                     "id",
                     "request_id",
+                    "message_id",
+                    "conversation_id",
+                    "business_task_id",
                     "graph_type",
                     "status",
                     "started_at",
                     "completed_at",
                     "total_duration_ms",
                     "error_code",
+                    "execution_attempt",
                 ),
             ),
             "tasks": [

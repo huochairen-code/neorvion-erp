@@ -34,7 +34,7 @@ export function DataOverviewPage() {
   return (
     <Card title="数据概览">
       {rows.length === 0 ? (
-        <Empty description="还没有同步数据。请到数据源页执行同步。" />
+        <Empty description="还没有同步数据。可手工同步，或等待 Platform 调度器按小时拉取 Copilot/Knowledge/ERP。" />
       ) : (
         <Table
           rowKey="key"

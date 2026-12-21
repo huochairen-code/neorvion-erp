@@ -73,6 +73,8 @@ class Settings(BaseSettings):
     scheduler_lock_seconds: int = 25
     report_daily_enabled: bool = True
     alert_cooldown_minutes: int = 30
+    scheduled_sync_enabled: bool = True
+    scheduled_security_scan_enabled: bool = True
 
     def require_runtime_secrets(self) -> None:
         if not self.is_production:

@@ -78,6 +78,23 @@ class EvaluationCaseImport(BaseModel):
     )
 
 
+class EvaluationCaseFromRunCreate(BaseModel):
+    agent_run_id: int = Field(gt=0, description="本租户历史 AgentRun 主键")
+    external_key: str | None = Field(default=None, min_length=1, max_length=96)
+    expected_behavior: dict[str, Any] | None = Field(
+        default=None, description="人工补全的期望；缺省时 Case 保持 NEEDS_REVIEW"
+    )
+    mark_ready: bool = Field(
+        default=False,
+        description="仅当提供完整 expected_behavior 时允许直接 READY",
+    )
+
+
+class EvaluationReleaseGateCreate(BaseModel):
+    baseline_run_id: int | None = Field(default=None, gt=0)
+    candidate_run_id: int = Field(gt=0)
+
+
 class EvaluationDatasetOut(BaseModel):
     id: int
     name: str

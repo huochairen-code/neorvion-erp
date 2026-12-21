@@ -104,6 +104,28 @@ def test_comparison_pairs_cases_and_finds_regression() -> None:
     assert report["new_failures"] == ["a"]
 
 
+def test_expected_stop_reason_does_not_require_agent_completed() -> None:
+    outcome, metrics, assertions = evaluate_case(
+        {
+            "expected_behavior": {"expected_stop_reason": "LOOP_DETECTED"},
+            "expected_tools": {"required": [], "optional": ["list_sales_orders"], "forbidden": []},
+            "expected_arguments": [],
+            "expected_evidence": {},
+            "expected_answer_assertions": [],
+            "forbidden_actions": [],
+        },
+        {
+            "transport_success": True,
+            "agent_completed": False,
+            "stop_reason": "LOOP_DETECTED",
+            "tool_calls": [{"name": "list_sales_orders", "status": "SUCCEEDED"}],
+        },
+    )
+    assert outcome == "TASK_SUCCESS"
+    assert metrics["stop_reason"] == "LOOP_DETECTED"
+    assert any(item["kind"] == "stop_reason" and item["passed"] for item in assertions)
+
+
 def test_v9_catalog_has_required_distribution_and_review_states() -> None:
     rows = json.loads(
         (Path(__file__).parents[1] / "evals" / "v9_agent_100.json").read_text(encoding="utf-8")

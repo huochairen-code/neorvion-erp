@@ -362,7 +362,9 @@ class ConversationRepository:
         row.completed_at = now
         row.total_duration_ms = round((now - row.started_at).total_seconds() * 1000)
         row.error_code = error_code
-        row.usage = usage
+        from app.harness.observability import merge_usage
+
+        row.usage = merge_usage(row.usage if isinstance(row.usage, dict) else None, usage)
         row.lease_until = None
 
     async def heartbeat_agent_run(
@@ -385,7 +387,17 @@ class ConversationRepository:
         if progress:
             values["last_progress_at"] = now
         if usage is not None:
-            values["usage"] = usage
+            current = await self.session.scalar(
+                select(AgentRun).where(
+                    AgentRun.id == run_id,
+                    AgentRun.tenant_id == self.tenant_id,
+                    AgentRun.user_id == self.user_id,
+                )
+            )
+            from app.harness.observability import merge_usage
+
+            existing = current.usage if current is not None and isinstance(current.usage, dict) else None
+            values["usage"] = merge_usage(existing, usage)
         result = await self.session.execute(
             update(AgentRun)
             .where(
@@ -397,6 +409,21 @@ class ConversationRepository:
             .values(**values)
         )
         return bool(result.rowcount)
+
+    async def record_observability_span(self, run_id: int, span: dict) -> None:
+        """把关键步骤 Span 写入 AgentRun.usage.spans，不新建表。"""
+        row = await self.session.scalar(
+            select(AgentRun).where(
+                AgentRun.id == run_id,
+                AgentRun.tenant_id == self.tenant_id,
+                AgentRun.user_id == self.user_id,
+            )
+        )
+        if row is None:
+            return
+        from app.harness.observability import append_span
+
+        row.usage = append_span(row.usage if isinstance(row.usage, dict) else {}, span)
 
     async def record_model_event(self, run_id: int, event: str, data: dict) -> None:
         """保存逐次模型调用 Usage；Provider 缢失的 token 保持 null，费用仅使用有效定价快照估算。"""

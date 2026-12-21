@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Header, Query
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -19,7 +19,12 @@ from app.models.ecosystem import SkillRun
 from app.models.evaluation import ModelCall
 from app.models.governance import AIGovernanceAudit
 from app.schemas.common import ApiResponse, ok
-from app.schemas.evaluation import EvaluationCaseCreate, EvaluationRunCreate
+from app.schemas.evaluation import (
+    EvaluationCaseCreate,
+    EvaluationCaseFromRunCreate,
+    EvaluationReleaseGateCreate,
+    EvaluationRunCreate,
+)
 from app.services.evaluations import AgentEvaluationService
 from app.tasks.evaluation_queue import enqueue_evaluation
 
@@ -143,28 +148,120 @@ async def export_metrics(
             ).where(ModelCall.tenant_id == tenant_id, ModelCall.started_at >= since)
         )
     ).one()
+    cancelled = await session.scalar(
+        select(func.count())
+        .select_from(AgentRun)
+        .where(
+            AgentRun.tenant_id == tenant_id,
+            AgentRun.started_at >= since,
+            AgentRun.status == "CANCELLED",
+        )
+    )
+    duration_count = await session.scalar(
+        select(func.count())
+        .select_from(AgentRun)
+        .where(
+            AgentRun.tenant_id == tenant_id,
+            AgentRun.started_at >= since,
+            AgentRun.total_duration_ms.is_not(None),
+        )
+    )
+    duration_n = int(duration_count or 0)
+    p50 = p95 = p99 = None
+    if duration_n >= 2:
+        p50 = await session.scalar(
+            select(func.percentile_cont(0.50).within_group(AgentRun.total_duration_ms)).where(
+                AgentRun.tenant_id == tenant_id,
+                AgentRun.started_at >= since,
+                AgentRun.total_duration_ms.is_not(None),
+            )
+        )
+    if duration_n >= 20:
+        p95 = await session.scalar(
+            select(func.percentile_cont(0.95).within_group(AgentRun.total_duration_ms)).where(
+                AgentRun.tenant_id == tenant_id,
+                AgentRun.started_at >= since,
+                AgentRun.total_duration_ms.is_not(None),
+            )
+        )
+    if duration_n >= 100:
+        p99 = await session.scalar(
+            select(func.percentile_cont(0.99).within_group(AgentRun.total_duration_ms)).where(
+                AgentRun.tenant_id == tenant_id,
+                AgentRun.started_at >= since,
+                AgentRun.total_duration_ms.is_not(None),
+            )
+        )
+    stop = AgentRun.usage["stop_reason"].astext
+    harness_rows = (
+        await session.execute(
+            select(
+                func.count().filter(stop == "BUDGET_EXCEEDED"),
+                func.count().filter(stop == "LOOP_DETECTED"),
+                func.count().filter(stop == "RUN_TIMEOUT"),
+                func.count().filter(stop == "MODEL_TIMEOUT"),
+                func.count().filter(stop == "TOOL_TIMEOUT"),
+                func.count().filter(stop == "CANCELLED"),
+                func.count().filter(stop == "UNKNOWN_SIDE_EFFECT"),
+                func.coalesce(func.sum(case((AgentRun.execution_attempt > 1, 1), else_=0)), 0),
+            ).where(AgentRun.tenant_id == tenant_id, AgentRun.started_at >= since)
+        )
+    ).one()
+    denied = await session.scalar(
+        select(func.count())
+        .select_from(ToolRun)
+        .where(
+            ToolRun.tenant_id == tenant_id,
+            ToolRun.created_at >= since,
+            ToolRun.error_code.in_(_PERMISSION_DENIED_CODES),
+        )
+    )
     total_n = int(total or 0)
     succeeded_n = int(succeeded or 0)
     failed_n = int(failed or 0)
+    cancelled_n = int(cancelled or 0)
+    model_n = int(model_count or 0)
+    tool_n = int(tool_count or 0)
     return ok(
         {
             "tenant_id": tenant_id,
             "source_service": "copilot",
             "window_days": days,
+            "denominator_note": "成功率分母为窗口内全部 AgentRun，含取消和未完成；运行成功不等于业务正确。",
             "agent_run_count": total_n,
             "agent_success_count": succeeded_n,
             "agent_failed_count": failed_n,
+            "agent_cancelled_count": cancelled_n,
             "agent_success_rate": (succeeded_n / total_n) if total_n else None,
             "agent_failure_rate": (failed_n / total_n) if total_n else None,
             "agent_avg_duration_ms": float(avg_ms) if avg_ms is not None else None,
-            "tool_run_count": int(tool_count or 0),
-            "model_call_count": int(model_count or 0),
+            "agent_p50_duration_ms": float(p50) if p50 is not None else None,
+            "agent_p95_duration_ms": float(p95) if p95 is not None else None,
+            "agent_p99_duration_ms": float(p99) if p99 is not None else None,
+            "percentile_sample_size": duration_n,
+            "first_token_latency_ms": None,
+            "first_token_latency_status": "UNKNOWN",
+            "avg_model_calls": (model_n / total_n) if total_n else None,
+            "avg_tool_calls": (tool_n / total_n) if total_n else None,
+            "tool_run_count": tool_n,
+            "model_call_count": model_n,
             "input_tokens": int(token_row[0] or 0) if token_row[0] is not None else None,
             "output_tokens": int(token_row[1] or 0) if token_row[1] is not None else None,
             "estimated_cost": float(token_row[2]) if token_row[2] is not None else None,
             "pricing_version": token_row[3],
             "currency": token_row[4],
             "cost_basis": "copilot_model_calls.estimated_cost，按当时 pricing_version 估算，不是账单。",
+            "harness_budget_exhausted": int(harness_rows[0] or 0),
+            "harness_loop_detected": int(harness_rows[1] or 0),
+            "harness_run_timeout": int(harness_rows[2] or 0),
+            "harness_model_timeout": int(harness_rows[3] or 0),
+            "harness_tool_timeout": int(harness_rows[4] or 0),
+            "harness_user_cancelled": int(harness_rows[5] or 0),
+            "harness_unknown_side_effect": int(harness_rows[6] or 0),
+            "harness_recovery_attempts": int(harness_rows[7] or 0),
+            "tool_policy_denied": int(denied or 0),
+            "security_incident_count": None,
+            "security_incident_note": "权限拒绝计入 tool_policy_denied，不自动记为安全事故。",
         }
     )
 
@@ -222,8 +319,22 @@ async def export_agent_runs(
                 "execution_source": (row.usage or {}).get("execution_source")
                 if isinstance(row.usage, dict)
                 else None,
+                "stop_reason": (row.usage or {}).get("stop_reason") if isinstance(row.usage, dict) else None,
+                "execution_attempt": row.execution_attempt,
+                "attempt_id": row.execution_attempt,
                 "model_calls": (row.usage or {}).get("model_calls") if isinstance(row.usage, dict) else None,
                 "tool_calls": (row.usage or {}).get("tool_calls") if isinstance(row.usage, dict) else None,
+                "failure_class": (
+                    "PERMISSION_DENIED"
+                    if row.error_code in _PERMISSION_DENIED_CODES
+                    else "HARNESS_CONTROL"
+                    if isinstance(row.usage, dict) and row.usage.get("stop_reason")
+                    else "CANCELLED"
+                    if row.status == "CANCELLED"
+                    else "BUSINESS_FAILURE"
+                    if row.status in {"FAILED", "TIMED_OUT"}
+                    else "OK"
+                ),
             },
         }
         for row in rows
@@ -623,3 +734,40 @@ async def export_evaluation_metrics(
     tenant_id: ExportTenantId,
 ) -> ApiResponse[Any]:
     return ok(await AgentEvaluationService(session, _export_context(tenant_id)).metrics(run_id))
+
+
+@router.post("/evaluation/datasets/{dataset_id}/cases/import-v24-regression")
+async def import_v24_regression(
+    dataset_id: int,
+    session: ExportDb,
+    tenant_id: ExportTenantId,
+    actor_user_id: int = Query(default=0, ge=0),
+) -> ApiResponse[Any]:
+    return ok(
+        await AgentEvaluationService(
+            session, _export_context(tenant_id, actor_user_id)
+        ).import_v24_regression_catalog(dataset_id)
+    )
+
+
+@router.post("/evaluation/datasets/{dataset_id}/cases/from-run")
+async def export_case_from_run(
+    dataset_id: int,
+    payload: EvaluationCaseFromRunCreate,
+    session: ExportDb,
+    tenant_id: ExportTenantId,
+    actor_user_id: int = Query(default=0, ge=0),
+) -> ApiResponse[Any]:
+    row = await AgentEvaluationService(
+        session, _export_context(tenant_id, actor_user_id)
+    ).add_case_from_agent_run(dataset_id, payload)
+    return ok(row.model_dump(mode="json"), "已生成评测草稿")
+
+
+@router.post("/evaluation/release-gate")
+async def export_release_gate(
+    payload: EvaluationReleaseGateCreate,
+    session: ExportDb,
+    tenant_id: ExportTenantId,
+) -> ApiResponse[Any]:
+    return ok(await AgentEvaluationService(session, _export_context(tenant_id)).release_gate(payload))

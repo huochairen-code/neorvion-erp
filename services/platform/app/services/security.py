@@ -13,10 +13,11 @@ from app.clients import copilot_client
 from app.core.config import settings
 from app.core.exceptions import AppError
 from app.core.redaction import redact
-from app.models.data import MetricSnapshot, RuntimeEvent, SyncJob
+from app.models.data import MetricSnapshot, RuntimeEvent, SyncCursor, SyncJob
 from app.models.security import RiskAction, RiskAlert, RiskRule, SecurityEvent
 from app.schemas.auth import PlatformPrincipal
 from app.services.audit import AuditService
+from app.services.cursors import decode_cursor, encode_cursor
 
 DEFAULT_RULES = [
     {
@@ -324,33 +325,60 @@ class SecurityHubService:
 
     async def _ingest_copilot(self, tenant_id: int) -> int:
         created = 0
-        for stream, extra in (("audit", {}), ("tool", {})):
-            cursor_row = 0
-            page = await copilot_client.get(
-                "/api/v1/internal/platform/security-events",
-                tenant_id=tenant_id,
-                params={"cursor": cursor_row, "limit": 200, "stream": stream},
-            )
-            for item in page.get("items") or []:
-                created += await self._upsert_event(
-                    source_service="copilot",
-                    source_event_id=str(item.get("source_record_id")),
-                    tenant_id=tenant_id,
-                    risk_type=item.get("risk_type") or "PERMISSION_DENIED",
-                    severity=item.get("severity") or "HIGH",
-                    occurred_at=_parse_dt(item.get("occurred_at")),
-                    trace_id=item.get("trace_id"),
-                    run_id=item.get("run_id") and str(item.get("run_id")),
-                    detection_basis="源服务拒绝记录",
-                    payload=item.get("payload") or {},
-                    rule_code="PERMISSION_DENIED",
-                    actor_user_id=(item.get("payload") or {}).get("actor_user_id"),
-                    fingerprint=_fingerprint(
-                        "PERMISSION_DENIED",
-                        tenant_id,
-                        str(item.get("trace_id") or item.get("source_record_id")),
-                    ),
+        for stream in ("audit", "tool"):
+            stream_name = f"security_{stream}"
+            cursor_row = await self.session.scalar(
+                select(SyncCursor).where(
+                    SyncCursor.source_service == "copilot",
+                    SyncCursor.tenant_id == tenant_id,
+                    SyncCursor.stream_name == stream_name,
                 )
+            )
+            _ts, cursor = decode_cursor(cursor_row.cursor_value if cursor_row else "0")
+            last_id = cursor
+            pages = 0
+            while pages < 20:
+                page = await copilot_client.get(
+                    "/api/v1/internal/platform/security-events",
+                    tenant_id=tenant_id,
+                    params={"cursor": last_id, "limit": 200, "stream": stream},
+                )
+                items = page.get("items") or []
+                for item in items:
+                    created += await self._upsert_event(
+                        source_service="copilot",
+                        source_event_id=str(item.get("source_record_id")),
+                        tenant_id=tenant_id,
+                        risk_type=item.get("risk_type") or "PERMISSION_DENIED",
+                        severity=item.get("severity") or "HIGH",
+                        occurred_at=_parse_dt(item.get("occurred_at")),
+                        trace_id=item.get("trace_id"),
+                        run_id=item.get("run_id") and str(item.get("run_id")),
+                        detection_basis="源服务拒绝记录，不等于已确认安全事故",
+                        payload=item.get("payload") or {},
+                        rule_code="PERMISSION_DENIED",
+                        actor_user_id=(item.get("payload") or {}).get("actor_user_id"),
+                        fingerprint=_fingerprint(
+                            "PERMISSION_DENIED",
+                            tenant_id,
+                            str(item.get("trace_id") or item.get("source_record_id")),
+                        ),
+                    )
+                last_id = int(page.get("next_cursor") or last_id)
+                pages += 1
+                if not page.get("has_more") or not items:
+                    break
+            if cursor_row is None:
+                cursor_row = SyncCursor(
+                    source_service="copilot",
+                    tenant_id=tenant_id,
+                    stream_name=stream_name,
+                    cursor_kind="id",
+                )
+                self.session.add(cursor_row)
+            cursor_row.cursor_value = encode_cursor(record_id=last_id)
+            cursor_row.last_item_count = pages
+            cursor_row.updated_at = datetime.now(UTC)
         return created
 
     async def _run_rules(self, tenant_id: int) -> int:

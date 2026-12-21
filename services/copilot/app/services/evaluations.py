@@ -16,16 +16,22 @@ from app.core.config import settings
 from app.core.exceptions import AppError
 from app.core.tenant import TenantContext
 from app.evaluation.metrics import aggregate_metrics, compare_runs, evaluate_case
+from app.evaluation.release_gate import evaluate_release_gate, gate_from_case_metrics
+from app.evaluation.replay_snapshot import build_eval_case_from_run
+from app.models.agent_trace import AgentRun
+from app.models.conversation import Evidence, Message, ToolRun
 from app.models.evaluation import (
     AgentEvaluationCase,
     AgentEvaluationCaseRun,
     AgentEvaluationComparison,
     AgentEvaluationDatasetVersion,
     AgentEvaluationRun,
+    ModelCall,
 )
 from app.repositories.evaluations import AgentEvaluationRepository
 from app.schemas.evaluation import (
     EvaluationCaseCreate,
+    EvaluationCaseFromRunCreate,
     EvaluationCaseImport,
     EvaluationCaseOut,
     EvaluationCasePatch,
@@ -38,6 +44,7 @@ from app.schemas.evaluation import (
     EvaluationDatasetPatch,
     EvaluationDatasetVersionOut,
     EvaluationHumanReview,
+    EvaluationReleaseGateCreate,
     EvaluationRunCreate,
     EvaluationRunDetailOut,
     EvaluationRunOut,
@@ -200,6 +207,133 @@ class AgentEvaluationService:
         items = [EvaluationCaseCreate.model_validate(item) for item in v15_intent_cases()]
         result = await self.import_cases(dataset_id, EvaluationCaseImport(items=items))
         result.update({"catalog": "V15-INTENT-125", "ready": len(items)})
+        return result
+
+    async def import_v24_regression_catalog(self, dataset_id: int) -> dict:
+        """导入已修复历史问题的确定性回归集。全部 READY，不含 LIVE 执行。"""
+        source = Path(__file__).resolve().parents[2] / "evals" / "v24_regression.json"
+        rows = json.loads(source.read_text(encoding="utf-8"))
+        payload = EvaluationCaseImport(items=[EvaluationCaseCreate.model_validate(x) for x in rows])
+        result = await self.import_cases(dataset_id, payload)
+        result.update(
+            {
+                "catalog": "V24-HARNESS-REGRESSION",
+                "ready": sum(x.get("status") == "READY" for x in rows),
+                "needs_review": sum(x.get("status") == "NEEDS_REVIEW" for x in rows),
+            }
+        )
+        return result
+
+    async def add_case_from_agent_run(
+        self, dataset_id: int, payload: EvaluationCaseFromRunCreate
+    ) -> EvaluationCaseOut:
+        """把本租户历史 Run 转为评测草稿。默认 NEEDS_REVIEW，禁止复制密钥。"""
+        await self._dataset(dataset_id)
+        owner_filter = [] if self.context.is_platform_admin else [AgentRun.user_id == self.context.user_id]
+        run = await self.session.scalar(
+            select(AgentRun).where(
+                AgentRun.tenant_id == self.context.tenant_id,
+                AgentRun.id == payload.agent_run_id,
+                *owner_filter,
+            )
+        )
+        if run is None:
+            raise AppError("Agent Run 不存在或无权访问", code=40494, status_code=404)
+        user_msg = await self.session.scalar(
+            select(Message).where(
+                Message.tenant_id == self.context.tenant_id,
+                Message.conversation_id == run.conversation_id,
+                Message.role == "user",
+                Message.id < run.message_id,
+            ).order_by(Message.id.desc())
+        )
+        assistant = await self.session.scalar(
+            select(Message).where(
+                Message.tenant_id == self.context.tenant_id,
+                Message.id == run.message_id,
+            )
+        )
+        tools = list(
+            (
+                await self.session.scalars(
+                    select(ToolRun).where(
+                        ToolRun.tenant_id == self.context.tenant_id,
+                        ToolRun.message_id == run.message_id,
+                    )
+                )
+            ).all()
+        )
+        evidences = list(
+            (
+                await self.session.scalars(
+                    select(Evidence).where(
+                        Evidence.tenant_id == self.context.tenant_id,
+                        Evidence.message_id == run.message_id,
+                    )
+                )
+            ).all()
+        )
+        calls = list(
+            (
+                await self.session.scalars(
+                    select(ModelCall).where(
+                        ModelCall.tenant_id == self.context.tenant_id,
+                        ModelCall.agent_run_id == run.id,
+                    )
+                )
+            ).all()
+        )
+        draft = build_eval_case_from_run(
+            agent_run=run,
+            user_message=str(getattr(user_msg, "content", "") or ""),
+            assistant_message=str(getattr(assistant, "content", "") or "") if assistant else None,
+            tool_runs=tools,
+            evidences=evidences,
+            model_calls=calls,
+            external_key=payload.external_key,
+        )
+        if payload.expected_behavior:
+            draft["expected_behavior"] = {
+                **draft["expected_behavior"],
+                **payload.expected_behavior,
+            }
+        if payload.mark_ready:
+            if not payload.expected_behavior:
+                raise AppError("没有人工期望时不能把历史 Run 标为 READY", code=40091, status_code=400)
+            draft["status"] = "READY"
+        return await self.add_case(dataset_id, EvaluationCaseCreate.model_validate(draft))
+
+    async def release_gate(self, payload: EvaluationReleaseGateCreate) -> dict:
+        candidate = await self._run(payload.candidate_run_id)
+        candidate_rows = [
+            {"case_key": x.case_key, "task_outcome": x.task_outcome, "metrics": x.metrics}
+            for x in await self.repo.case_runs(candidate.id)
+        ]
+        if payload.baseline_run_id is None:
+            result = gate_from_case_metrics(candidate_rows, execution_kind=candidate.execution_kind)
+            result["candidate_run_id"] = candidate.id
+            result["execution_kind"] = candidate.execution_kind
+            return result
+        baseline = await self._run(payload.baseline_run_id)
+        comparable = (
+            baseline.dataset_version_id == candidate.dataset_version_id
+            and baseline.environment_fingerprint == candidate.environment_fingerprint
+            and baseline.execution_kind == candidate.execution_kind
+        )
+        reason = None if comparable else "冻结版本、环境或执行模式不一致"
+        result = evaluate_release_gate(
+            baseline=[
+                {"case_key": x.case_key, "task_outcome": x.task_outcome, "metrics": x.metrics}
+                for x in await self.repo.case_runs(baseline.id)
+            ],
+            candidate=candidate_rows,
+            baseline_kind=baseline.execution_kind,
+            candidate_kind=candidate.execution_kind,
+            comparable=comparable,
+            incomparable_reason=reason,
+        )
+        result["baseline_run_id"] = baseline.id
+        result["candidate_run_id"] = candidate.id
         return result
 
     async def patch_case(self, case_id: int, payload: EvaluationCasePatch) -> EvaluationCaseOut:
@@ -452,8 +586,9 @@ class AgentEvaluationService:
             raise AppError("只有已终态 Run 可以生成对比报告", code=40994, status_code=409)
         same_version = baseline.dataset_version_id == candidate.dataset_version_id
         same_environment = baseline.environment_fingerprint == candidate.environment_fingerprint
-        comparable = same_version and same_environment
-        reason = None if comparable else "冻结版本或环境 fingerprint 不一致"
+        same_kind = baseline.execution_kind == candidate.execution_kind
+        comparable = same_version and same_environment and same_kind
+        reason = None if comparable else "冻结版本、环境 fingerprint 或执行模式不一致"
         report = compare_runs(
             [
                 {"case_key": x.case_key, "task_outcome": x.task_outcome, "metrics": x.metrics}
@@ -465,6 +600,8 @@ class AgentEvaluationService:
             ],
         )
         report["strictly_comparable"] = comparable
+        report["baseline_execution_kind"] = baseline.execution_kind
+        report["candidate_execution_kind"] = candidate.execution_kind
         report["baseline_config"] = baseline.config_snapshot
         report["candidate_config"] = candidate.config_snapshot
         report["experiment_diff"] = {
@@ -850,7 +987,12 @@ class ReplayEvaluationRunner:
                 fixture=result if isinstance(result, dict) else None,
             )
             if isinstance(result, dict):
-                result = {**result, "execution": execution.model_dump(mode="json")}
+                result = {
+                    **result,
+                    "execution": execution.model_dump(mode="json"),
+                    "stop_reason": result.get("stop_reason") or execution.stop_reason,
+                    "replay_mode": "RECORDED",
+                }
                 raw_usage = result.get("usage")
                 usage = raw_usage if isinstance(raw_usage, dict) else {}
                 next_tokens = (

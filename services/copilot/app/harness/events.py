@@ -11,6 +11,11 @@ from app.harness.contracts import ExecutionEvent
 SSE_TO_CANONICAL: dict[str, str] = {
     "run_start": "RUN_STARTED",
     "run_status": "RUN_STARTED",
+    "intent_resolved": "INTENT_RESOLVED",
+    "intent_clarification": "INTENT_CLARIFICATION",
+    "skill_start": "SKILL_STARTED",
+    "skill_done": "SKILL_COMPLETED",
+    "skill_error": "SKILL_FAILED",
     "model_call_start": "MODEL_STARTED",
     "model_call_end": "MODEL_COMPLETED",
     "model_call_error": "MODEL_COMPLETED",
@@ -67,27 +72,48 @@ def correlate_event(
     parent_run_id: int | None = None,
     agent_run_id: int | None = None,
     event_id: int | None = None,
+    tenant_id: int | None = None,
+    actor_id: int | None = None,
+    attempt_id: int | None = None,
+    span_id: str | None = None,
+    parent_span_id: str | None = None,
+    agent_key: str | None = None,
+    skill_version: str | None = None,
+    policy_version: str | None = None,
+    execution_source: str | None = None,
+    service_name: str = "copilot",
 ) -> dict[str, Any]:
     """给 SSE payload 补关联字段。已有键不被覆盖，事件名保持原样。"""
+    from app.harness.observability import correlation_fields
+
     payload = redact_event_data(dict(data))
-    if request_id:
-        payload.setdefault("request_id", request_id)
-        payload.setdefault("trace_id", request_id)
-    if conversation_id is not None:
-        payload.setdefault("conversation_id", conversation_id)
+    correlated = correlation_fields(
+        request_id=request_id,
+        run_id=message_id,
+        agent_run_id=agent_run_id,
+        parent_run_id=parent_run_id,
+        parent_span_id=parent_span_id,
+        span_id=span_id,
+        task_id=task_id,
+        conversation_id=conversation_id,
+        attempt_id=attempt_id,
+        tenant_id=tenant_id,
+        actor_id=actor_id,
+        agent_key=agent_key,
+        skill_version=skill_version,
+        policy_version=policy_version,
+        execution_source=execution_source,
+        service_name=service_name,
+    )
+    for key, value in correlated.items():
+        payload.setdefault(key, value)
     if message_id is not None:
         payload.setdefault("message_id", message_id)
-        payload.setdefault("run_id", message_id)
-    if task_id is not None:
-        payload.setdefault("task_id", task_id)
-        payload.setdefault("business_task_id", task_id)
-    if parent_run_id is not None:
-        payload.setdefault("parent_run_id", parent_run_id)
-    if agent_run_id is not None:
-        payload.setdefault("agent_run_id", agent_run_id)
     if event_id is not None:
         payload.setdefault("event_id", event_id)
         payload.setdefault("sequence", event_id)
+    if sse_event:
+        payload.setdefault("canonical", canonical_name(sse_event))
     return payload
 
 
@@ -102,6 +128,10 @@ def to_execution_event(
     parent_run_id: int | None = None,
     agent_run_id: int | None = None,
     event_id: int | None = None,
+    tenant_id: int | None = None,
+    actor_id: int | None = None,
+    attempt_id: int | None = None,
+    execution_source: str | None = None,
 ) -> ExecutionEvent:
     payload = correlate_event(
         sse_event,
@@ -113,6 +143,10 @@ def to_execution_event(
         parent_run_id=parent_run_id,
         agent_run_id=agent_run_id,
         event_id=event_id,
+        tenant_id=tenant_id,
+        actor_id=actor_id,
+        attempt_id=attempt_id,
+        execution_source=execution_source,
     )
     return ExecutionEvent(
         canonical=canonical_name(sse_event),
@@ -122,7 +156,17 @@ def to_execution_event(
         task_id=payload.get("task_id"),
         conversation_id=payload.get("conversation_id"),
         trace_id=payload.get("trace_id") or request_id,
+        span_id=payload.get("span_id"),
+        parent_span_id=payload.get("parent_span_id"),
         parent_run_id=payload.get("parent_run_id"),
+        attempt_id=payload.get("attempt_id"),
+        tenant_id=payload.get("tenant_id"),
+        actor_id=payload.get("actor_id"),
+        service_name=str(payload.get("service_name") or "copilot"),
+        agent_key=payload.get("agent_key"),
+        skill_version=payload.get("skill_version"),
+        policy_version=payload.get("policy_version"),
+        execution_source=payload.get("execution_source"),
         event_id=payload.get("event_id"),
         sequence=payload.get("sequence"),
         timestamp=datetime.now(UTC),

@@ -383,13 +383,28 @@ class PersistentChatService:
                 status = MessageStatus.CANCELLED.value
             elif isinstance(exc, AppError) and exc.code == 50482:
                 status = MessageStatus.TIMED_OUT.value
+            elif isinstance(exc, TimeoutError):
+                status = MessageStatus.TIMED_OUT.value
+                code = 50482
             else:
                 status = MessageStatus.FAILED.value
+            from app.harness.policy import merge_usage_stats
+
+            usage = merge_usage_stats(
+                None,
+                runtime,
+                source=getattr(runtime, "execution_source", "CHAT") or "CHAT",
+            )
+            if isinstance(exc, AppError) and isinstance(exc.data, dict) and exc.data.get("stop_reason"):
+                usage = dict(usage or {})
+                usage["stop_reason"] = exc.data.get("stop_reason")
             await self.repo.finish_message(
                 turn.message_id, content="", status=status, error_code=code
             )
             await self.session.commit()
-            await self.repo.finish_agent_run(agent_run.id, status=status, error_code=code)
+            await self.repo.finish_agent_run(
+                agent_run.id, status=status, error_code=code, usage=usage
+            )
             await self.session.commit()
             terminal_written = True
             raise

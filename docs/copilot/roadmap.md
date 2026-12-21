@@ -1,5 +1,15 @@
 # Neorvion ERP Copilot 路线图
 
+## V23：Harness 执行控制与故障恢复（代码完成，真实环境未验收）
+
+- 在 V22 契约上落地真实执行限制：模型/工具/图步数/委派/重试次数硬限制，Run 截止约束单次超时。
+- 循环检测、只读安全重试、写操作结果未知不重试、进程内 LLM 熔断。
+- 预算写入现有 `AgentRun.usage`；心跳与失败终态可恢复累计次数。Chat 仍无 Graph Checkpoint。
+- 学习文档：[V23 实现说明](./v23-execution-control.md)、[学习指南](./v23-learning-guide.md)。
+- [ ] 真实模型：预算耗尽 / 循环停止 / 取消后后台停
+- [ ] 浏览器 E2E：运行详情次数、终止原因、停止按钮
+- [ ] 跨 Worker 熔断与生产验收
+
 ## V22：Agent Harness 与统一执行契约（代码完成，真实环境未验收）
 
 - 在现有 V16 Runtime 上增加薄协调层 `AgentHarness`，统一 ExecutionRequest / Context / Policy / Event / Result。

@@ -365,7 +365,14 @@ class ConversationRepository:
         row.usage = usage
         row.lease_until = None
 
-    async def heartbeat_agent_run(self, run_id: int, *, event_seq: int = 0, progress: bool = False) -> bool:
+    async def heartbeat_agent_run(
+        self,
+        run_id: int,
+        *,
+        event_seq: int = 0,
+        progress: bool = False,
+        usage: dict | None = None,
+    ) -> bool:
         """仅当前 Worker 且仍为 RUNNING 时可续租。返回 False 表示已失去所有权。"""
         from app.services.chat_run import WORKER_INSTANCE_ID
 
@@ -377,6 +384,8 @@ class ConversationRepository:
         }
         if progress:
             values["last_progress_at"] = now
+        if usage is not None:
+            values["usage"] = usage
         result = await self.session.execute(
             update(AgentRun)
             .where(

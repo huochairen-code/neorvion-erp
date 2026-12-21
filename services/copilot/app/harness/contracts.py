@@ -57,13 +57,20 @@ class ExecutionPolicy(BaseModel):
     blocked_tools: list[str] = Field(default_factory=list)
     max_model_calls: int | None = None
     max_tool_calls: int | None = None
+    max_graph_steps: int | None = None
+    max_retry_attempts: int | None = None
+    max_agent_delegations: int | None = None
     max_execution_seconds: int | None = None
+    max_total_tokens: int | None = None
     forbid_write_tools: bool = False
     allow_multi_agent: bool = True
     cancel_cooperative: bool = True
     retry_read_only: bool = True
     consumed_model_calls: int = 0
     consumed_tool_calls: int = 0
+    consumed_graph_steps: int = 0
+    consumed_retry_attempts: int = 0
+    consumed_agent_delegations: int = 0
     wall_clock_enforced: bool = False
     notes: dict[str, str] = Field(
         default_factory=dict,
@@ -111,6 +118,9 @@ class ExecutionResult(BaseModel):
     trace_id: str | None = None
     source: ExecutionSource = "CHAT"
     replayed: bool = False
+    stop_reason: str | None = None
+    graph_steps: UnknownInt = None
+    retry_attempts: UnknownInt = None
     invoked_runtime: bool = Field(
         default=True,
         description="Replay 评测为 False，表示没有调用 LangGraph 或写工具",

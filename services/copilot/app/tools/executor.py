@@ -52,6 +52,7 @@ class ToolRuntime:
     forbid_write_tools: bool = False
     blocked_tools: frozenset[str] | None = None
     knowledge_query: dict[str, Any] | None = None
+    control: Any = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,6 +61,10 @@ class ToolExecutionResult:
     event: dict[str, Any]
     evidences: tuple[dict[str, Any], ...] = ()
     data: Any = None
+
+
+def _is_write_tool(name: str) -> bool:
+    return name in {"propose_action", "validate_action_proposal"} or name.startswith("mcp__")
 
 
 class ToolExecutor:
@@ -136,41 +141,48 @@ class ToolExecutor:
             raise AppError("当前令牌不能代表用户访问 ERP", code=40373, status_code=403)
         if spec.source == "KNOWLEDGE" and not runtime.knowledge_audience_authorized:
             raise AppError("当前令牌不能代表用户访问 Knowledge", code=40374, status_code=403)
-        call_limit = runtime.max_calls_override or settings.tool_max_calls
-        if runtime.calls >= call_limit:
-            raise AppError("工具调用次数已达上限", code=42972, status_code=429)
-        if runtime.shared_calls is not None and runtime.global_call_limit is not None:
-            if runtime.shared_calls[0] >= runtime.global_call_limit:
-                raise AppError("多 Agent 工具总调用次数已达上限", code=42979, status_code=429)
-            runtime.shared_calls[0] += 1
-        if time.monotonic() - runtime.started_at >= settings.tool_total_timeout_seconds:
-            raise AppError("工具执行总时限已到", code=50472, status_code=504)
+        control = getattr(runtime, "control", None)
+        if control is not None:
+            await control.raise_if_cancelled()
+            verdict = control.loop.preview(call.name, call.arguments)
+            control.loop.raise_if_triggered(verdict)
         try:
             raw_args = json.loads(call.arguments or "{}")
             if not isinstance(raw_args, dict):
                 raise ValueError
             args = spec.args_model.model_validate(raw_args)
         except (json.JSONDecodeError, ValueError, ValidationError) as exc:
+            if control is not None:
+                control.after_tool(
+                    call.name,
+                    call.arguments,
+                    succeeded=False,
+                    result={"error_code": 40071},
+                    retryable_failure=False,
+                )
             raise AppError("工具参数无效", code=40071, status_code=400) from exc
-        runtime.calls += 1
+        await self._prepare_tool_attempt(call, runtime)
         started = time.monotonic()
-        remaining = settings.tool_total_timeout_seconds - (started - runtime.started_at)
-        try:
+
+        async def _invoke() -> Any:
+            remaining = self._tool_remaining(runtime, time.monotonic())
             async with asyncio.timeout(max(0.01, remaining)):
                 if call.name == "analyze_inventory_coverage":
-                    result = await self._analyze_inventory_coverage(args, runtime)
-                elif call.name == "list_knowledge_bases":
-                    result = await self._list_knowledge_bases(args, runtime)
-                elif spec.source == "KNOWLEDGE":
-                    result = await self._search_knowledge(args, runtime)
-                else:
-                    result = await spec.execute(
-                        self.client,
-                        args,
-                        access_token=runtime.access_token,
-                        tenant_id=runtime.tenant.tenant_id,
-                        request_id=runtime.request_id,
-                    )
+                    return await self._analyze_inventory_coverage(args, runtime)
+                if call.name == "list_knowledge_bases":
+                    return await self._list_knowledge_bases(args, runtime)
+                if spec.source == "KNOWLEDGE":
+                    return await self._search_knowledge(args, runtime)
+                return await spec.execute(
+                    self.client,
+                    args,
+                    access_token=runtime.access_token,
+                    tenant_id=runtime.tenant.tenant_id,
+                    request_id=runtime.request_id,
+                )
+
+        try:
+            result = await self._run_tool_body(runtime, call, _invoke, write_unsafe=False)
         except TimeoutError as exc:
             raise AppError("工具执行超时", code=50472, status_code=504) from exc
         evidences = self._build_evidence(spec.source, call, result, runtime)
@@ -213,29 +225,32 @@ class ToolExecutor:
             execution.event["duration_ms"],
             len(evidences),
         )
+        self._observe_tool(runtime, call, succeeded=True, result=result)
         return execution
 
     async def _execute_mcp(self, call: ModelToolCall, runtime: ToolRuntime) -> ToolExecutionResult:
         """MCP 仍共用 Agent 总预算；实际授权、Schema 和资源范围由网关复核。"""
         if runtime.mcp_gateway is None:
             raise AppError("MCP 工具未配置", code=50381, status_code=503)
-        call_limit = runtime.max_calls_override or settings.tool_max_calls
-        if runtime.calls >= call_limit:
-            raise AppError("工具调用次数已达上限", code=42972, status_code=429)
-        if time.monotonic() - runtime.started_at >= settings.tool_total_timeout_seconds:
-            raise AppError("工具执行总时限已到", code=50472, status_code=504)
-        if runtime.shared_calls is not None and runtime.global_call_limit is not None:
-            if runtime.shared_calls[0] >= runtime.global_call_limit:
-                raise AppError("多 Agent 工具总调用次数已达上限", code=42979, status_code=429)
-            runtime.shared_calls[0] += 1
-        runtime.calls += 1
-        result = await runtime.mcp_gateway.execute(call, runtime.agent_name)
+        await self._prepare_tool_attempt(call, runtime)
+        remaining = self._tool_remaining(runtime, time.monotonic())
+
+        async def _invoke_mcp() -> Any:
+            async with asyncio.timeout(max(0.01, remaining)):
+                return await runtime.mcp_gateway.execute(call, runtime.agent_name)
+
+        try:
+            result = await self._run_tool_body(runtime, call, _invoke_mcp, write_unsafe=True)
+        except TimeoutError as exc:
+            raise AppError("工具执行超时", code=50472, status_code=504) from exc
         evidences = list(result.evidences)
         for evidence in evidences:
             count = sum(item.get("source_type") == "MCP" for item in runtime.evidences)
             evidence["citation_id"] = f"M{count + 1}"
         runtime.evidences.extend(evidences)
-        return ToolExecutionResult(result.content, result.event, tuple(evidences))
+        execution = ToolExecutionResult(result.content, result.event, tuple(evidences))
+        self._observe_tool(runtime, call, succeeded=True, result=result.event)
+        return execution
 
     async def _execute_proposal(
         self, call: ModelToolCall, runtime: ToolRuntime
@@ -243,13 +258,11 @@ class ToolExecutor:
         """Proposal 工具只操作 Copilot 草稿并调用白名单 Preview，不具备 ERP 写能力。"""
         if runtime.proposal_service is None or runtime.conversation_id is None:
             raise AppError("当前对话不能创建业务草稿", code=40076, status_code=400)
-        if runtime.calls >= settings.tool_max_calls:
-            raise AppError("工具调用次数已达上限", code=42972, status_code=429)
         try:
             raw = json.loads(call.arguments or "{}")
         except json.JSONDecodeError as exc:
             raise AppError("Proposal 工具参数无效", code=40071, status_code=400) from exc
-        runtime.calls += 1
+        await self._prepare_tool_attempt(call, runtime)
         started = time.monotonic()
         try:
             if call.name == "propose_action":
@@ -276,6 +289,13 @@ class ToolExecutor:
                 event_name = "proposal_validation"
         except ValidationError as exc:
             raise AppError("Proposal 工具参数无效", code=40071, status_code=400) from exc
+        except TimeoutError as exc:
+            raise AppError(
+                "业务草稿提交结果未知，请查询后确认，不要直接重试。",
+                code=50472,
+                status_code=504,
+                data={"stop_reason": "TOOL_TIMEOUT", "outcome": "unknown"},
+            ) from exc
         safe = {
             "proposal_id": proposal.id,
             "revision": proposal.current_revision,
@@ -289,7 +309,7 @@ class ToolExecutor:
             + json.dumps(safe, ensure_ascii=False, separators=(",", ":"))
             + "</trusted_proposal_result>"
         )
-        return ToolExecutionResult(
+        execution = ToolExecutionResult(
             content=content,
             event={
                 "tool_call_id": call.id,
@@ -299,6 +319,82 @@ class ToolExecutor:
                 "proposal_event": event_name,
                 **safe,
             },
+        )
+        self._observe_tool(runtime, call, succeeded=True, result=safe)
+        return execution
+
+    async def _prepare_tool_attempt(self, call: ModelToolCall, runtime: ToolRuntime) -> None:
+        """调用前检查取消、循环、共享预算，并占用本地次数。失败尝试同样计数。"""
+        call_limit = runtime.max_calls_override or settings.tool_max_calls
+        if runtime.calls >= call_limit:
+            raise AppError("工具调用次数已达上限", code=42972, status_code=429)
+        if runtime.shared_calls is not None and runtime.global_call_limit is not None:
+            if runtime.shared_calls[0] >= runtime.global_call_limit:
+                raise AppError("多 Agent 工具总调用次数已达上限", code=42979, status_code=429)
+        if time.monotonic() - runtime.started_at >= settings.tool_total_timeout_seconds:
+            raise AppError("工具执行总时限已到", code=50472, status_code=504)
+        control = getattr(runtime, "control", None)
+        if control is not None:
+            await control.before_tool(call.name, call.arguments)
+        if runtime.shared_calls is not None and runtime.global_call_limit is not None:
+            runtime.shared_calls[0] += 1
+        runtime.calls += 1
+
+    def _tool_remaining(self, runtime: ToolRuntime, started: float) -> float:
+        remaining = settings.tool_total_timeout_seconds - (started - runtime.started_at)
+        control = getattr(runtime, "control", None)
+        if control is None:
+            return remaining
+        return control.tool_timeout(remaining)
+
+    async def _run_tool_body(
+        self,
+        runtime: ToolRuntime,
+        call: ModelToolCall,
+        factory,
+        *,
+        write_unsafe: bool,
+    ):
+        control = getattr(runtime, "control", None)
+        if control is None:
+            return await factory()
+        try:
+            return await control.retry.run(
+                factory,
+                consume_retry=control.budget.consume_retry,
+                remaining_seconds=control.budget.remaining_seconds,
+                cancelled=control.cancelled,
+                write_unsafe=write_unsafe or _is_write_tool(call.name),
+            )
+        except Exception as exc:
+            retryable = control.retry.classify(exc).retryable
+            self._observe_tool(
+                runtime,
+                call,
+                succeeded=False,
+                result={"error_code": getattr(exc, "code", None)},
+                retryable_failure=retryable,
+            )
+            raise
+
+    def _observe_tool(
+        self,
+        runtime: ToolRuntime,
+        call: ModelToolCall,
+        *,
+        succeeded: bool,
+        result: Any,
+        retryable_failure: bool = False,
+    ) -> None:
+        control = getattr(runtime, "control", None)
+        if control is None:
+            return
+        control.after_tool(
+            call.name,
+            call.arguments,
+            succeeded=succeeded,
+            result=result,
+            retryable_failure=retryable_failure,
         )
 
     async def _search_knowledge(self, args: Any, runtime: ToolRuntime) -> dict[str, Any]:

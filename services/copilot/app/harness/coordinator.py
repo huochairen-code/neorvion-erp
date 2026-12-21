@@ -155,6 +155,9 @@ class AgentHarness:
         elif isinstance(merged, dict):
             model_calls = _optional_int(merged.get("model_calls"))
             tool_calls = _optional_int(merged.get("tool_calls"))
+        control = getattr(runtime, "control", None) if runtime is not None else None
+        snapshot = control.snapshot() if control is not None else {}
+        stop_reason = snapshot.get("stop_reason") if isinstance(snapshot, dict) else None
         return ExecutionResult(
             run_id=message_id,
             agent_run_id=agent_run_id if agent_run_id is not None else _as_int(getattr(runtime, "agent_run_id", None)),
@@ -172,6 +175,9 @@ class AgentHarness:
             trace_id=trace_id,
             source=source,
             replayed=replayed,
+            stop_reason=str(stop_reason) if stop_reason else None,
+            graph_steps=_optional_int(snapshot.get("graph_steps")) if isinstance(snapshot, dict) else None,
+            retry_attempts=_optional_int(snapshot.get("retry_attempts")) if isinstance(snapshot, dict) else None,
             invoked_runtime=True,
         )
 

@@ -103,6 +103,23 @@ async def settle_running_message(
         return message, "unavailable", "missing_agent_run"
     if await run_is_alive(run):
         return message, "live", None
+    from app.services.chat_run import cancel_flag_raised
+
+    cancelled = run.interrupt_reason == "cancel_requested" or await cancel_flag_raised(
+        run.tenant_id, run.message_id
+    )
+    if cancelled:
+        await interrupt_run(
+            session,
+            run,
+            reason="user_cancel",
+            status=MessageStatus.CANCELLED.value,
+            error_code=49900,
+        )
+        await session.commit()
+        message.status = MessageStatus.CANCELLED.value
+        message.error_code = 49900
+        return message, "unavailable", "user_cancel"
     await interrupt_run(session, run, reason="worker_lost")
     await session.commit()
     message.status = MessageStatus.INTERRUPTED.value

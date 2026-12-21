@@ -318,6 +318,8 @@ class MultiAgentWorkflow:
         specialist_tools = spec.allowed_tools | dynamic_tools
         if parent_allowed is not None:
             specialist_tools &= parent_allowed
+        if getattr(runtime.context, "control", None) is not None:
+            await runtime.context.control.before_delegation(agent_name)
         tool_runtime = replace(
             runtime.context.tools,
             started_at=time.monotonic(),
@@ -337,6 +339,9 @@ class MultiAgentWorkflow:
             agent_name=agent_name,
             agent_task_id=task_id,
             max_model_calls=spec.max_model_calls,
+            control=getattr(runtime.context, "control", None),
+            execution_source=runtime.context.execution_source,
+            parent_run_id=runtime.context.parent_run_id,
         )
         flow = CopilotWorkflow(
             self.adapter,
@@ -346,7 +351,10 @@ class MultiAgentWorkflow:
         answer = ""
         usage: dict[str, int | None] | None = None
         try:
-            async with asyncio.timeout(spec.timeout_seconds):
+            specialist_timeout = spec.timeout_seconds
+            if child.control is not None:
+                specialist_timeout = child.control.tool_timeout(spec.timeout_seconds)
+            async with asyncio.timeout(specialist_timeout):
                 context_limit = min(
                     settings.multi_agent_context_chars,
                     max(1, spec.token_budget * 3),
@@ -391,6 +399,13 @@ class MultiAgentWorkflow:
                         answer = str(data.get("answer") or "")
                         raw_usage = data.get("usage")
                         usage = raw_usage if isinstance(raw_usage, dict) else None
+        except TimeoutError as exc:
+            raise AppError(
+                "专业 Agent 执行超时",
+                code=50482,
+                status_code=504,
+                data={"stop_reason": "RUN_TIMEOUT"},
+            ) from exc
         except Exception as exc:
             code = exc.code if isinstance(exc, AppError) else 50288
             duration = round((time.monotonic() - started) * 1000)
@@ -417,6 +432,25 @@ class MultiAgentWorkflow:
             )
             if runtime.context.agent_results is not None:
                 runtime.context.agent_results.append(result)
+            reason = (
+                exc.data.get("stop_reason")
+                if isinstance(exc, AppError) and isinstance(exc.data, dict)
+                else None
+            )
+            if isinstance(exc, AppError) and (
+                exc.code == 49900
+                or reason
+                in {
+                    "BUDGET_EXCEEDED",
+                    "LOOP_DETECTED",
+                    "RUN_TIMEOUT",
+                    "CIRCUIT_OPEN",
+                    "CANCELLED",
+                    "RECOVERY_BLOCKED",
+                    "RETRY_EXHAUSTED",
+                }
+            ):
+                raise
             return result
         duration = round((time.monotonic() - started) * 1000)
         self._emit_agent(
@@ -492,7 +526,17 @@ class MultiAgentWorkflow:
         )
         try:
             supervisor = self.registry.get("supervisor_agent")
-            async with asyncio.timeout(supervisor.timeout_seconds):
+            control = getattr(runtime.context, "control", None)
+            if control is not None:
+                await control.before_model(
+                    local_calls=int(runtime.context.model_calls or 0),
+                    local_limit=supervisor.max_model_calls,
+                )
+                runtime.context.model_calls += 1
+            timeout_seconds = supervisor.timeout_seconds
+            if control is not None:
+                timeout_seconds = control.model_timeout(timeout_seconds)
+            async with asyncio.timeout(timeout_seconds):
                 async for delta in self.adapter.stream(
                     [
                         {"role": "system", "content": _SUPERVISOR_PROMPT},
@@ -502,12 +546,20 @@ class MultiAgentWorkflow:
                         },
                     ]
                 ):
+                    if await runtime.context.disconnected():
+                        raise AppError("客户端已断开", code=49900, status_code=499)
                     if delta.text:
                         chunks.append(delta.text)
                         runtime.stream_writer({"event": "message", "data": {"delta": delta.text}})
                     if delta.finished:
                         usage = delta.usage
                         finish_reason = delta.finish_reason
+            if control is not None:
+                control.after_model(
+                    settlement_id=model_call_id,
+                    usage=usage if isinstance(usage, dict) else None,
+                    error=None,
+                )
             answer = CopilotWorkflow._validate_citations("".join(chunks).strip(), evidences)
             answer = CopilotWorkflow._guard_global_rank(
                 answer, evidences, str(state.get("query") or ""), runtime.context.intent_resolution,
@@ -520,6 +572,9 @@ class MultiAgentWorkflow:
             if not answer:
                 raise AppError("Supervisor 未返回有效内容", code=50287, status_code=502)
         except Exception as exc:
+            control = getattr(runtime.context, "control", None)
+            if control is not None:
+                control.after_model(settlement_id=model_call_id, usage=None, error=exc)
             runtime.stream_writer(
                 {
                     "event": "model_call_error",
@@ -529,6 +584,11 @@ class MultiAgentWorkflow:
                         "agent_task_id": "supervisor-synthesis",
                         "duration_ms": round((time.monotonic() - started) * 1000),
                         "error_code": exc.code if isinstance(exc, AppError) else 50288,
+                        "stop_reason": (
+                            exc.data.get("stop_reason")
+                            if isinstance(exc, AppError) and isinstance(exc.data, dict)
+                            else None
+                        ),
                     },
                 }
             )
@@ -663,12 +723,30 @@ class MultiAgentWorkflow:
         if runtime.effective_task and messages and messages[-1].get("role") == "user":
             messages = [*messages[:-1], {**messages[-1], "content": runtime.effective_task}]
         initial: MultiAgentState = {"messages": messages, "results": []}
-        async with asyncio.timeout(settings.multi_agent_total_timeout_seconds):
-            async for item in self.graph.astream(
-                initial,
-                context=runtime,
-                config={"recursion_limit": settings.graph_recursion_limit},
-                stream_mode="custom",
-            ):
-                if isinstance(item, dict):
-                    yield item
+        total_timeout = settings.multi_agent_total_timeout_seconds
+        control = getattr(runtime, "control", None)
+        if control is not None:
+            total_timeout = control.tool_timeout(total_timeout)
+        try:
+            from langgraph.errors import GraphRecursionError
+        except ImportError:  # pragma: no cover
+            GraphRecursionError = RuntimeError  # type: ignore[misc,assignment]
+        try:
+            async with asyncio.timeout(total_timeout):
+                async for item in self.graph.astream(
+                    initial,
+                    context=runtime,
+                    config={"recursion_limit": settings.graph_recursion_limit},
+                    stream_mode="custom",
+                ):
+                    if isinstance(item, dict):
+                        yield item
+        except GraphRecursionError as exc:
+            raise AppError(
+                "图执行步数已达上限，已停止以免空转。",
+                code=42974,
+                status_code=429,
+                data={"stop_reason": "BUDGET_EXCEEDED", "budget_field": "graph_steps"},
+            ) from exc
+        except TimeoutError as exc:
+            raise AppError("任务执行超时", code=50482, status_code=504, data={"stop_reason": "RUN_TIMEOUT"}) from exc

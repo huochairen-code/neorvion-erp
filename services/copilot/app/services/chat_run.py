@@ -793,10 +793,16 @@ async def _execute(
                                 auth.context.tenant_id,
                                 auth.context.user_id,
                             )
+                            usage = None
+                            control = getattr(runtime, "control", None)
+                            if control is not None:
+                                usage = control.snapshot()
+                                usage["execution_source"] = getattr(runtime, "execution_source", "CHAT")
                             owned = await repo.heartbeat_agent_run(
                                 int(runtime.agent_run_id),
                                 event_seq=live.seq,
                                 progress=False,
+                                usage=usage,
                             )
                             await heartbeat_session.commit()
                         finally:
@@ -878,6 +884,11 @@ async def _execute(
                 "request_id": turn.request_id,
                 "conversation_id": turn.conversation_id,
                 "message_id": turn.message_id,
+                "stop_reason": (
+                    exc.data.get("stop_reason")
+                    if isinstance(exc.data, dict)
+                    else None
+                ),
             },
         )
         await append_event_stream(live, seq, "error", {"code": exc.code, "message": exc.message})

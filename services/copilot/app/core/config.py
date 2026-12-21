@@ -139,6 +139,9 @@ class Settings(BaseSettings):
     insight_max_attempts: int = 3
     quota_enforcement_enabled: bool = False
     budget_max_model_calls_per_request: int = 12
+    harness_max_retry_attempts: int = 2
+    harness_circuit_failure_threshold: int = 5
+    harness_circuit_cooldown_seconds: float = 30.0
     mcp_remote_execution_enabled: bool = False
     mcp_allowed_hosts: str = ""
     mcp_egress_proxy_url: str = ""

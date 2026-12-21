@@ -16,9 +16,11 @@ from app.services.quotas import RuntimeGovernance
 
 _UNENFORCED = {
     "tenant_monthly_budget": "金额预算由 reserve_chat_quota 在入口预留；Chat Graph 内部不按金额中断",
+    "token_cost_hard_limit": "Token/费用仅在 Provider 返回真实 usage 后结算；未知用量不虚构、默认不硬中断",
     "graph_checkpoint_resume": "普通 Chat 无 PostgresSaver，中断后不能从节点续跑",
     "approval_as_run_status": "高风险写操作走 Proposal/审批表，不把 AgentRun 置为 AWAITING_APPROVAL",
     "chat_wall_clock_in_test": "测试环境默认不启用治理墙钟超时，避免 30s 误杀现有单测",
+    "circuit_cross_worker": "模型熔断只在当前进程生效，不跨 Worker 共享",
 }
 
 
@@ -45,8 +47,9 @@ def policy_from(
             else min(max_tools, governance.max_tool_calls)
         )
     max_models = prepared.max_model_calls if prepared else None
-    if max_models is not None and settings.budget_max_model_calls_per_request:
-        max_models = min(max_models, settings.budget_max_model_calls_per_request)
+    configured_models = settings.budget_max_model_calls_per_request
+    if configured_models:
+        max_models = configured_models if max_models is None else min(max_models, configured_models)
     wall = prepared.max_execution_seconds if prepared else None
     enforce_wall = wall is not None
     if wall is None and governance is not None and not settings.is_test:
@@ -60,6 +63,9 @@ def policy_from(
         blocked_tools=list(prepared.blocked_tools) if prepared else [],
         max_model_calls=max_models,
         max_tool_calls=max_tools,
+        max_graph_steps=settings.graph_recursion_limit,
+        max_retry_attempts=settings.harness_max_retry_attempts,
+        max_agent_delegations=settings.multi_agent_max_agents,
         max_execution_seconds=wall,
         forbid_write_tools=bool(prepared.forbid_write_tools) if prepared else False,
         allow_multi_agent=(
@@ -69,6 +75,11 @@ def policy_from(
         ),
         consumed_model_calls=int(prepared.consumed_model_calls) if prepared else 0,
         consumed_tool_calls=int(prepared.consumed_tool_calls) if prepared else 0,
+        consumed_graph_steps=int(getattr(prepared, "consumed_graph_steps", 0) or 0) if prepared else 0,
+        consumed_retry_attempts=int(getattr(prepared, "consumed_retry_attempts", 0) or 0) if prepared else 0,
+        consumed_agent_delegations=int(getattr(prepared, "consumed_agent_delegations", 0) or 0)
+        if prepared
+        else 0,
         wall_clock_enforced=enforce_wall,
         notes=notes,
     )
@@ -94,6 +105,7 @@ def apply_execution_policy(
         runtime.max_execution_seconds = policy.max_execution_seconds
     tools = runtime.tools
     if tools is None:
+        _attach_control(runtime, policy)
         return
     if policy.forbid_write_tools:
         tools.forbid_write_tools = True
@@ -119,6 +131,34 @@ def apply_execution_policy(
     tools.calls = max(int(tools.calls or 0), policy.consumed_tool_calls)
     if tools.shared_calls is not None:
         tools.shared_calls[0] = max(int(tools.shared_calls[0] or 0), policy.consumed_tool_calls)
+    _attach_control(runtime, policy)
+
+
+def _attach_control(runtime: AgentRuntime, policy: ExecutionPolicy) -> None:
+    from app.harness.control import ExecutionControl, attach_control
+
+    existing = getattr(runtime, "control", None)
+    if existing is None:
+        attach_control(runtime, ExecutionControl.from_policy(policy, cancelled=runtime.disconnected))
+        return
+    attach_control(runtime, existing)
+
+
+def restore_execution_from_usage(runtime: AgentRuntime, usage: dict[str, Any] | None) -> None:
+    """从 AgentRun.usage 恢复累计预算和循环历史。SSE 重连不得走这条路径清零。"""
+    from app.harness.control import ExecutionControl
+
+    control = getattr(runtime, "control", None)
+    if not isinstance(control, ExecutionControl):
+        return
+    control.restore_from_usage(usage)
+    runtime.model_calls = max(int(runtime.model_calls or 0), control.budget.consumed.model_calls)
+    if runtime.tools is not None:
+        runtime.tools.calls = max(int(runtime.tools.calls or 0), control.budget.consumed.tool_calls)
+        if runtime.tools.shared_calls is not None:
+            runtime.tools.shared_calls[0] = max(
+                int(runtime.tools.shared_calls[0] or 0), control.budget.consumed.tool_calls
+            )
 
 
 def tighten_shared_tool_budget(runtime: AgentRuntime) -> None:
@@ -145,11 +185,13 @@ def merge_usage_stats(
     source: str = "CHAT",
 ) -> dict[str, Any] | None:
     """把真实调用次数并入 usage JSON。未知 Token 保持缺省，不写成 0。"""
-    payload: dict[str, Any] = dict(raw_usage) if isinstance(raw_usage, dict) else {}
-    payload["model_calls"] = int(runtime.model_calls or 0)
-    if runtime.tools is not None:
-        payload["tool_calls"] = int(runtime.tools.calls or 0)
+    from app.harness.control import snapshot_usage
+
+    payload = snapshot_usage(runtime, raw_usage)
     payload["execution_source"] = source
+    payload["model_calls"] = max(int(payload.get("model_calls") or 0), int(runtime.model_calls or 0))
+    if runtime.tools is not None:
+        payload["tool_calls"] = max(int(payload.get("tool_calls") or 0), int(runtime.tools.calls or 0))
     if not payload:
         return None
     return payload

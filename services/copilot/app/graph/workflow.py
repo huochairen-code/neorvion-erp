@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import re
 import time
 import uuid
@@ -79,6 +80,7 @@ class AgentRuntime:
     max_execution_seconds: int | None = None
     execution_source: str = "CHAT"
     parent_run_id: int | None = None
+    control: Any = None
 
 
 class CopilotWorkflow:
@@ -107,14 +109,22 @@ class CopilotWorkflow:
 
     async def _agent_node(self, state: CopilotState, runtime: Runtime[AgentRuntime]) -> dict:
         """调用模型并仅把自然语言 delta 发给客户端，工具参数保持为内部结构。"""
-        if await runtime.context.disconnected():
-            raise AppError("客户端已断开", code=49900, status_code=499)
-        if (
-            runtime.context.max_model_calls is not None
-            and runtime.context.model_calls >= runtime.context.max_model_calls
-        ):
-            raise AppError("Agent 模型调用次数已达上限", code=42978, status_code=429)
-        runtime.context.model_calls += 1
+        control = getattr(runtime.context, "control", None)
+        if control is not None:
+            await control.before_model(
+                local_calls=int(runtime.context.model_calls or 0),
+                local_limit=runtime.context.max_model_calls,
+            )
+            runtime.context.model_calls += 1
+        else:
+            if await runtime.context.disconnected():
+                raise AppError("客户端已断开", code=49900, status_code=499)
+            if (
+                runtime.context.max_model_calls is not None
+                and runtime.context.model_calls >= runtime.context.max_model_calls
+            ):
+                raise AppError("Agent 模型调用次数已达上限", code=42978, status_code=429)
+            runtime.context.model_calls += 1
         from app.context.budget import apply_runtime_budget
 
         packed = apply_runtime_budget(list(state["messages"]), system_prompt=self.system_prompt)
@@ -175,20 +185,62 @@ class CopilotWorkflow:
             if self.executor
             else []
         )
+        async def _stream_once() -> None:
+            nonlocal usage, finish_reason, calls, chunks
+            chunks = []
+            usage = None
+            finish_reason = None
+            calls = ()
+            timeout_seconds = (
+                control.model_timeout(settings.chat_timeout_seconds)
+                if control is not None
+                else settings.chat_timeout_seconds
+            )
+            try:
+                async with asyncio.timeout(max(0.01, timeout_seconds)):
+                    async for delta in self.adapter.stream(
+                        state["messages"],
+                        tools=cast(list[ModelToolDefinition] | None, definitions or None),
+                        tool_choice="auto" if definitions else None,
+                    ):
+                        if await runtime.context.disconnected():
+                            raise AppError("客户端已断开", code=49900, status_code=499)
+                        if delta.text:
+                            chunks.append(delta.text)
+                            runtime.stream_writer({"event": "message", "data": {"delta": delta.text}})
+                        if delta.finished:
+                            usage = delta.usage
+                            calls = delta.tool_calls
+                            finish_reason = delta.finish_reason
+            except TimeoutError as exc:
+                raise AppError("模型服务响应超时", code=50460, status_code=504) from exc
+
         try:
-            async for delta in self.adapter.stream(
-                state["messages"],
-                tools=cast(list[ModelToolDefinition] | None, definitions or None),
-                tool_choice="auto" if definitions else None,
-            ):
-                if delta.text:
-                    chunks.append(delta.text)
-                    runtime.stream_writer({"event": "message", "data": {"delta": delta.text}})
-                if delta.finished:
-                    usage = delta.usage
-                    calls = delta.tool_calls
-                    finish_reason = delta.finish_reason
+            if control is not None:
+
+                def _consume_retry() -> int:
+                    runtime.context.model_calls += 1
+                    control.budget.consume_model_call()
+                    return control.budget.consume_retry()
+
+                await control.retry.run(
+                    _stream_once,
+                    consume_retry=_consume_retry,
+                    remaining_seconds=control.budget.remaining_seconds,
+                    cancelled=runtime.context.disconnected,
+                    write_unsafe=False,
+                )
+            else:
+                await _stream_once()
+            if control is not None:
+                control.after_model(
+                    settlement_id=model_call_id,
+                    usage=usage if isinstance(usage, dict) else None,
+                    error=None,
+                )
         except Exception as exc:
+            if control is not None:
+                control.after_model(settlement_id=model_call_id, usage=None, error=exc)
             runtime.stream_writer(
                 {
                     "event": "model_call_error",
@@ -198,6 +250,14 @@ class CopilotWorkflow:
                         "agent_task_id": runtime.context.agent_task_id,
                         "duration_ms": round((time.monotonic() - model_started) * 1000),
                         "error_code": exc.code if isinstance(exc, AppError) else 50268,
+                        "stop_reason": (
+                            exc.data.get("stop_reason")
+                            if isinstance(exc, AppError) and isinstance(exc.data, dict)
+                            else None
+                        ),
+                        "attempt": int(control.budget.consumed.retry_attempts) + 1
+                        if control is not None
+                        else 1,
                     },
                 }
             )
@@ -338,6 +398,8 @@ class CopilotWorkflow:
         """顺序执行本轮工具，输出生命周期事件，并把失败作为可解释结果交还模型。"""
         if self.executor is None or runtime.context.tools is None:
             raise AppError("ERP 工具未配置", code=50370, status_code=503)
+        if runtime.context.control is not None:
+            runtime.context.tools.control = runtime.context.control
         if state["tool_rounds"] > settings.tool_max_rounds:
             raise AppError("工具推理轮数已达上限", code=42973, status_code=429)
         messages = list(state["messages"])
@@ -385,6 +447,18 @@ class CopilotWorkflow:
                 runtime.context.tools.agent_name = runtime.context.agent_name
                 result = await self.executor.execute(call, runtime.context.tools)
             except AppError as exc:
+                reason = exc.data.get("stop_reason") if isinstance(exc.data, dict) else None
+                if exc.code == 49900 or reason in {
+                    "BUDGET_EXCEEDED",
+                    "LOOP_DETECTED",
+                    "RUN_TIMEOUT",
+                    "TOOL_TIMEOUT",
+                    "RETRY_EXHAUSTED",
+                    "CIRCUIT_OPEN",
+                    "CANCELLED",
+                    "RECOVERY_BLOCKED",
+                }:
+                    raise
                 runtime.context.tools.tool_events.append(
                     {
                         "tool_call_id": event_id,
@@ -479,11 +553,23 @@ class CopilotWorkflow:
     async def stream(
         self, messages: list[ModelMessage], *, context: AgentRuntime | None = None
     ) -> AsyncGenerator[dict, None]:
-        async for item in self.graph.astream(
-            self._initial(messages),
-            context=context or AgentRuntime(),
-            config={"recursion_limit": settings.graph_recursion_limit},
-            stream_mode="custom",
-        ):
-            if isinstance(item, dict):
-                yield item
+        try:
+            from langgraph.errors import GraphRecursionError
+        except ImportError:  # pragma: no cover
+            GraphRecursionError = RuntimeError  # type: ignore[misc,assignment]
+        try:
+            async for item in self.graph.astream(
+                self._initial(messages),
+                context=context or AgentRuntime(),
+                config={"recursion_limit": settings.graph_recursion_limit},
+                stream_mode="custom",
+            ):
+                if isinstance(item, dict):
+                    yield item
+        except GraphRecursionError as exc:
+            raise AppError(
+                "图执行步数已达上限，已停止以免空转。",
+                code=42974,
+                status_code=429,
+                data={"stop_reason": "BUDGET_EXCEEDED", "budget_field": "graph_steps"},
+            ) from exc

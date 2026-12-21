@@ -152,6 +152,7 @@ class ConversationService:
                 model_calls = sum(int(item.model_calls or 0) for item in task_rows)
             if tool_calls is None and task_rows:
                 tool_calls = sum(int(item.tool_calls or 0) for item in task_rows)
+            loop = usage.get("loop") if isinstance(usage.get("loop"), dict) else {}
             runs_by_message.setdefault(run.message_id, []).append(
                 AgentRunOut(
                     id=run.id,
@@ -166,6 +167,21 @@ class ConversationService:
                     business_task_id=getattr(run, "business_task_id", None),
                     model_calls=int(model_calls) if model_calls is not None else None,
                     tool_calls=int(tool_calls) if tool_calls is not None else None,
+                    graph_steps=int(usage["graph_steps"]) if usage.get("graph_steps") is not None else None,
+                    retry_attempts=int(usage["retry_attempts"]) if usage.get("retry_attempts") is not None else None,
+                    agent_delegations=int(usage["agent_delegations"])
+                    if usage.get("agent_delegations") is not None
+                    else None,
+                    max_model_calls=int(usage["max_model_calls"]) if usage.get("max_model_calls") is not None else None,
+                    max_tool_calls=int(usage["max_tool_calls"]) if usage.get("max_tool_calls") is not None else None,
+                    prompt_tokens=int(usage["prompt_tokens"]) if usage.get("prompt_tokens") is not None else None,
+                    completion_tokens=int(usage["completion_tokens"])
+                    if usage.get("completion_tokens") is not None
+                    else None,
+                    tokens_source=str(usage["tokens_source"]) if usage.get("tokens_source") else None,
+                    stop_reason=str(usage["stop_reason"]) if usage.get("stop_reason") else None,
+                    loop_kind=str(loop["last_kind"]) if loop.get("last_kind") else None,
+                    deadline_at=str(usage["deadline_at"]) if usage.get("deadline_at") else None,
                     error_code=getattr(run, "error_code", None),
                     execution_source=str(usage["execution_source"]) if usage.get("execution_source") else None,
                 )

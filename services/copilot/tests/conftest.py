@@ -62,11 +62,14 @@ def make_context(
 @pytest.fixture(autouse=True)
 def _isolate_chat_hub() -> Iterator[None]:
     """每个测试使用干净的进程内 Hub，避免 message_id 撞车把旧 cancel 带到新请求。"""
+    from app.harness.circuit import reset_breakers
     from app.services.chat_run import hub
 
     hub._runs.clear()
+    reset_breakers()
     yield
     hub._runs.clear()
+    reset_breakers()
 
 
 @pytest.fixture

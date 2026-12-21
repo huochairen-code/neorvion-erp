@@ -219,6 +219,11 @@ async def export_agent_runs(
                 "business_task_id": row.business_task_id,
                 "route_reason": row.route_reason,
                 "request_id": row.request_id,
+                "execution_source": (row.usage or {}).get("execution_source")
+                if isinstance(row.usage, dict)
+                else None,
+                "model_calls": (row.usage or {}).get("model_calls") if isinstance(row.usage, dict) else None,
+                "tool_calls": (row.usage or {}).get("tool_calls") if isinstance(row.usage, dict) else None,
             },
         }
         for row in rows

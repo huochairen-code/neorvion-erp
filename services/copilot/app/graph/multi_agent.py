@@ -104,8 +104,9 @@ class MultiAgentWorkflow:
             else frozenset()
         )
         if runtime.context.tools is not None:
-            runtime.context.tools.shared_calls = [0]
-            runtime.context.tools.global_call_limit = settings.tool_max_calls
+            from app.harness.policy import tighten_shared_tool_budget
+
+            tighten_shared_tool_budget(runtime.context)
         permitted = [
             name
             for name in decision.agents

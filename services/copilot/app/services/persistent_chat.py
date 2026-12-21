@@ -469,10 +469,16 @@ class PersistentChatService:
                 )
                 enriched |= skill_session.public_data
             raw_usage = data.get("usage")
+            from app.harness.policy import merge_usage_stats
+
             await self.repo.finish_agent_run(
                 agent_run_id,
                 status="DEGRADED" if data.get("degraded") else "SUCCEEDED",
-                usage=raw_usage if isinstance(raw_usage, dict) else None,
+                usage=merge_usage_stats(
+                    raw_usage if isinstance(raw_usage, dict) else None,
+                    runtime,
+                    source=getattr(runtime, "execution_source", "CHAT") or "CHAT",
+                ),
             )
             await self._remember_task_run(turn, agent_run_id)
             await self.session.commit()

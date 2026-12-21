@@ -24,7 +24,9 @@ class PreparedExecutionContext(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    schema_version: Literal["v16", "v17", "v18"] = Field(default=CONTEXT_SCHEMA_VERSION, description="交接契约版本")
+    schema_version: Literal["v16", "v17", "v18", "v22"] = Field(
+        default=CONTEXT_SCHEMA_VERSION, description="交接契约版本；V22 仅扩展字段，默认仍为 v18"
+    )
 
     request_id: str = Field(description="服务端稳定请求 ID")
     client_request_id: str = Field(default="", description="客户端幂等 ID，可空")
@@ -110,6 +112,13 @@ class PreparedExecutionContext(BaseModel):
     execution_generation: int = Field(default=1, description="fencing token，迟到 Worker 不得覆盖更新代")
     prepared_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     skip_intent: bool = Field(default=True, description="HTTP 已完成预检时后台不得重跑 Intent")
+    execution_source: Literal[
+        "CHAT", "SKILL_CHAT", "EVALUATION_REPLAY", "ECOSYSTEM_SKILL", "INSIGHT", "BACKGROUND"
+    ] = Field(default="CHAT", description="执行来源；身份仍以 TenantContext 为准")
+    parent_run_id: int | None = Field(default=None, description="Multi-Agent 或重试的父 AgentRun ID")
+    consumed_model_calls: int = Field(default=0, description="已消耗模型次数，恢复时不得清零")
+    consumed_tool_calls: int = Field(default=0, description="已消耗工具次数，恢复时不得清零")
+    max_execution_seconds: int | None = Field(default=None, description="墙钟超时；测试默认不从治理回填")
 
     def diagnostic_log(self) -> dict[str, Any]:
         """脱敏诊断字段，禁止写入 Token 或完整工具返回。"""
@@ -138,6 +147,10 @@ class PreparedExecutionContext(BaseModel):
             "rewrite_triggered": bool(self.rewritten_query),
             "loaded_message_count": len(self.loaded_message_ids),
             "skip_intent": self.skip_intent,
+            "execution_source": self.execution_source,
+            "consumed_model_calls": self.consumed_model_calls,
+            "consumed_tool_calls": self.consumed_tool_calls,
+            "max_execution_seconds": self.max_execution_seconds,
         }
 
 
@@ -235,6 +248,11 @@ def capture_prepared_context(
         execution_generation=execution_generation,
         skip_intent=skip_intent,
         user_message_id=getattr(turn, "user_message_id", None),
+        execution_source="SKILL_CHAT" if skill_kind != "none" else "CHAT",
+        consumed_model_calls=int(getattr(runtime, "model_calls", 0) or 0),
+        consumed_tool_calls=int(getattr(tools, "calls", 0) or 0) if tools is not None else 0,
+        max_execution_seconds=getattr(runtime, "max_execution_seconds", None),
+        parent_run_id=getattr(runtime, "parent_run_id", None),
     )
 
 
@@ -265,6 +283,11 @@ def apply_constraint_intersection(runtime: AgentRuntime, prepared: PreparedExecu
         )
     if prepared.skill_agent_groups is not None:
         runtime.skill_agent_groups = prepared.skill_agent_groups
+    runtime.model_calls = max(int(runtime.model_calls or 0), int(prepared.consumed_model_calls or 0))
+    if prepared.max_execution_seconds is not None:
+        runtime.max_execution_seconds = prepared.max_execution_seconds
+    runtime.execution_source = prepared.execution_source
+    runtime.parent_run_id = prepared.parent_run_id
     tools = runtime.tools
     if tools is None:
         return
@@ -290,4 +313,10 @@ def apply_constraint_intersection(runtime: AgentRuntime, prepared: PreparedExecu
         tools.max_calls_override = (
             prepared.max_tool_calls if current_limit is None else min(current_limit, prepared.max_tool_calls)
         )
-        tools.global_call_limit = tools.max_calls_override
+        current_global = tools.global_call_limit
+        tools.global_call_limit = (
+            tools.max_calls_override if current_global is None else min(current_global, tools.max_calls_override)
+        )
+    tools.calls = max(int(tools.calls or 0), int(prepared.consumed_tool_calls or 0))
+    if tools.shared_calls is not None:
+        tools.shared_calls[0] = max(int(tools.shared_calls[0] or 0), int(prepared.consumed_tool_calls or 0))

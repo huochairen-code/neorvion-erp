@@ -7,6 +7,13 @@ import {
   hasVisibleAgentTrace,
 } from '@/lib/runConnection';
 
+function policyStopReason(code: number) {
+  if (code === 42978) return '策略终止：模型调用次数已达上限'
+  if (code === 42972 || code === 42979) return '策略终止：工具调用次数已达上限'
+  if (code === 50482) return '策略终止：执行超时'
+  return `错误码：${code}`
+}
+
 const LABELS: Record<string, string> = {
   single_agent: '单一 Agent',
   supervisor_agent: 'Supervisor',
@@ -45,8 +52,17 @@ export function AgentExecutionPanel({ runs, toolRuns = [] }: { runs: AgentRun[];
           children: (
             <div className="space-y-2">
               {run.route_reason ? <div className="text-xs text-slate-500">{run.route_reason}</div> : null}
-              {run.total_duration_ms != null ? (
-                <div className="text-xs text-slate-500">耗时 {run.total_duration_ms} ms</div>
+              {(() => {
+                const stats = [
+                  run.total_duration_ms != null ? `耗时 ${run.total_duration_ms} ms` : null,
+                  run.model_calls != null ? `模型 ${run.model_calls}` : null,
+                  run.tool_calls != null ? `工具 ${run.tool_calls}` : null,
+                ].filter(Boolean)
+                return stats.length ? <div className="text-xs text-slate-500">{stats.join(' · ')}</div> : null
+              })()}
+              {run.request_id ? <div className="text-xs text-slate-400">Trace {run.request_id}</div> : null}
+              {run.error_code ? (
+                <div className="text-xs text-red-600">{policyStopReason(run.error_code)}</div>
               ) : null}
               {run.tasks.length ? (
                 run.tasks.map((task) => {

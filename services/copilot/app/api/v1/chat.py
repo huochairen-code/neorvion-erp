@@ -17,6 +17,7 @@ from app.core.exceptions import AppError
 from app.erp.client import get_erp_client
 from app.execution.context import capture_prepared_context
 from app.graph.workflow import AgentRuntime
+from app.harness.coordinator import AgentHarness
 from app.intent.integration import (
     IntentClarification,
     apply_resolution_to_runtime,
@@ -530,6 +531,21 @@ async def chat_stream(
                         skip_intent=True,
                         history_cutoff_message_id=turn.history_cutoff_message_id,
                     )
+                    execution_request = AgentHarness().request_from_verified(
+                        context=context,
+                        request_id=turn.request_id,
+                        user_input=payload.message or "",
+                        client_request_id=payload.client_request_id or "",
+                        conversation_id=turn.conversation_id,
+                        task_id=runtime.business_task_id or payload.business_task_id,
+                        skill_mode=payload.skill_mode or "AUTO",
+                        explicit_skill_key=payload.skill_key,
+                        source="SKILL_CHAT" if _active_skill(skill_session) is not None else "CHAT",
+                        retry_of_message_id=payload.retry_of_message_id,
+                    )
+                    prepared = AgentHarness().stamp_prepared(
+                        prepared, request=execution_request, governance=governance
+                    )
                     logger.info("PREPARED_CONTEXT %s", prepared.diagnostic_log())
                     await start_persistent_run(
                         turn=turn,
@@ -667,6 +683,7 @@ async def chat_stream(
                 {"code": exc.code, "message": exc.message, "request_id": stream_request_id} | ids,
             )
         except Exception as exc:
+            logger.exception("chat stream failed request_id=%s", stream_request_id)
             running_skill = _active_skill(skill_session)
             if persistent_turn is not None and persistent_service is not None:
                 await persistent_service.fail_before_run(persistent_turn, 50268)

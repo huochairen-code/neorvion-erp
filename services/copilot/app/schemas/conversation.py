@@ -110,6 +110,12 @@ class AgentRunOut(BaseModel):
     )
     event_seq: int = Field(default=0, description="该 Run 已发布事件的最大序号，用于 SSE 增量订阅")
     interrupt_reason: str | None = Field(default=None, description="中断或取消请求原因，不含敏感细节")
+    request_id: str | None = Field(default=None, description="与 Trace / SSE 关联的 request_id")
+    business_task_id: int | None = Field(default=None, description="本轮业务 Task")
+    model_calls: int | None = Field(default=None, description="真实模型调用次数；未知为 null")
+    tool_calls: int | None = Field(default=None, description="真实工具调用次数；未知为 null")
+    error_code: int | None = Field(default=None, description="策略终止或失败错误码")
+    execution_source: str | None = Field(default=None, description="CHAT / SKILL_CHAT 等来源")
 
 
 class SkillRunSummaryOut(BaseModel):

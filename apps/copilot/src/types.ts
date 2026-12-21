@@ -1,7 +1,7 @@
 export interface ToolRun {id:number;message_id:number;tool_call_id:string;tool_name:string;agent_task_id?:string|null;status:string;duration_ms:number|null;input_summary:string|null;output_summary:string|null;error_code:number|null;created_at:string;completed_at:string|null}
 export interface Evidence {citation_id:string;source_type:'ERP'|'KNOWLEDGE';resource_type:string;resource_id:string|null;knowledge_base_id:number|null;document_id:number|null;chunk_id:number|null;title:string;excerpt:string|null;source_version:number|null;metadata:Record<string,unknown>;observed_at:string;access_status:'ACTIVE'|'STALE'|'FORBIDDEN'|'MISSING'|'UNAVAILABLE';source_agent?:string|null;agent_task_id?:string|null}
 export interface AgentTaskRun {agent_name:string;task_id:string;status:string;duration_ms:number|null;model_calls:number;tool_calls:number;evidence_count:number;error_code:number|null}
-export interface AgentRun {id:number|string;graph_type:string;status:string;route_reason:string|null;total_duration_ms:number|null;tasks:AgentTaskRun[]}
+export interface AgentRun {id:number|string;graph_type:string;status:string;route_reason:string|null;total_duration_ms:number|null;tasks:AgentTaskRun[];request_id?:string|null;business_task_id?:number|null;model_calls?:number|null;tool_calls?:number|null;error_code?:number|null;execution_source?:string|null}
 export interface SkillRunSummary {id:number;skill_id:number;skill_key:string;skill_name:string;skill_version:number;status:string;selection_method:string|null;selection_reason?:string|null;plan_id?:number|null;plan_step_key?:string|null;missing_fields?:string[];loaded_resources:string[];safe_error:string|null}
 export interface BusinessTask {
   id: number

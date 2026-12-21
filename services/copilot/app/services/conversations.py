@@ -144,6 +144,14 @@ class ConversationService:
         orm_runs_by_message: dict[int, list] = {}
         for run in agent_runs:
             orm_runs_by_message.setdefault(run.message_id, []).append(run)
+            usage = run.usage if isinstance(run.usage, dict) else {}
+            task_rows = tasks_by_run.get(run.id, [])
+            model_calls = usage.get("model_calls")
+            tool_calls = usage.get("tool_calls")
+            if model_calls is None and task_rows:
+                model_calls = sum(int(item.model_calls or 0) for item in task_rows)
+            if tool_calls is None and task_rows:
+                tool_calls = sum(int(item.tool_calls or 0) for item in task_rows)
             runs_by_message.setdefault(run.message_id, []).append(
                 AgentRunOut(
                     id=run.id,
@@ -151,9 +159,15 @@ class ConversationService:
                     status=run.status,
                     route_reason=run.route_reason,
                     total_duration_ms=run.total_duration_ms,
-                    tasks=tasks_by_run.get(run.id, []),
+                    tasks=task_rows,
                     event_seq=int(getattr(run, "event_seq", 0) or 0),
                     interrupt_reason=getattr(run, "interrupt_reason", None),
+                    request_id=getattr(run, "request_id", None),
+                    business_task_id=getattr(run, "business_task_id", None),
+                    model_calls=int(model_calls) if model_calls is not None else None,
+                    tool_calls=int(tool_calls) if tool_calls is not None else None,
+                    error_code=getattr(run, "error_code", None),
+                    execution_source=str(usage["execution_source"]) if usage.get("execution_source") else None,
                 )
             )
         skills_by_message: dict[int, list[SkillRunSummaryOut]] = {}

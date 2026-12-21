@@ -19,6 +19,18 @@ describe('AgentExecutionPanel', () => {
     expect(html).not.toContain('DEGRADED');
   });
 
+  it('shows policy termination and trace without a Harness admin page', () => {
+    const html = renderToStaticMarkup(<AgentExecutionPanel runs={[{
+      id: 2, graph_type: 'SINGLE_AGENT', status: 'FAILED', route_reason: null, total_duration_ms: 80,
+      tasks: [{agent_name:'sales_agent',task_id:'sales-1',status:'FAILED',duration_ms:80,model_calls:12,tool_calls:0,evidence_count:0,error_code:42978}],
+      request_id: 'req-trace', model_calls: 12, tool_calls: 0, error_code: 42978,
+    }]} />);
+    expect(html).toContain('策略终止：模型调用次数已达上限');
+    expect(html).toContain('Trace req-trace');
+    expect(html).toContain('模型 12');
+    expect(html).not.toContain('Harness');
+  });
+
   it('未完成路由的 PENDING 空 Run 不展示 Agent 协作区域', () => {
     const html = renderToStaticMarkup(<AgentExecutionPanel runs={[{
       id: 53, graph_type: 'PENDING', status: 'INTERRUPTED', route_reason: null, total_duration_ms: null, tasks: [],

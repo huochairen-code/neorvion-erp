@@ -1,5 +1,16 @@
 # Neorvion ERP Copilot 路线图
 
+## V22：Agent Harness 与统一执行契约（代码完成，真实环境未验收）
+
+- 在现有 V16 Runtime 上增加薄协调层 `AgentHarness`，统一 ExecutionRequest / Context / Policy / Event / Result。
+- 不替换 LangGraph，不新建 `harness_runs`，不新增 Redis。Skill 与普通对话继续共用 SSE 后台执行。
+- Replay Evaluation 映射统一契约，禁止回放调用写工具。
+- 恢复执行时保留已消耗模型/工具次数；Multi-Agent 不得把工具上限放宽到 `settings.tool_max_calls`。
+- 学习文档：[V22 实现说明](./v22-agent-harness.md)、[学习指南](./v22-learning-guide.md)。
+- [ ] 真实模型：最大订单 + 库存分析闭环
+- [ ] 浏览器 E2E：SSE 断开后后台继续、取消、重复 `client_request_id`
+- [ ] 生产验收
+
 ## V21：跨服务记忆共享与权限治理（代码完成，真实环境未验收）
 
 - Copilot 承载统一 Memory API；Knowledge 通过 `neorvion_memory` Client 查询/提交候选，禁止直连 Copilot 库。

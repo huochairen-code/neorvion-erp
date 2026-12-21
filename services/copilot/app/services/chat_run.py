@@ -72,19 +72,29 @@ class ChatLiveRun:
     last_progress_at: float = field(default_factory=time.monotonic)
     execution_generation: int = 1
     phase: str = "preparing"
+    business_task_id: int | None = None
+    parent_run_id: int | None = None
 
     async def cancel_requested(self) -> bool:
         return self.cancel.is_set()
 
     def publish(self, event: str, data: dict) -> int:
+        from app.harness.events import correlate_event
+
         self.seq += 1
-        payload = dict(data)
+        payload = correlate_event(
+            event,
+            data,
+            conversation_id=self.conversation_id,
+            message_id=self.message_id,
+            request_id=self.request_id,
+            task_id=self.business_task_id,
+            parent_run_id=self.parent_run_id,
+            event_id=self.seq,
+        )
         payload["event_id"] = self.seq
         payload["sequence"] = self.seq
         payload["run_id"] = self.message_id
-        payload.setdefault("message_id", self.message_id)
-        payload.setdefault("conversation_id", self.conversation_id)
-        payload.setdefault("request_id", self.request_id)
         payload["execution_generation"] = self.execution_generation
         item = (self.seq, event, payload)
         self.log.append(item)
@@ -476,6 +486,7 @@ async def ensure_live_run(turn: Any, auth: ChatRunAuth, *, generation: int = 1) 
             request_id=turn.request_id,
             execution_generation=generation,
             phase="preparing",
+            business_task_id=getattr(turn, "business_task_id", None),
         )
         hub.register(live)
         live.heartbeat_task = asyncio.create_task(
@@ -540,6 +551,9 @@ async def start_persistent_run(
                 message_id=turn.message_id,
                 request_id=turn.request_id,
                 execution_generation=getattr(prepared_context, "execution_generation", 1) or 1,
+                business_task_id=getattr(prepared_context, "business_task_id", None)
+                or getattr(turn, "business_task_id", None),
+                parent_run_id=getattr(prepared_context, "parent_run_id", None),
             )
             hub.register(current)
         # 保持 preparing：预检心跳在 Runtime 重建期间仍需续租，避免出现无心跳空窗。
@@ -672,6 +686,9 @@ async def _execute(
             turn.request_id,
             prepared.diagnostic_log() if prepared is not None else {"prepared": False},
         )
+        from app.harness.coordinator import AgentHarness
+
+        harness = AgentHarness()
         skill_session = None
         if prepared is not None and prepared.skip_intent:
             skip_intent = True
@@ -746,9 +763,20 @@ async def _execute(
             completed = True
             await _quota("release")
             return
+        harness.bind_runtime(
+            runtime,
+            governance=governance,
+            prepared=prepared,
+            source=prepared.execution_source if prepared is not None else "CHAT",
+        )
+        if live.business_task_id is None:
+            live.business_task_id = getattr(runtime, "business_task_id", None) or getattr(
+                turn, "business_task_id", None
+            )
         live.phase = "running"
         answer_prefix: list[str] = []
         last_snapshot = 0.0
+        run_started_at = time.monotonic()
 
         async def owned_heartbeat() -> None:
             """独立短事务续租。禁止与 Graph 共用 AsyncSession，否则 LLM 等待期间会并发 commit。"""
@@ -807,9 +835,12 @@ async def _execute(
             if name == "done":
                 completed = True
                 await _quota("settle", data.get("usage"))
-            if settings.execution_timeout_enabled() and (
+            idle_timeout = settings.execution_timeout_enabled() and (
                 time.monotonic() - live.last_progress_at > settings.chat_execution_timeout_seconds
-            ):
+            )
+            wall = runtime.max_execution_seconds
+            wall_timeout = wall is not None and (time.monotonic() - run_started_at) > wall
+            if idle_timeout or wall_timeout:
                 runtime.termination_status = MessageStatus.TIMED_OUT.value
                 runtime.termination_code = 50482
                 raise AppError("任务执行超时", code=50482, status_code=504)

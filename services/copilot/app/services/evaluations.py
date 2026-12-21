@@ -828,7 +828,29 @@ class ReplayEvaluationRunner:
                 case_run.error_code = 40493
                 continue
             result = await self.case_result(run, case)
+            from app.harness.coordinator import AgentHarness
+
+            eval_context = TenantContext(
+                user_id=run.user_id,
+                tenant_id=run.tenant_id,
+                member_id=0,
+                is_owner=False,
+                role="EVALUATION",
+                role_codes=("EVALUATION",),
+                permission_codes=frozenset(),
+                token_jti=f"evaluation-{run.id}",
+                token_version=0,
+                authz_version=0,
+            )
+            _request, execution = AgentHarness().wrap_replay_case(
+                evaluation_run_id=run.id,
+                case_key=str(case_run.case_key),
+                tenant_context=eval_context,
+                user_input=str(case.get("user_input") or ""),
+                fixture=result if isinstance(result, dict) else None,
+            )
             if isinstance(result, dict):
+                result = {**result, "execution": execution.model_dump(mode="json")}
                 raw_usage = result.get("usage")
                 usage = raw_usage if isinstance(raw_usage, dict) else {}
                 next_tokens = (

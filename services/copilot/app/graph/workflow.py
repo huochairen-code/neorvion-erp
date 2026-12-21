@@ -76,6 +76,9 @@ class AgentRuntime:
     token_budget: dict[str, Any] = field(default_factory=dict)
     context_debug: dict[str, Any] = field(default_factory=dict)
     emit_context_debug: bool = False
+    max_execution_seconds: int | None = None
+    execution_source: str = "CHAT"
+    parent_run_id: int | None = None
 
 
 class CopilotWorkflow:

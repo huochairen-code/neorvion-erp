@@ -28,6 +28,8 @@
   --nv-overlay: rgba(0, 0, 0, 0.45);
   --nv-code-bg: #0f172a;
   --nv-code-text: #e2e8f0;
+  --nv-selection-bg: #355a92;
+  --nv-selection-text: #f5f7fa;
   --nv-bg: var(--nv-bg-layout);
   --nv-header: var(--nv-bg-header);
   --nv-header-height: 56px;
@@ -39,9 +41,10 @@ body {
   color: var(--nv-text-primary);
 }
 
-::selection {
-  background: var(--nv-bg-selected);
-  color: var(--nv-text-primary);
+::selection,
+*::selection {
+  background-color: var(--nv-selection-bg);
+  color: var(--nv-selection-text);
 }
 
 * {

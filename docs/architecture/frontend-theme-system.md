@@ -71,6 +71,7 @@ packages/theme/src/
 | `--nv-border` | 边框 |
 | `--nv-primary` | 品牌色 |
 | `--nv-bg-hover` / `--nv-bg-selected` | 交互底 |
+| `--nv-selection-bg` / `--nv-selection-text` | 文字选中高亮（勿复用 `--nv-bg-selected`） |
 | `--nv-success` / `--nv-warning` / `--nv-error` / `--nv-info` | 语义色 |
 
 业务组件应使用这些变量，而不是读取 Zustand 或把主题变化当作重挂载 `key`。

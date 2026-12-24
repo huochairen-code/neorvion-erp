@@ -29,6 +29,8 @@ export function tokensToCssVars(tokens: ThemeTokens): Record<string, string> {
     [CSS_VAR_NAMES.overlay]: tokens.overlay,
     [CSS_VAR_NAMES.codeBg]: tokens.codeBg,
     [CSS_VAR_NAMES.codeText]: tokens.codeText,
+    [CSS_VAR_NAMES.selectionBg]: tokens.selectionBg,
+    [CSS_VAR_NAMES.selectionText]: tokens.selectionText,
     '--nv-bg': tokens.bgLayout,
     '--nv-header': tokens.bgHeader,
   };

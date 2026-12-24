@@ -73,6 +73,9 @@ export interface ThemeTokens {
   overlay: string;
   codeBg: string;
   codeText: string;
+  /** 文字选中高亮底，不得复用 bgSelected（聊天气泡等已占用该色）。 */
+  selectionBg: string;
+  selectionText: string;
 }
 
 export interface ThemePreset {

@@ -20,6 +20,24 @@ describe('deriveTokens', () => {
     }
   });
 
+  it('选中高亮与气泡底色分离，且文字对比达到 WCAG AA', () => {
+    for (const preset of THEME_PRESETS) {
+      const { tokens } = deriveTokens(preset.seed);
+      assert.notEqual(
+        tokens.selectionBg.toLowerCase(),
+        tokens.bgSelected.toLowerCase(),
+        `${preset.id} 选中底色不应复用 bgSelected`,
+      );
+      assert.ok(
+        contrastRatio(tokens.selectionText, tokens.selectionBg) >= 4.5,
+        `${preset.id} 选中文字对比不足`,
+      );
+    }
+    const classic = deriveTokens(THEME_PRESETS.find((item) => item.id === 'classic-light')!.seed);
+    assert.equal(classic.tokens.selectionBg, '#355A92');
+    assert.equal(classic.tokens.selectionText, '#F5F7FA');
+  });
+
   it('自定义颜色会生成 hover / selected / 语义色，而不是只改背景', () => {
     const { tokens } = deriveTokens({
       background: '#111827',

@@ -6,6 +6,9 @@ import { adjustHex, mixHex, normalizeHex, withAlpha } from './parse';
 const SUCCESS = { light: '#389E0D', dark: '#73D13D' };
 const WARNING = { light: '#D48806', dark: '#E8B339' };
 const ERROR = { light: '#CF1322', dark: '#FF7875' };
+/** 选中高亮：中饱和蓝底 + 浅色字，浅色气泡与深色底上都可辨。 */
+const SELECTION_BG = '#355A92';
+const SELECTION_TEXT = '#F5F7FA';
 
 export interface DeriveResult {
   seed: ThemeSeed;
@@ -147,6 +150,12 @@ export function deriveTokens(seed: ThemeSeed): DeriveResult {
   const codeBg = scheme === 'dark' ? mixHex(container, '#000000', 0.35) : '#0F172A';
   const codeText = scheme === 'dark' ? textPrimary : '#E2E8F0';
 
+  const selectionBg = scheme === 'dark' ? mixHex(SELECTION_BG, '#FFFFFF', 0.12) : SELECTION_BG;
+  const selectionText =
+    contrastRatio(SELECTION_TEXT, selectionBg) >= WCAG_AA_NORMAL
+      ? SELECTION_TEXT
+      : bestReadable(selectionBg);
+
   const tokens: ThemeTokens = {
     bgLayout: background,
     bgContainer: container,
@@ -174,6 +183,8 @@ export function deriveTokens(seed: ThemeSeed): DeriveResult {
     overlay,
     codeBg,
     codeText,
+    selectionBg,
+    selectionText,
   };
 
   if (hexLuminance(background) > 0.9 && scheme === 'dark') {

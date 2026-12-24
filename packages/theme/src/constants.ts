@@ -61,6 +61,8 @@ export const CSS_VAR_NAMES = {
   overlay: '--nv-overlay',
   codeBg: '--nv-code-bg',
   codeText: '--nv-code-text',
+  selectionBg: '--nv-selection-bg',
+  selectionText: '--nv-selection-text',
 } as const;
 
 /** 兼容各应用已有的短名变量。 */

@@ -3,31 +3,49 @@
 import secrets
 
 from neorvion_security.snapshot import csrf_key, refresh_key
+from redis import RedisError
 
 from app.core.config import settings
+from app.core.exceptions import AppError
 from app.core.redis import redis_client
 
 
+def _unavailable() -> AppError:
+    return AppError("授权状态暂时不可用", code=50313, status_code=503)
+
+
 def save_refresh_session(*, jti: str, user_id: int, ttl_seconds: int, csrf_token: str) -> None:
-    redis_client.set(refresh_key(jti), str(user_id), ex=ttl_seconds)
-    redis_client.set(csrf_key(jti), csrf_token, ex=ttl_seconds)
+    try:
+        redis_client.set(refresh_key(jti), str(user_id), ex=ttl_seconds)
+        redis_client.set(csrf_key(jti), csrf_token, ex=ttl_seconds)
+    except RedisError as exc:
+        raise _unavailable() from exc
 
 
 def consume_refresh_session(jti: str) -> tuple[int, str] | None:
     """GETDEL：并发刷新时只有一个请求能拿到旧会话。"""
-    user_id = redis_client.getdel(refresh_key(jti))
-    csrf = redis_client.getdel(csrf_key(jti))
+    try:
+        user_id = redis_client.getdel(refresh_key(jti))
+        csrf = redis_client.getdel(csrf_key(jti))
+    except RedisError as exc:
+        raise _unavailable() from exc
     if user_id is None:
         return None
     return int(user_id), str(csrf or "")
 
 
 def revoke_refresh_session(jti: str) -> None:
-    redis_client.delete(refresh_key(jti), csrf_key(jti))
+    try:
+        redis_client.delete(refresh_key(jti), csrf_key(jti))
+    except RedisError as exc:
+        raise _unavailable() from exc
 
 
 def peek_csrf(jti: str) -> str | None:
-    value = redis_client.get(csrf_key(jti))
+    try:
+        value = redis_client.get(csrf_key(jti))
+    except RedisError as exc:
+        raise _unavailable() from exc
     return str(value) if value is not None else None
 
 

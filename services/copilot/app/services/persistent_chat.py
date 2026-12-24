@@ -36,6 +36,12 @@ class PersistentTurn:
     legacy_unassigned: bool = False
 
 
+def _intent_resolution(runtime: AgentRuntime) -> object | None:
+    """这里的 runtime 就是 AgentRuntime，不是 LangGraph 的 Runtime[AgentRuntime]。"""
+    host = getattr(runtime, "context", runtime)
+    return getattr(host, "intent_resolution", None) or getattr(runtime, "intent_resolution", None)
+
+
 class PersistentChatService:
     def __init__(
         self, session: AsyncSession, context: TenantContext, workflow: MultiAgentWorkflow
@@ -353,9 +359,7 @@ class PersistentChatService:
                 output_summary=str(getattr(runtime, "execution_source", None) or "CHAT"),
             ),
         )
-        intent = getattr(runtime.context, "intent_resolution", None) or getattr(
-            runtime, "intent_resolution", None
-        )
+        intent = _intent_resolution(runtime)
         if intent is not None:
             decision = getattr(intent, "decision", None) or getattr(intent, "public_status", None)
             await self.repo.record_observability_span(

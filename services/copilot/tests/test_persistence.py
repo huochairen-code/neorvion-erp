@@ -7,7 +7,7 @@ import pytest
 from app.core.exceptions import AppError
 from app.graph.workflow import AgentRuntime
 from app.schemas.chat import ChatMessageIn, ChatRequest
-from app.services.persistent_chat import PersistentChatService, PersistentTurn
+from app.services.persistent_chat import PersistentChatService, PersistentTurn, _intent_resolution
 
 
 def row(role: str, content: str, *, status: str = "COMPLETED", protocol=None):
@@ -20,6 +20,13 @@ def test_persistent_request_requires_idempotency_fields() -> None:
             conversation_id=1,
             messages=[ChatMessageIn(role="user", content="伪造历史")],
         )
+
+
+def test_intent_resolution_reads_from_agent_runtime_not_langgraph_wrapper() -> None:
+    resolution = SimpleNamespace(decision="applied")
+    runtime = AgentRuntime(intent_resolution=resolution)
+    assert not hasattr(runtime, "context")
+    assert _intent_resolution(runtime) is resolution
 
 
 def test_history_keeps_tool_call_and_result_together() -> None:
@@ -59,10 +66,14 @@ class FakeSession:
 class FakeRepo:
     def __init__(self):
         self.events = []
+        self.spans = []
         self.finished = []
 
     async def begin_agent_run(self, conversation_id, message_id, request_id, **_kwargs):
-        return SimpleNamespace(id=91)
+        return SimpleNamespace(id=91, started_at=None)
+
+    async def record_observability_span(self, run_id, span):
+        self.spans.append(span)
 
     async def get_owned_message(self, conversation_id, message_id):
         return SimpleNamespace(status="RUNNING")

@@ -181,8 +181,44 @@ class ToolExecutor:
                     request_id=runtime.request_id,
                 )
 
+        from neorvion_observability import business_attributes, record_duration_ms, set_span_status, start_span
+
         try:
-            result = await self._run_tool_body(runtime, call, _invoke, write_unsafe=False)
+            with start_span(
+                f"copilot.tool.{call.name}",
+                attributes=business_attributes(
+                    request_id=runtime.request_id,
+                    tool_name=call.name,
+                    agent_name=runtime.agent_name,
+                    tenant_id=runtime.tenant.tenant_id,
+                ),
+            ) as tool_span:
+                try:
+                    result = await self._run_tool_body(runtime, call, _invoke, write_unsafe=False)
+                except Exception as exc:
+                    set_span_status(tool_span, error=exc)
+                    record_duration_ms(
+                        "neorvion.tool.duration",
+                        (time.monotonic() - started) * 1000,
+                        {
+                            "service_name": "copilot",
+                            "operation": "copilot.tool",
+                            "status": "ERROR",
+                            "tool_name": call.name,
+                        },
+                    )
+                    raise
+                set_span_status(tool_span)
+                record_duration_ms(
+                    "neorvion.tool.duration",
+                    (time.monotonic() - started) * 1000,
+                    {
+                        "service_name": "copilot",
+                        "operation": "copilot.tool",
+                        "status": "OK",
+                        "tool_name": call.name,
+                    },
+                )
         except TimeoutError as exc:
             raise AppError("工具执行超时", code=50472, status_code=504) from exc
         evidences = self._build_evidence(spec.source, call, result, runtime)

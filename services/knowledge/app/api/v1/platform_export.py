@@ -163,6 +163,7 @@ async def export_retrieval_logs(
                     "vector_ms": stages.get("vector_ms"),
                     "keyword_ms": stages.get("keyword_ms"),
                     "rerank_ms": stages.get("rerank_ms"),
+                    "otel_trace_id": stages.get("otel_trace_id"),
                     "query_preview": query[:80],
                     "query_hash": hashlib.sha256(query.encode("utf-8")).hexdigest()[:16],
                 },

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import time
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 
@@ -178,6 +179,7 @@ class ChatService:
             return
 
         yield _sse("status", {"stage": "generating", "message_id": assistant.id})
+        from neorvion_observability import business_attributes, record_duration_ms, start_span
         history = await self._history_messages(
             conversation.id,
             exclude_id=assistant.id,
@@ -205,21 +207,45 @@ class ChatService:
         ).messages
         chunks: list[str] = []
         usage = None
+        first_token_ms = None
+        gen_started = time.perf_counter()
         try:
-            client = get_chat_client()
-            async for delta in client.stream(prompt):
-                if await disconnected():
-                    await self._cancel_assistant(assistant.id, "".join(chunks))
-                    yield _sse("error", {"message": "生成已取消", "code": 49901})
-                    return
-                if delta.text:
-                    chunks.append(delta.text)
-                    yield _sse("token", {"text": delta.text})
-                if delta.finished:
-                    usage = {
-                        "prompt_tokens": delta.prompt_tokens,
-                        "completion_tokens": delta.completion_tokens,
-                    }
+            with start_span(
+                "knowledge.rag.generate",
+                attributes=business_attributes(
+                    tenant_id=self.context.tenant_id,
+                    conversation_id=conversation.id,
+                    run_id=assistant.id,
+                    request_type="RAG",
+                ),
+            ) as gen_span:
+                client = get_chat_client()
+                async for delta in client.stream(prompt):
+                    if await disconnected():
+                        await self._cancel_assistant(assistant.id, "".join(chunks))
+                        yield _sse("error", {"message": "生成已取消", "code": 49901})
+                        return
+                    if delta.text:
+                        chunks.append(delta.text)
+                        if first_token_ms is None:
+                            first_token_ms = int((time.perf_counter() - gen_started) * 1000)
+                            gen_span.set_attribute("neorvion.sse.first_token_ms", first_token_ms)
+                            gen_span.add_event("sse.first_token")
+                            record_duration_ms(
+                                "neorvion.sse.first_token",
+                                first_token_ms,
+                                {
+                                    "service_name": "knowledge",
+                                    "operation": "sse.first_token",
+                                    "execution_source": "RAG",
+                                },
+                            )
+                        yield _sse("token", {"text": delta.text})
+                    if delta.finished:
+                        usage = {
+                            "prompt_tokens": delta.prompt_tokens,
+                            "completion_tokens": delta.completion_tokens,
+                        }
         except AppError as exc:
             await self._fail_assistant(assistant.id, exc.message)
             yield _sse("error", {"message": exc.message, "code": exc.code})

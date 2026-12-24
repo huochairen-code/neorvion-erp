@@ -107,6 +107,7 @@ export function EvalTargetsPage() {
 
 export function EvalJobDetailPage() {
   const { id } = useParams();
+  const navigate = useNavigate();
   const { message } = App.useApp();
   const client = useQueryClient();
   const tenantId = useFilterStore((s) => s.tenantId);
@@ -149,6 +150,28 @@ export function EvalJobDetailPage() {
           <Descriptions.Item label="触发">{job?.trigger_kind || 'MANUAL'}</Descriptions.Item>
           <Descriptions.Item label="错误">{job?.error_message || '-'}</Descriptions.Item>
         </Descriptions>
+        {((query.data?.related_traces as Array<Record<string, unknown>>) ?? []).length > 0 ? (
+          <p className="mt-2 text-sm">
+            关联 Trace：
+            {((query.data?.related_traces as Array<Record<string, unknown>>) ?? []).map((row) => (
+              <a
+                key={String(row.trace_id)}
+                className="ml-2"
+                onClick={() =>
+                  navigate(
+                    `/data/traces/${row.source_service}/${row.tenant_id}/${encodeURIComponent(String(row.trace_id))}`,
+                  )
+                }
+              >
+                {String(row.trace_id)}
+              </a>
+            ))}
+          </p>
+        ) : (
+          <p className="mt-2 text-xs text-[color:var(--nv-text-secondary)]">
+            {String(query.data?.trace_note || '没有可跳转的评测 Trace。OTel 只作调查证据，不替代评测结论。')}
+          </p>
+        )}
         <p className="mt-2 text-xs text-[color:var(--nv-text-secondary)]">
           估算消耗不得当作账单。actual_usage 来自源评测结果。
         </p>

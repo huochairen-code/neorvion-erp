@@ -167,13 +167,17 @@ async def enqueue_embed_task(
     existed = await tasks.find_active(document.id, TaskType.EMBED.value)
     if existed is not None:
         return None
+    from neorvion_observability import stamp_origin
+
     task = DocumentProcessingTask(
         tenant_id=document.tenant_id,
         knowledge_base_id=document.knowledge_base_id,
         document_id=document.id,
         task_type=TaskType.EMBED.value,
         status=TaskStatus.QUEUED.value,
-        payload={"model": settings.embedding_model, "dimensions": settings.embedding_dimensions},
+        payload=stamp_origin(
+            {"model": settings.embedding_model, "dimensions": settings.embedding_dimensions}
+        ),
         created_by=user_id,
     )
     session.add(task)

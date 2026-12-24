@@ -1,0 +1,61 @@
+# 可观测性组件。默认不随主 compose 启动，避免 4C4G 机器被监控堆吃满。
+#
+# 低资源（推荐腾讯云 4G）：
+#   docker compose -f docker-compose.yml -f deploy/compose/docker-compose.observability.yml up -d jaeger
+#   然后设置 NEORVION_OTEL_ENABLED=true
+#   OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318  （或容器内 http://jaeger:4318）
+#
+# 本地完整：
+#   docker compose -f docker-compose.yml -f deploy/compose/docker-compose.observability.yml --profile otel-full up -d
+#
+# Jaeger UI: http://127.0.0.1:16686
+# Platform 查询：JAEGER_QUERY_URL=http://127.0.0.1:16686
+
+services:
+  jaeger:
+    image: jaegertracing/all-in-one:1.66.0
+    container_name: neorvion-jaeger
+    restart: unless-stopped
+    environment:
+      COLLECTOR_OTLP_ENABLED: "true"
+      SPAN_STORAGE_TYPE: memory
+    command:
+      - "--memory.max-traces=8000"
+    ports:
+      - "16686:16686"
+      - "4317:4317"
+      - "4318:4318"
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "wget -q -O- http://127.0.0.1:16686/ || exit 1",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.119.0
+    container_name: neorvion-otel-collector
+    restart: unless-stopped
+    profiles: ["otel-full"]
+    command: ["--config=/etc/otelcol/config.yaml"]
+    volumes:
+      - ../otel/otel-collector.yaml:/etc/otelcol/config.yaml:ro
+    ports:
+      - "14317:4317"
+      - "14318:4318"
+    depends_on:
+      jaeger:
+        condition: service_started
+
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    container_name: neorvion-prometheus
+    restart: unless-stopped
+    profiles: ["otel-full"]
+    volumes:
+      - ../otel/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports:
+      - "9090:9090"

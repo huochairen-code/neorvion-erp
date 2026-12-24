@@ -11,6 +11,8 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any
 
+from neorvion_observability import current_trace_id
+
 SERVICE_NAME = "copilot"
 
 # 统计标签禁止使用 run_id / conversation_id / request_id 等高基数标识。
@@ -70,8 +72,12 @@ def correlation_fields(
 ) -> dict[str, Any]:
     """生成可写入 SSE / Trace 的关联字段。已有调用方通过 setdefault 使用，不会覆盖原值。"""
     payload: dict[str, Any] = {"service_name": service_name}
+    otel_id = current_trace_id()
+    if otel_id:
+        payload["otel_trace_id"] = otel_id
     if request_id:
         payload["request_id"] = request_id
+        # 业务 trace_id 仍等于 request_id，不得用 OTel trace_id 覆盖。
         payload["trace_id"] = trace_id or request_id
     elif trace_id:
         payload["trace_id"] = trace_id

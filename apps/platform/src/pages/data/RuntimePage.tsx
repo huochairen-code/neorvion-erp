@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
-import { Card, Empty, Spin, Table, Tag } from 'antd';
+import { Card, Empty, Form, Input, Select, Spin, Switch, Table, Tag } from 'antd';
+import { useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { getTrace, getTraces, type TraceRow } from '@/api/platform';
 import { useFilterStore } from '@/stores/filter-store';
@@ -7,26 +8,105 @@ import { useFilterStore } from '@/stores/filter-store';
 export function RuntimePage() {
   const tenantId = useFilterStore((s) => s.tenantId);
   const navigate = useNavigate();
-  const query = useQuery({ queryKey: ['traces', tenantId], queryFn: () => getTraces(1) });
+  const [filters, setFilters] = useState<Record<string, string | number | boolean | undefined>>({
+    page: 1,
+  });
+  const query = useQuery({
+    queryKey: ['traces', tenantId, filters],
+    queryFn: () =>
+      getTraces(Number(filters.page || 1), {
+        source_service: filters.source_service as string | undefined,
+        status: filters.status as string | undefined,
+        trace_id: filters.trace_id as string | undefined,
+        run_id: filters.run_id as string | undefined,
+        request_type: filters.request_type as string | undefined,
+        has_error: filters.has_error ? true : undefined,
+        min_duration_ms: filters.min_duration_ms as number | undefined,
+      }),
+  });
   if (query.isLoading) return <Spin />;
   if (query.error) return <Card>加载失败：{(query.error as Error).message}</Card>;
   const rows = query.data?.items ?? [];
   return (
-    <Card title="AI 运行记录">
+    <Card title="AI 运行与 Trace">
+      <Form
+        layout="inline"
+        className="mb-4 gap-2"
+        onValuesChange={(_, values) => setFilters({ ...filters, ...values, page: 1 })}
+      >
+        <Form.Item name="source_service">
+          <Select
+            allowClear
+            placeholder="服务"
+            style={{ width: 140 }}
+            options={[
+              { value: 'copilot', label: 'copilot' },
+              { value: 'knowledge', label: 'knowledge' },
+              { value: 'erp', label: 'erp' },
+            ]}
+          />
+        </Form.Item>
+        <Form.Item name="request_type">
+          <Select
+            allowClear
+            placeholder="请求类型"
+            style={{ width: 140 }}
+            options={[
+              { value: 'CHAT', label: '线上 Chat' },
+              { value: 'RAG', label: '知识问答' },
+              { value: 'EVAL', label: '评测' },
+              { value: 'DOC_PROCESS', label: '文档处理' },
+            ]}
+          />
+        </Form.Item>
+        <Form.Item name="status">
+          <Input placeholder="状态" allowClear />
+        </Form.Item>
+        <Form.Item name="trace_id">
+          <Input placeholder="业务 Trace / OTel ID" allowClear />
+        </Form.Item>
+        <Form.Item name="run_id">
+          <Input placeholder="Run ID" allowClear />
+        </Form.Item>
+        <Form.Item name="min_duration_ms">
+          <Input placeholder="慢请求阈值(ms)" allowClear />
+        </Form.Item>
+        <Form.Item name="has_error" valuePropName="checked">
+          <Switch checkedChildren="仅异常" unCheckedChildren="全部" />
+        </Form.Item>
+      </Form>
       {rows.length === 0 ? (
         <Empty description="还没有重建后的执行视图。请先同步 Copilot 或 Knowledge。" />
       ) : (
         <Table
           rowKey={(row) => `${row.source_service}-${row.tenant_id}-${row.trace_id}`}
           dataSource={rows}
-          pagination={{ total: query.data?.total, pageSize: query.data?.page_size }}
+          pagination={{
+            total: query.data?.total,
+            pageSize: query.data?.page_size,
+            current: Number(filters.page || 1),
+            onChange: (page) => setFilters({ ...filters, page }),
+          }}
           columns={[
-            { title: '服务', dataIndex: 'source_service' },
-            { title: 'Trace', dataIndex: 'trace_id' },
+            { title: '服务', dataIndex: 'source_service', width: 110 },
+            { title: '类型', dataIndex: 'request_type', width: 110, render: (v: string | null) => v || '-' },
+            {
+              title: '业务 Trace',
+              dataIndex: 'trace_id',
+              ellipsis: true,
+              render: (v: string) => <span className="font-mono text-xs">{v}</span>,
+            },
+            {
+              title: 'OTel',
+              dataIndex: 'otel_trace_id',
+              ellipsis: true,
+              render: (v: string | null) => (v ? <span className="font-mono text-xs">{v}</span> : '未采集'),
+            },
+            { title: 'Run', dataIndex: 'run_id', width: 90, render: (v: string | null) => v || '-' },
             { title: '视图', dataIndex: 'view_kind', render: (v: string) => <Tag>{v}</Tag> },
-            { title: '状态', dataIndex: 'status' },
+            { title: '状态', dataIndex: 'status', width: 120 },
             { title: '耗时(ms)', dataIndex: 'duration_ms', render: (v: number | null) => v ?? '无数据' },
-            { title: 'Token', dataIndex: 'token_usage', render: (v: number | null) => v ?? '无数据' },
+            { title: '开始时间', dataIndex: 'started_at', ellipsis: true, render: (v: string | null) => v || '-' },
             {
               title: '详情',
               render: (_, row: TraceRow) => (
@@ -35,7 +115,7 @@ export function RuntimePage() {
                     navigate(`/data/traces/${row.source_service}/${row.tenant_id}/${encodeURIComponent(row.trace_id)}`)
                   }
                 >
-                  查看执行链路
+                  查看调用链
                 </a>
               ),
             },
@@ -43,6 +123,56 @@ export function RuntimePage() {
         />
       )}
     </Card>
+  );
+}
+
+function Waterfall({ spans }: { spans: Array<Record<string, unknown>> }) {
+  if (spans.length === 0) return <Empty description="没有可展示的 Span" />;
+  const starts = spans.map((item) => Date.parse(String(item.start_time || '')) || 0);
+  const minStart = Math.min(...starts.filter((item) => item > 0), 0);
+  const maxDuration = Math.max(
+    1,
+    ...spans.map((item) => {
+      const start = Date.parse(String(item.start_time || '')) || minStart;
+      return start - minStart + Number(item.duration_ms || 0);
+    }),
+  );
+  return (
+    <Table
+      rowKey={(row) => String(row.span_id)}
+      dataSource={spans}
+      pagination={false}
+      expandable={{
+        expandedRowRender: (row) => (
+          <pre className="max-h-64 overflow-auto text-xs">{JSON.stringify(row.attributes || {}, null, 2)}</pre>
+        ),
+      }}
+      columns={[
+        { title: '服务', dataIndex: 'service_name', width: 110, render: (v: string) => v || '-' },
+        { title: '操作', dataIndex: 'operation_name' },
+        { title: '状态', dataIndex: 'status', width: 100 },
+        { title: '开始', dataIndex: 'start_time', ellipsis: true },
+        { title: '耗时(ms)', dataIndex: 'duration_ms', width: 100, render: (v: number | null) => v ?? '无数据' },
+        { title: '模型/工具', render: (_, row) => String(row.model_name || row.tool_name || '-') },
+        {
+          title: '瀑布',
+          width: 220,
+          render: (_, row) => {
+            const start = Date.parse(String(row.start_time || '')) || minStart;
+            const offset = maxDuration ? ((start - minStart) / maxDuration) * 100 : 0;
+            const width = maxDuration ? Math.max(4, (Number(row.duration_ms || 0) / maxDuration) * 100) : 4;
+            return (
+              <div className="relative h-3 bg-[color:var(--nv-border)]">
+                <div
+                  className="absolute h-3 bg-blue-500"
+                  style={{ left: `${Math.max(0, offset)}%`, width: `${Math.min(100, width)}%` }}
+                />
+              </div>
+            );
+          },
+        },
+      ]}
+    />
   );
 }
 
@@ -58,46 +188,56 @@ export function TraceDetailPage() {
   if (query.isLoading) return <Spin />;
   if (query.error) return <Card>加载失败：{(query.error as Error).message}</Card>;
   const data = query.data ?? {};
+  const trace = (data.trace as Record<string, unknown> | undefined) ?? {};
   const spans = (data.spans as Array<Record<string, unknown>>) ?? [];
-  const maxDuration = Math.max(1, ...spans.map((item) => Number(item.duration_ms || 0)));
+  const collected = (data.collected_spans as Array<Record<string, unknown>>) ?? [];
+  const security = (data.related_security_events as Array<Record<string, unknown>>) ?? [];
   return (
     <div className="space-y-4">
       <Card title="Trace 执行详情" extra={<a onClick={() => navigate('/data/runtime')}>返回运行记录</a>}>
         <p>{String(data.note ?? '')}</p>
         <p>
-          状态 {String((data.trace as Record<string, unknown> | undefined)?.status ?? '-')}，耗时{' '}
-          {String((data.trace as Record<string, unknown> | undefined)?.duration_ms ?? '无数据')} ms
+          业务 Trace {String(trace.trace_id ?? '-')}，OTel {String(trace.otel_trace_id ?? '未采集')}，Run{' '}
+          {String(trace.run_id ?? '-')}
+        </p>
+        <p>
+          状态 {String(trace.status ?? '-')}，类型 {String(trace.request_type ?? '-')}，耗时{' '}
+          {String(trace.duration_ms ?? '无数据')} ms，视图 {String(data.view_kind ?? trace.view_kind ?? '-')}
         </p>
       </Card>
-      <Card title="时间轴">
-        {spans.length === 0 ? (
-          <Empty description="没有可展示的 Span" />
+      <Card title="业务重建调用链">{<Waterfall spans={spans} />}</Card>
+      <Card title="OpenTelemetry 采集调用链">
+        {collected.length === 0 ? (
+          <Empty description="没有采集到的 OTel Span。Collector/Jaeger 未启用，或该请求未被采样。" />
         ) : (
-          <Table
-            rowKey="span_id"
-            dataSource={spans}
-            pagination={false}
-            columns={[
-              { title: '步骤', dataIndex: 'operation_name' },
-              { title: '状态', dataIndex: 'status' },
-              { title: '开始', dataIndex: 'start_time' },
-              { title: '耗时(ms)', dataIndex: 'duration_ms', render: (v: number | null) => v ?? '无数据' },
-              { title: '模型/工具', render: (_, row) => String(row.model_name || row.tool_name || '-') },
-              {
-                title: '瀑布',
-                render: (_, row) => (
-                  <div className="h-3 bg-[color:var(--nv-border)]">
-                    <div
-                      className="h-3 bg-blue-500"
-                      style={{ width: `${Math.max(4, (Number(row.duration_ms || 0) / maxDuration) * 100)}%` }}
-                    />
-                  </div>
-                ),
-              },
-            ]}
+          <Waterfall
+            spans={collected.map((item) => ({
+              ...item,
+              start_time: item.start_time_unix_ms
+                ? new Date(Number(item.start_time_unix_ms)).toISOString()
+                : item.start_time,
+            }))}
           />
         )}
       </Card>
+      {security.length > 0 ? (
+        <Card title="关联安全事件">
+          <Table
+            rowKey="id"
+            dataSource={security}
+            pagination={false}
+            columns={[
+              { title: 'ID', dataIndex: 'id' },
+              { title: '类型', dataIndex: 'risk_type' },
+              { title: '状态', dataIndex: 'status' },
+              {
+                title: '打开',
+                render: (_, row) => <a onClick={() => navigate(`/security/events/${row.id}`)}>风控详情</a>,
+              },
+            ]}
+          />
+        </Card>
+      ) : null}
     </div>
   );
 }

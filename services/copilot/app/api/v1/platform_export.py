@@ -316,6 +316,12 @@ async def export_agent_runs(
                 "business_task_id": row.business_task_id,
                 "route_reason": row.route_reason,
                 "request_id": row.request_id,
+                "otel_trace_id": (row.usage or {}).get("otel_trace_id")
+                if isinstance(row.usage, dict)
+                else None,
+                "first_token_ms": (row.usage or {}).get("first_token_ms")
+                if isinstance(row.usage, dict)
+                else None,
                 "execution_source": (row.usage or {}).get("execution_source")
                 if isinstance(row.usage, dict)
                 else None,

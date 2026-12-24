@@ -76,6 +76,9 @@ class ChatLiveRun:
     parent_run_id: int | None = None
     agent_run_id: int | None = None
     execution_source: str = "CHAT"
+    started_monotonic: float = field(default_factory=time.monotonic)
+    first_token_ms: int | None = None
+    otel_context: Any = None
 
     async def cancel_requested(self) -> bool:
         return self.cancel.is_set()
@@ -103,6 +106,28 @@ class ChatLiveRun:
         payload["sequence"] = self.seq
         payload["run_id"] = self.message_id
         payload["execution_generation"] = self.execution_generation
+        if event == "message" and payload.get("delta") and self.first_token_ms is None:
+            self.first_token_ms = int((time.monotonic() - self.started_monotonic) * 1000)
+            payload["first_token_ms"] = self.first_token_ms
+            try:
+                from opentelemetry import trace
+                from neorvion_observability import record_duration_ms
+
+                span = trace.get_current_span()
+                if span.is_recording():
+                    span.set_attribute("neorvion.sse.first_token_ms", self.first_token_ms)
+                    span.add_event("sse.first_token")
+                record_duration_ms(
+                    "neorvion.sse.first_token",
+                    self.first_token_ms,
+                    {
+                        "service_name": "copilot",
+                        "operation": "sse.first_token",
+                        "execution_source": self.execution_source,
+                    },
+                )
+            except Exception:
+                pass
         item = (self.seq, event, payload)
         self.log.append(item)
         if len(self.log) > settings.chat_event_log_max:
@@ -585,17 +610,25 @@ async def start_persistent_run(
             workflow,
         )
     else:
+        from neorvion_observability import copy_context, use_copied_context
+
+        current.otel_context = copy_context()
+
+        async def _run_with_trace() -> None:
+            with use_copied_context(current.otel_context):
+                await _execute(
+                    current,
+                    turn,
+                    auth,
+                    reservation,
+                    prepared_context,
+                    skip_intent,
+                    intent_resolution,
+                    workflow,
+                )
+
         current.task = asyncio.create_task(
-            _execute(
-                current,
-                turn,
-                auth,
-                reservation,
-                prepared_context,
-                skip_intent,
-                intent_resolution,
-                workflow,
-            ),
+            _run_with_trace(),
             name=f"chat-run-{turn.message_id}",
         )
     return current
@@ -709,7 +742,20 @@ async def _execute(
         elif skip_intent and intent_resolution is not None:
             apply_resolution_to_runtime(runtime, intent_resolution)
         if turn.duplicate_answer is None and not skip_intent:
-            skill_session, intent_resolution = await _prepare_with_intent(
+            from neorvion_observability import business_attributes, start_span
+
+            with start_span(
+                "copilot.prepare",
+                attributes=business_attributes(
+                    request_id=turn.request_id,
+                    run_id=live.message_id,
+                    conversation_id=live.conversation_id,
+                    tenant_id=live.tenant_id,
+                    execution_source=live.execution_source,
+                    request_type="CHAT",
+                ),
+            ):
+                skill_session, intent_resolution = await _prepare_with_intent(
                 session,
                 auth.context,
                 auth.user_message,
@@ -805,6 +851,10 @@ async def _execute(
                             if control is not None:
                                 usage = control.snapshot()
                                 usage["execution_source"] = getattr(runtime, "execution_source", "CHAT")
+                            else:
+                                usage = {"execution_source": getattr(runtime, "execution_source", "CHAT")}
+                            if live.first_token_ms is not None:
+                                usage["first_token_ms"] = live.first_token_ms
                             owned = await repo.heartbeat_agent_run(
                                 int(runtime.agent_run_id),
                                 event_seq=live.seq,
@@ -832,34 +882,48 @@ async def _execute(
         if live.heartbeat_task is not None and not live.heartbeat_task.done():
             live.heartbeat_task.cancel()
         live.heartbeat_task = asyncio.create_task(owned_heartbeat(), name=f"chat-heartbeat-{live.message_id}")
-        async for event in service.events(turn, runtime, cancel_requested, _active_skill(skill_session)):
-            if runtime.agent_run_id:
-                live.agent_run_id = int(runtime.agent_run_id)
-            live.execution_source = str(getattr(runtime, "execution_source", None) or live.execution_source)
-            name = str(event.get("event") or "message")
-            data = event.get("data") if isinstance(event.get("data"), dict) else {}
-            seq = live.publish(name, data)
-            await append_event_stream(live, seq, name, data)
-            if await cancel_flag_raised(live.tenant_id, live.message_id):
-                live.cancel.set()
-            if name == "message" and data.get("delta"):
-                answer_prefix.append(str(data.get("delta") or ""))
-                now = time.monotonic()
-                if now - last_snapshot >= max(2.0, settings.chat_heartbeat_seconds):
-                    last_snapshot = now
-                    await service.save_answer_snapshot(turn, "".join(answer_prefix), seq)
-            if name == "done":
-                completed = True
-                await _quota("settle", data.get("usage"))
-            idle_timeout = settings.execution_timeout_enabled() and (
-                time.monotonic() - live.last_progress_at > settings.chat_execution_timeout_seconds
-            )
-            wall = runtime.max_execution_seconds
-            wall_timeout = wall is not None and (time.monotonic() - run_started_at) > wall
-            if idle_timeout or wall_timeout:
-                runtime.termination_status = MessageStatus.TIMED_OUT.value
-                runtime.termination_code = 50482
-                raise AppError("任务执行超时", code=50482, status_code=504)
+        from neorvion_observability import business_attributes, start_span
+
+        with start_span(
+            "copilot.agent.run",
+            attributes=business_attributes(
+                request_id=turn.request_id,
+                run_id=live.message_id,
+                agent_run_id=live.agent_run_id,
+                conversation_id=live.conversation_id,
+                tenant_id=live.tenant_id,
+                execution_source=live.execution_source,
+                request_type="CHAT",
+            ),
+        ):
+            async for event in service.events(turn, runtime, cancel_requested, _active_skill(skill_session)):
+                if runtime.agent_run_id:
+                    live.agent_run_id = int(runtime.agent_run_id)
+                live.execution_source = str(getattr(runtime, "execution_source", None) or live.execution_source)
+                name = str(event.get("event") or "message")
+                data = event.get("data") if isinstance(event.get("data"), dict) else {}
+                seq = live.publish(name, data)
+                await append_event_stream(live, seq, name, data)
+                if await cancel_flag_raised(live.tenant_id, live.message_id):
+                    live.cancel.set()
+                if name == "message" and data.get("delta"):
+                    answer_prefix.append(str(data.get("delta") or ""))
+                    now = time.monotonic()
+                    if now - last_snapshot >= max(2.0, settings.chat_heartbeat_seconds):
+                        last_snapshot = now
+                        await service.save_answer_snapshot(turn, "".join(answer_prefix), seq)
+                if name == "done":
+                    completed = True
+                    await _quota("settle", data.get("usage"))
+                idle_timeout = settings.execution_timeout_enabled() and (
+                    time.monotonic() - live.last_progress_at > settings.chat_execution_timeout_seconds
+                )
+                wall = runtime.max_execution_seconds
+                wall_timeout = wall is not None and (time.monotonic() - run_started_at) > wall
+                if idle_timeout or wall_timeout:
+                    runtime.termination_status = MessageStatus.TIMED_OUT.value
+                    runtime.termination_code = 50482
+                    raise AppError("任务执行超时", code=50482, status_code=504)
         if not completed:
             from app.services.conversations import ConversationService
 

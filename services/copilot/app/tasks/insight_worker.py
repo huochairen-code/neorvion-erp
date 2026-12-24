@@ -9,6 +9,7 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import select, text
 
 from app.core.config import settings
+from app.core.otel import close_otel, init_otel
 from app.core.service_tokens import ServiceTokenClient
 from app.core.tenant import TenantContext
 from app.db.session import engine, open_tenant_session
@@ -107,7 +108,16 @@ async def execute_insight(
             access_token=token,
             request_id=f"insight-worker-{run_id}",
         )
-        await service.execute_queued(run_id)
+        from neorvion_observability import start_worker_span
+
+        with start_worker_span(
+            "copilot.insight.detect",
+            attributes={
+                "tenant.id": tenant_id,
+                "neorvion.request_type": "INSIGHT",
+            },
+        ):
+            await service.execute_queued(run_id)
     except Exception as exc:
         await session.rollback()
         row = await session.scalar(
@@ -165,6 +175,7 @@ async def _heartbeat(tenant_id: int, run_id: int, owner: str) -> None:
 async def main() -> None:
     if not settings.insight_scheduler_enabled:
         raise RuntimeError("INSIGHT_SCHEDULER_ENABLED=false，周期 Worker 拒绝启动")
+    init_otel()
     tokens = ServiceTokenClient(
         settings.iam_service_token_url,
         settings.insight_service_id,
@@ -177,13 +188,16 @@ async def main() -> None:
         async with semaphore:
             await execute_insight(*item, owner, tokens)
 
-    while True:
-        item = await pop_insight(settings.insight_worker_poll_seconds)
-        items = [item] if item else await scan_recoverable_insights()
-        if items:
-            await asyncio.gather(
-                *(run_item(value) for value in items[: settings.insight_max_concurrency])
-            )
+    try:
+        while True:
+            item = await pop_insight(settings.insight_worker_poll_seconds)
+            items = [item] if item else await scan_recoverable_insights()
+            if items:
+                await asyncio.gather(
+                    *(run_item(value) for value in items[: settings.insight_max_concurrency])
+                )
+    finally:
+        close_otel()
 
 
 if __name__ == "__main__":

@@ -9,6 +9,7 @@ import uuid
 from sqlalchemy import select, text
 
 from app.core.config import settings
+from app.core.otel import close_otel, init_otel
 from app.db.session import engine, open_tenant_session
 from app.models.evaluation import AgentEvaluationRun
 from app.services.evaluations import (
@@ -84,6 +85,7 @@ async def cleanup_expired_observability() -> None:
 
 
 async def main() -> None:
+    init_otel()
     owner = f"copilot-eval:{os.getpid()}:{uuid.uuid4().hex[:8]}"
     semaphore = asyncio.Semaphore(max(1, settings.evaluation_max_concurrency))
     last_cleanup = 0.0
@@ -92,15 +94,18 @@ async def main() -> None:
         async with semaphore:
             await execute_evaluation(*item, owner)
 
-    while True:
-        item = await pop_evaluation(settings.evaluation_worker_poll_seconds)
-        if time.monotonic() - last_cleanup >= 3600:
-            await cleanup_expired_observability()
-            last_cleanup = time.monotonic()
-        items = [item] if item else await scan_recoverable_evaluations()
-        if not items:
-            continue
-        await asyncio.gather(*(run_item(x) for x in items[: settings.evaluation_max_concurrency]))
+    try:
+        while True:
+            item = await pop_evaluation(settings.evaluation_worker_poll_seconds)
+            if time.monotonic() - last_cleanup >= 3600:
+                await cleanup_expired_observability()
+                last_cleanup = time.monotonic()
+            items = [item] if item else await scan_recoverable_evaluations()
+            if not items:
+                continue
+            await asyncio.gather(*(run_item(x) for x in items[: settings.evaluation_max_concurrency]))
+    finally:
+        close_otel()
 
 
 if __name__ == "__main__":

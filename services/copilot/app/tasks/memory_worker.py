@@ -8,6 +8,7 @@ import uuid
 from sqlalchemy import text
 
 from app.core.config import settings
+from app.core.otel import close_otel, init_otel
 from app.core.tenant import TenantContext
 from app.db.session import engine, open_tenant_session
 from app.memory.runner import MemoryExtractionRunner
@@ -38,6 +39,8 @@ async def scan_recoverable_memory_jobs(limit: int = 100) -> list[tuple[int, int,
 
 
 async def execute_memory_job(tenant_id: int, user_id: int, job_id: int, owner: str) -> bool:
+    from neorvion_observability import start_worker_span
+
     session = open_tenant_session(tenant_id)
     try:
         context = TenantContext(
@@ -52,12 +55,20 @@ async def execute_memory_job(tenant_id: int, user_id: int, job_id: int, owner: s
             token_version=0,
             authz_version=0,
         )
-        return await MemoryExtractionRunner(session, context, owner).execute(job_id)
+        with start_worker_span(
+            "copilot.memory.extract",
+            attributes={
+                "tenant.id": tenant_id,
+                "neorvion.request_type": "MEMORY_EXTRACT",
+            },
+        ):
+            return await MemoryExtractionRunner(session, context, owner).execute(job_id)
     finally:
         await session.close()
 
 
 async def main() -> None:
+    init_otel()
     owner = f"copilot-memory:{os.getpid()}:{uuid.uuid4().hex[:8]}"
     semaphore = asyncio.Semaphore(max(1, settings.memory_max_concurrency))
 
@@ -72,12 +83,15 @@ async def main() -> None:
                 )
 
     logger.info("copilot memory extraction worker started")
-    while True:
-        item = await pop_memory_extraction(settings.memory_worker_poll_seconds)
-        items = [item] if item else await scan_recoverable_memory_jobs()
-        if not items:
-            continue
-        await asyncio.gather(*(run_item(x) for x in items[: settings.memory_max_concurrency]))
+    try:
+        while True:
+            item = await pop_memory_extraction(settings.memory_worker_poll_seconds)
+            items = [item] if item else await scan_recoverable_memory_jobs()
+            if not items:
+                continue
+            await asyncio.gather(*(run_item(x) for x in items[: settings.memory_max_concurrency]))
+    finally:
+        close_otel()
 
 
 if __name__ == "__main__":

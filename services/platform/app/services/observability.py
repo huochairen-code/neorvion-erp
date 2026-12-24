@@ -1,4 +1,4 @@
-"""由 RuntimeEvent 重建 Trace/Span。明确标记为 RECONSTRUCTED，不是源服务 OTel 采集。"""
+"""由 RuntimeEvent 重建 Trace/Span，并可附加 Jaeger 中的 OTel 采集视图。"""
 
 from __future__ import annotations
 
@@ -6,10 +6,11 @@ from collections import defaultdict
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.clients.jaeger import jaeger_client, jaeger_tenant_id, parse_jaeger_spans
 from app.core.config import settings
 from app.core.exceptions import AppError
 from app.core.redaction import redact, strip_io
@@ -53,6 +54,12 @@ class ObservabilityService:
         source_service: str | None = None,
         status: str | None = None,
         trace_id: str | None = None,
+        run_id: str | None = None,
+        request_type: str | None = None,
+        execution_source: str | None = None,
+        has_error: bool | None = None,
+        min_duration_ms: int | None = None,
+        otel_trace_id: str | None = None,
         page: int = 1,
         page_size: int = 20,
     ) -> tuple[list[PlatformTrace], int]:
@@ -67,8 +74,30 @@ class ObservabilityService:
             stmt = stmt.where(PlatformTrace.status == status)
             count_stmt = count_stmt.where(PlatformTrace.status == status)
         if trace_id:
-            stmt = stmt.where(PlatformTrace.trace_id == trace_id)
-            count_stmt = count_stmt.where(PlatformTrace.trace_id == trace_id)
+            stmt = stmt.where(
+                or_(PlatformTrace.trace_id == trace_id, PlatformTrace.otel_trace_id == trace_id)
+            )
+            count_stmt = count_stmt.where(
+                or_(PlatformTrace.trace_id == trace_id, PlatformTrace.otel_trace_id == trace_id)
+            )
+        if run_id:
+            stmt = stmt.where(PlatformTrace.run_id == run_id)
+            count_stmt = count_stmt.where(PlatformTrace.run_id == run_id)
+        if request_type:
+            stmt = stmt.where(PlatformTrace.request_type == request_type)
+            count_stmt = count_stmt.where(PlatformTrace.request_type == request_type)
+        if execution_source:
+            stmt = stmt.where(PlatformTrace.execution_source == execution_source)
+            count_stmt = count_stmt.where(PlatformTrace.execution_source == execution_source)
+        if otel_trace_id:
+            stmt = stmt.where(PlatformTrace.otel_trace_id == otel_trace_id)
+            count_stmt = count_stmt.where(PlatformTrace.otel_trace_id == otel_trace_id)
+        if has_error:
+            stmt = stmt.where(PlatformTrace.status.in_(("FAILED", "ERROR", "TIMED_OUT")))
+            count_stmt = count_stmt.where(PlatformTrace.status.in_(("FAILED", "ERROR", "TIMED_OUT")))
+        if min_duration_ms is not None:
+            stmt = stmt.where(PlatformTrace.duration_ms >= min_duration_ms)
+            count_stmt = count_stmt.where(PlatformTrace.duration_ms >= min_duration_ms)
         total = int(await self.session.scalar(count_stmt) or 0)
         rows = list(
             (
@@ -132,12 +161,36 @@ class ObservabilityService:
         durations = [item["duration_ms"] for item in span_out if item.get("duration_ms") is not None]
         slowest = max(span_out, key=lambda item: item.get("duration_ms") or -1, default=None)
         errors = [item for item in span_out if str(item.get("status") or "").upper() in {"FAILED", "ERROR", "TIMED_OUT"}]
+        collected: list[dict[str, Any]] = []
+        collected_error: str | None = None
+        otel_id = row.otel_trace_id or (row.attributes or {}).get("otel_trace_id")
+        if otel_id:
+            payload = await jaeger_client.get_trace(str(otel_id))
+            if payload is None and jaeger_client.enabled():
+                collected_error = "追踪后端暂时不可用，已回退到业务重建视图。"
+            collected = parse_jaeger_spans(payload)
+            found_tenant = jaeger_tenant_id(collected)
+            if found_tenant is not None and found_tenant not in tenant_ids:
+                collected = []
+                collected_error = "OTel Trace 租户与当前授权范围不一致，已隐藏采集视图。"
+        collected_tree = _span_tree(collected) if collected else []
+        view_kind = "HYBRID" if collected else row.view_kind
+        note = (
+            "本页面同时展示业务重建 Span 与 OpenTelemetry 采集 Span。OTel Trace ID 不等于业务 run_id。"
+            if collected
+            else "本链路由 Copilot/Knowledge 业务运行记录重建。若已接入 OTel 且 Jaeger 可用，详情会附加采集调用链。"
+        )
+        if collected_error:
+            note = f"{note} {collected_error}"
         return {
-            "view_kind": row.view_kind,
-            "note": "本链路由 Copilot/Knowledge 业务运行记录重建，不是独立采集的 OpenTelemetry Trace。",
+            "view_kind": view_kind,
+            "note": note,
             "trace": _trace_dict(row),
             "spans": span_out,
             "tree": _span_tree(span_out),
+            "collected_spans": collected,
+            "collected_tree": collected_tree,
+            "otel_backend": "jaeger" if jaeger_client.enabled() else None,
             "slowest_span": slowest,
             "error_spans": errors,
             "related_events": events,
@@ -159,15 +212,19 @@ class ObservabilityService:
         tenant_ids: list[int],
         *,
         hours: int = 24,
+        source_service: str | None = None,
     ) -> dict[str, Any]:
         since = datetime.now(UTC) - timedelta(hours=hours)
+        filters = [
+            PlatformTrace.tenant_id.in_(tenant_ids),
+            PlatformTrace.started_at >= since,
+        ]
+        if source_service:
+            filters.append(PlatformTrace.source_service == source_service)
         rows = list(
             (
                 await self.session.scalars(
-                    select(PlatformTrace).where(
-                        PlatformTrace.tenant_id.in_(tenant_ids),
-                        PlatformTrace.started_at >= since,
-                    )
+                    select(PlatformTrace).where(*filters)
                 )
             ).all()
         )
@@ -180,10 +237,12 @@ class ObservabilityService:
                 "failure_rate": None,
                 "p50_ms": None,
                 "p95_ms": None,
+                "p99_ms": None,
                 "model_call_count": None,
                 "tool_call_count": None,
                 "token_usage": None,
                 "estimated_cost": None,
+                "source": "platform_traces",
                 "note": "选定时间范围内没有重建后的执行视图。缺失值不是 0。",
             }
         durations = sorted(int(row.duration_ms) for row in rows if row.duration_ms is not None)
@@ -191,36 +250,93 @@ class ObservabilityService:
         failed = sum(1 for row in rows if row.status in {"FAILED", "TIMED_OUT", "ERROR"})
         tokens = [int(row.token_usage) for row in rows if row.token_usage is not None]
         costs = [float(row.estimated_cost) for row in rows if row.estimated_cost is not None]
+        span_filters = [
+            PlatformSpan.tenant_id.in_(tenant_ids),
+            PlatformSpan.start_time >= since,
+        ]
+        if source_service:
+            span_filters.append(PlatformSpan.source_service == source_service)
         span_rows = list(
             (
                 await self.session.scalars(
-                    select(PlatformSpan).where(
-                        PlatformSpan.tenant_id.in_(tenant_ids),
-                        PlatformSpan.start_time >= since,
-                    )
+                    select(PlatformSpan).where(*span_filters)
                 )
             ).all()
         )
         model_n = sum(1 for row in span_rows if row.event_type.endswith("model_call") or row.model_name)
         tool_n = sum(1 for row in span_rows if row.event_type.endswith("tool_run") or row.tool_name)
+        llm_durations = sorted(
+            int(row.duration_ms)
+            for row in span_rows
+            if row.duration_ms is not None and (row.model_name or "model" in (row.operation_name or "").lower())
+        )
+        tool_durations = sorted(
+            int(row.duration_ms)
+            for row in span_rows
+            if row.duration_ms is not None and (row.tool_name or (row.operation_name or "").startswith("tool."))
+        )
+        rag_vector = _stage_durations(rows, "vector_ms")
+        rag_keyword = _stage_durations(rows, "keyword_ms")
+        rag_rerank = _stage_durations(rows, "rerank_ms")
+        first_tokens = sorted(
+            int((row.attributes or {}).get("first_token_ms"))
+            for row in rows
+            if isinstance((row.attributes or {}).get("first_token_ms"), int | float)
+        )
+        by_service = _service_breakdown(rows)
+        slow = sorted(
+            (
+                {
+                    "source_service": row.source_service,
+                    "trace_id": row.trace_id,
+                    "otel_trace_id": row.otel_trace_id,
+                    "run_id": row.run_id,
+                    "duration_ms": row.duration_ms,
+                    "status": row.status,
+                    "tenant_id": row.tenant_id,
+                }
+                for row in rows
+                if row.duration_ms is not None
+            ),
+            key=lambda item: item["duration_ms"] or 0,
+            reverse=True,
+        )[:10]
+        hours = max(hours, 1)
         return {
             "sample_size": len(rows),
             "window_hours": hours,
             "request_count": len(rows),
+            "throughput_per_hour": round(len(rows) / hours, 4),
             "success_rate": (success / len(rows)) if rows else None,
             "failure_rate": (failed / len(rows)) if rows else None,
+            "avg_ms": int(sum(durations) / len(durations)) if durations else None,
             "p50_ms": _percentile(durations, 50),
             "p95_ms": _percentile(durations, 95),
+            "p99_ms": _percentile(durations, 99),
             "model_call_count": model_n if span_rows else None,
             "tool_call_count": tool_n if span_rows else None,
+            "llm_p95_ms": _percentile(llm_durations, 95),
+            "tool_p95_ms": _percentile(tool_durations, 95),
+            "rag_vector_p95_ms": _percentile(rag_vector, 95),
+            "rag_keyword_p95_ms": _percentile(rag_keyword, 95),
+            "rag_rerank_p95_ms": _percentile(rag_rerank, 95),
+            "first_token_p95_ms": _percentile(first_tokens, 95),
             "token_usage": sum(tokens) if tokens else None,
             "estimated_cost": sum(costs) if costs else None,
             "cost_basis": "源服务 model_calls.estimated_cost 估算，不是账单。",
+            "by_service": by_service,
+            "slow_requests": slow,
             "harness_budget_exhausted": sum(
                 1 for row in rows if (row.error_type or "") == "BUDGET_EXCEEDED" or (row.status or "") == "BUDGET_EXCEEDED"
             ),
             "cancelled_count": sum(1 for row in rows if row.status in {"CANCELLED"}),
-            "note": "统计样本为 Platform 已重建的 Trace，时间范围为最近窗口。运行成功不等于业务正确。P95 在样本不足时可能来自源指标而非本页。",
+            "source": "platform_traces",
+            "percentile_basis": "system",
+            "note": (
+                "百分位来自授权租户在窗口内全部重建 Trace 的 duration_ms 池，"
+                "不是各服务 P95 再取平均。OTel 采样只影响 Jaeger 明细，不影响本页业务样本。"
+                "运行成功不等于业务正确。评测请求请用 execution_source=EVAL 筛选。"
+            ),
         }
 
     async def _related_events(self, tenant_ids: list[int], trace_id: str) -> tuple[list[dict[str, Any]], int]:
@@ -275,6 +391,9 @@ class ObservabilityService:
             conversation_id=root.conversation_id or str(payload.get("conversation_id") or "") or None,
             task_id=str(payload.get("business_task_id") or "") or None,
             operation_name=root.operation_name or root.event_type,
+            otel_trace_id=str(payload.get("otel_trace_id") or "") or None,
+            request_type=_request_type(source, root.event_type, payload),
+            execution_source=str(payload.get("execution_source") or "") or None,
             status=status,
             error_type=error_type,
             error_message=str(error)[:300] if error else None,
@@ -294,6 +413,11 @@ class ObservabilityService:
                     "failure_class": payload.get("failure_class"),
                     "attempt_id": payload.get("attempt_id") or payload.get("execution_attempt"),
                     "event_count": len(events),
+                    "otel_trace_id": payload.get("otel_trace_id"),
+                    "first_token_ms": payload.get("first_token_ms"),
+                    "vector_ms": payload.get("vector_ms"),
+                    "keyword_ms": payload.get("keyword_ms"),
+                    "rerank_ms": payload.get("rerank_ms"),
                 }
             ),
             updated_at=datetime.now(UTC),
@@ -310,6 +434,9 @@ class ObservabilityService:
                 "token_usage": stmt.excluded.token_usage,
                 "estimated_cost": stmt.excluded.estimated_cost,
                 "attributes": stmt.excluded.attributes,
+                "otel_trace_id": stmt.excluded.otel_trace_id,
+                "request_type": stmt.excluded.request_type,
+                "execution_source": stmt.excluded.execution_source,
                 "updated_at": stmt.excluded.updated_at,
             },
         )
@@ -415,6 +542,52 @@ def _int_or_none(value: Any) -> int | None:
     return None
 
 
+def _request_type(source: str, event_type: str, payload: dict[str, Any]) -> str:
+    execution = str(payload.get("execution_source") or "").upper()
+    if execution in {"EVAL", "REPLAY", "SELECTOR_LIVE", "INTENT_LIVE"}:
+        return "EVAL"
+    if event_type.startswith("knowledge.retrieval"):
+        return "RAG"
+    if "doc" in event_type or event_type.endswith("embed"):
+        return "DOC_PROCESS"
+    if source == "copilot":
+        return "CHAT"
+    return source.upper()
+
+
+def _stage_durations(rows: list[PlatformTrace], key: str) -> list[int]:
+    values: list[int] = []
+    for row in rows:
+        value = (row.attributes or {}).get(key)
+        if isinstance(value, int | float):
+            values.append(int(value))
+    return sorted(values)
+
+
+def _service_breakdown(rows: list[PlatformTrace]) -> list[dict[str, Any]]:
+    grouped: dict[str, list[PlatformTrace]] = defaultdict(list)
+    for row in rows:
+        grouped[row.source_service].append(row)
+    items = []
+    for service, group in grouped.items():
+        durations = sorted(int(row.duration_ms) for row in group if row.duration_ms is not None)
+        failed = sum(1 for row in group if row.status in {"FAILED", "TIMED_OUT", "ERROR"})
+        items.append(
+            {
+                "source_service": service,
+                "request_count": len(group),
+                "error_rate": (failed / len(group)) if group else None,
+                "avg_ms": int(sum(durations) / len(durations)) if durations else None,
+                "p50_ms": _percentile(durations, 50),
+                "p95_ms": _percentile(durations, 95),
+                "p99_ms": _percentile(durations, 99),
+                "note": "该行百分位只描述本服务样本，不能平均后当作系统 P95。",
+            }
+        )
+    items.sort(key=lambda item: item.get("avg_ms") or 0, reverse=True)
+    return items
+
+
 def _percentile(sorted_values: list[int], pct: int) -> int | None:
     if not sorted_values:
         return None
@@ -428,6 +601,9 @@ def _trace_dict(row: PlatformTrace) -> dict[str, Any]:
         "source_service": row.source_service,
         "trace_id": row.trace_id,
         "view_kind": row.view_kind,
+        "otel_trace_id": row.otel_trace_id,
+        "request_type": row.request_type,
+        "execution_source": row.execution_source,
         "run_id": row.run_id,
         "conversation_id": row.conversation_id,
         "task_id": row.task_id,

@@ -257,6 +257,9 @@ class ConversationRepository:
         now = datetime.now(UTC)
         from app.services.chat_run import WORKER_INSTANCE_ID
 
+        from neorvion_observability import current_trace_id
+
+        otel_id = current_trace_id()
         row = AgentRun(
             tenant_id=self.tenant_id,
             user_id=self.user_id,
@@ -267,6 +270,7 @@ class ConversationRepository:
             request_id=request_id,
             graph_type="PENDING",
             status="RUNNING",
+            usage={"otel_trace_id": otel_id} if otel_id else None,
             heartbeat_at=now,
             last_progress_at=now,
             lease_until=now + timedelta(seconds=max(30, settings.chat_lease_seconds)),

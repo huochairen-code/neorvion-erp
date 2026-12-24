@@ -9,6 +9,7 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import select, text
 
 from app.core.config import settings
+from app.core.otel import close_otel, init_otel
 from app.db.session import engine, open_tenant_session
 from app.erp.client import get_erp_client
 from app.models.action_execution import ActionAuditEvent, ActionExecution
@@ -210,8 +211,16 @@ async def recover_item(tenant_id: int, workflow_id: int, owner: str) -> None:
 
 
 async def main() -> None:
+    init_otel()
     owner = f"copilot-workflow:{os.getpid()}:{uuid.uuid4().hex[:8]}"
     logger.info("copilot workflow worker started")
+    try:
+        await _run_loop(owner)
+    finally:
+        close_otel()
+
+
+async def _run_loop(owner: str) -> None:
     while True:
         item = await pop_workflow(settings.workflow_worker_poll_seconds)
         if item is None:

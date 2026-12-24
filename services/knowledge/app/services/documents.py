@@ -423,13 +423,15 @@ class DocumentService:
         existed = await self.tasks.find_active(document.id, task_type)
         if existed is not None:
             raise AppError("该文档已有进行中的同类任务", code=40952, status_code=409)
+        from neorvion_observability import stamp_origin
+
         task = DocumentProcessingTask(
             tenant_id=self.context.tenant_id,
             knowledge_base_id=document.knowledge_base_id,
             document_id=document.id,
             task_type=task_type,
             status=TaskStatus.QUEUED.value,
-            payload=payload,
+            payload=stamp_origin(payload),
             created_by=self.context.user_id,
         )
         self.session.add(task)

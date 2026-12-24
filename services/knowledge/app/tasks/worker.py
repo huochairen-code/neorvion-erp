@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
 from app.core.event_loop import selector_loop_factory
 from app.core.logging import setup_logging
+from app.core.otel import close_otel, init_otel
 from app.db.isolation import REGISTRY
 from app.db.session import engine, open_tenant_session
 from app.db.system_access import PRIVILEGED_CALLERS, PRIVILEGED_FLUSH_MODELS
@@ -204,22 +205,26 @@ async def handle_eval(run_id: int) -> None:
 
 async def run_forever() -> None:
     setup_logging()
-    await recover_stale_tasks()
-    logger.info("knowledge worker started concurrency=%s", settings.worker_concurrency)
-    while True:
-        raw = await pop_queue_item(timeout=3)
-        if raw is None:
-            await recover_expired_eval_leases()
-            continue
-        try:
-            if raw.startswith("eval:"):
-                await handle_eval(int(raw.split(":", 1)[1]))
-            elif raw.startswith("label:"):
-                await handle_label(int(raw.split(":", 1)[1]))
-            else:
-                await handle_one(int(raw))
-        except Exception:
-            logger.exception("knowledge worker crashed on item=%s", raw)
+    init_otel()
+    try:
+        await recover_stale_tasks()
+        logger.info("knowledge worker started concurrency=%s", settings.worker_concurrency)
+        while True:
+            raw = await pop_queue_item(timeout=3)
+            if raw is None:
+                await recover_expired_eval_leases()
+                continue
+            try:
+                if raw.startswith("eval:"):
+                    await handle_eval(int(raw.split(":", 1)[1]))
+                elif raw.startswith("label:"):
+                    await handle_label(int(raw.split(":", 1)[1]))
+                else:
+                    await handle_one(int(raw))
+            except Exception:
+                logger.exception("knowledge worker crashed on item=%s", raw)
+    finally:
+        close_otel()
 
 
 def main() -> None:

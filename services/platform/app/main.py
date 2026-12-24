@@ -10,6 +10,7 @@ from app.clients import close_clients
 from app.core.config import settings
 from app.core.exceptions import register_exception_handlers
 from app.core.logging import setup_logging
+from app.core.otel import close_otel, init_otel
 from app.core.request_id import REQUEST_ID_HEADER, RequestIdMiddleware
 from app.db.session import SessionLocal, close_database
 from app.services.bootstrap import bootstrap_catalog
@@ -39,6 +40,7 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
                     pass
         await close_clients()
         await close_database()
+        close_otel()
 
 
 def create_app() -> FastAPI:
@@ -46,7 +48,7 @@ def create_app() -> FastAPI:
     app = FastAPI(
         title=settings.app_name,
         version=settings.app_version,
-        description="Neorvion Platform V3：持续评测、质量门禁、发布评估与治理报告。",
+        description="Neorvion Platform V4：OpenTelemetry 跨服务追踪、性能分析与治理中台。",
         lifespan=lifespan,
         docs_url="/docs" if docs_enabled else None,
         redoc_url="/redoc" if docs_enabled else None,
@@ -60,10 +62,11 @@ def create_app() -> FastAPI:
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
-        expose_headers=[REQUEST_ID_HEADER],
+        expose_headers=[REQUEST_ID_HEADER, "traceparent"],
     )
     register_exception_handlers(app)
     app.include_router(api_router)
+    init_otel(app)
     return app
 
 

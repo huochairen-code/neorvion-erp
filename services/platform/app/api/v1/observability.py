@@ -16,6 +16,12 @@ async def list_traces(
     source_service: str | None = None,
     status: str | None = None,
     trace_id: str | None = None,
+    run_id: str | None = None,
+    request_type: str | None = None,
+    execution_source: str | None = None,
+    otel_trace_id: str | None = None,
+    has_error: bool | None = None,
+    min_duration_ms: int | None = Query(None, ge=0),
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
 ):
@@ -24,6 +30,12 @@ async def list_traces(
         source_service=source_service,
         status=status,
         trace_id=trace_id,
+        run_id=run_id,
+        request_type=request_type,
+        execution_source=execution_source,
+        otel_trace_id=otel_trace_id,
+        has_error=has_error,
+        min_duration_ms=min_duration_ms,
         page=page,
         page_size=page_size,
     )
@@ -34,7 +46,10 @@ async def list_traces(
                     "tenant_id": row.tenant_id,
                     "source_service": row.source_service,
                     "trace_id": row.trace_id,
+                    "otel_trace_id": row.otel_trace_id,
                     "view_kind": row.view_kind,
+                    "request_type": row.request_type,
+                    "execution_source": row.execution_source,
                     "run_id": row.run_id,
                     "status": row.status,
                     "started_at": row.started_at.isoformat() if row.started_at else None,
@@ -80,5 +95,10 @@ async def performance(
     db: DbSession,
     scope: TenantScopeDep,
     hours: int = Query(24, ge=1, le=168),
+    source_service: str | None = None,
 ):
-    return ok(await ObservabilityService(db).performance(scope.ids, hours=hours))
+    return ok(
+        await ObservabilityService(db).performance(
+            scope.ids, hours=hours, source_service=source_service
+        )
+    )

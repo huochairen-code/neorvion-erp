@@ -166,11 +166,33 @@ async def job_detail(
     cases = await service.list_case_results(
         job.id, scope.ids, include_sensitive=principal.can_view_sensitive or principal.is_admin
     )
+    from app.services.observability import ObservabilityService
+
+    related, _ = await ObservabilityService(db).list_traces(
+        scope.ids,
+        source_service=job.source_service,
+        request_type="EVAL",
+        page=1,
+        page_size=10,
+    )
     return ok(
         {
             "job": EvalJobOut.model_validate(job).model_dump(mode="json"),
             "cases": cases,
             "failed_cases": [row for row in cases if row["status"] == "FAILED"],
+            "related_traces": [
+                {
+                    "tenant_id": row.tenant_id,
+                    "source_service": row.source_service,
+                    "trace_id": row.trace_id,
+                    "otel_trace_id": row.otel_trace_id,
+                    "status": row.status,
+                    "duration_ms": row.duration_ms,
+                }
+                for row in related
+                if row.tenant_id == job.tenant_id
+            ],
+            "trace_note": "评测 Trace 与线上 CHAT/RAG 分开。没有关联记录时不编造跳转。",
         }
     )
 

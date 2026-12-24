@@ -58,16 +58,29 @@ class ProcessingService:
             document.updated_by = task.created_by
         await self.session.commit()
         try:
-            if task.task_type == TaskType.PARSE.value:
-                await self._parse(task, document)
-            elif task.task_type == TaskType.CHUNK.value:
-                await self._chunk(task, document)
-            elif task.task_type == TaskType.EMBED.value:
-                from app.services.embedding import EmbeddingService
+            from neorvion_observability import start_worker_span
 
-                await EmbeddingService(self.session, document.tenant_id).execute(task)
-            else:
-                raise AppError("未知任务类型", code=40078, status_code=400)
+            origin = (task.payload or {}) if isinstance(task.payload, dict) else {}
+            with start_worker_span(
+                f"knowledge.doc.{task.task_type.lower()}",
+                origin_trace_id=str(origin.get("origin_otel_trace_id") or "") or None,
+                origin_span_id=str(origin.get("origin_otel_span_id") or "") or None,
+                attributes={
+                    "neorvion.task_type": task.task_type,
+                    "neorvion.request_type": "DOC_PROCESS",
+                    "tenant.id": task.tenant_id,
+                },
+            ):
+                if task.task_type == TaskType.PARSE.value:
+                    await self._parse(task, document)
+                elif task.task_type == TaskType.CHUNK.value:
+                    await self._chunk(task, document)
+                elif task.task_type == TaskType.EMBED.value:
+                    from app.services.embedding import EmbeddingService
+
+                    await EmbeddingService(self.session, document.tenant_id).execute(task)
+                else:
+                    raise AppError("未知任务类型", code=40078, status_code=400)
         except AppError as exc:
             await self._fail(task.id, document.id, exc.message, fail_document=task.task_type != TaskType.EMBED.value)
         except Exception:
@@ -120,13 +133,15 @@ class ProcessingService:
             "chunk_size": document.chunk_size or settings.default_chunk_size,
             "chunk_overlap": document.chunk_overlap or settings.default_chunk_overlap,
         }
+        from neorvion_observability import stamp_origin
+
         task = DocumentProcessingTask(
             tenant_id=document.tenant_id,
             knowledge_base_id=document.knowledge_base_id,
             document_id=document.id,
             task_type=TaskType.CHUNK.value,
             status=TaskStatus.QUEUED.value,
-            payload=payload,
+            payload=stamp_origin(payload),
             created_by=user_id,
         )
         self.session.add(task)

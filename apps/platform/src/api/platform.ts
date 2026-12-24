@@ -2,7 +2,7 @@ import type { ApiResponse } from '@neorvion/shared';
 import { apiClient, unwrapApi } from './client';
 import { useFilterStore } from '@/stores/filter-store';
 
-function params(extra?: Record<string, string | number | undefined>) {
+function params(extra?: Record<string, string | number | boolean | undefined>) {
   const tenantId = useFilterStore.getState().tenantId;
   return { tenant_id: tenantId, ...extra };
 }
@@ -111,7 +111,7 @@ export function getSyncHealth() {
   return unwrapApi(apiClient.get<ApiResponse<Record<string, unknown>>>('/api/v1/data/sync-health', { params: params() }));
 }
 
-export function getTraces(page = 1, extra?: Record<string, string | number | undefined>) {
+export function getTraces(page = 1, extra?: Record<string, string | number | boolean | undefined>) {
   return unwrapApi(
     apiClient.get<ApiResponse<Page<TraceRow>>>('/api/v1/data/traces', { params: params({ page, ...extra }) }),
   );
@@ -126,9 +126,11 @@ export function getTrace(source: string, tenantId: number, traceId: string) {
   );
 }
 
-export function getPerformance(hours = 24) {
+export function getPerformance(hours = 24, extra?: { source_service?: string }) {
   return unwrapApi(
-    apiClient.get<ApiResponse<Record<string, unknown>>>('/api/v1/data/performance', { params: params({ hours }) }),
+    apiClient.get<ApiResponse<Record<string, unknown>>>('/api/v1/data/performance', {
+      params: params({ hours, source_service: extra?.source_service }),
+    }),
   );
 }
 
@@ -477,7 +479,10 @@ export interface TraceRow {
   tenant_id: number;
   source_service: string;
   trace_id: string;
+  otel_trace_id?: string | null;
   view_kind: string;
+  request_type?: string | null;
+  execution_source?: string | null;
   run_id: string | null;
   status: string;
   started_at: string | null;

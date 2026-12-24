@@ -90,6 +90,25 @@ async def subscribe_conversation_message(
 ) -> StreamingResponse:
     service = ConversationService(cast(AsyncSession, db), context)
     snapshot = await service.prepare_subscribe(conversation_id, message_id)
+    try:
+        from neorvion_observability import business_attributes
+        from opentelemetry import trace
+
+        span = trace.get_current_span()
+        span.set_attributes(
+            business_attributes(
+                request_id=getattr(snapshot, "request_id", None),
+                run_id=message_id,
+                conversation_id=conversation_id,
+                tenant_id=context.tenant_id,
+                request_type="SSE_SUBSCRIBE",
+            )
+        )
+        origin = getattr(snapshot, "otel_trace_id", None)
+        if origin:
+            span.set_attribute("neorvion.origin_otel_trace_id", str(origin))
+    except Exception:
+        pass
     cursor = after
     if last_event_id and last_event_id.isdigit():
         cursor = max(cursor, int(last_event_id))

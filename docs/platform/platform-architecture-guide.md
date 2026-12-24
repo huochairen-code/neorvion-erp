@@ -1,4 +1,4 @@
-# Neorvion Platform 架构指南（V1～V3）
+# Neorvion Platform 架构指南（V1～V4）
 
 本文说明当前仓库里真实跑起来的 Platform，不是未来规划。
 
@@ -22,18 +22,22 @@ flowchart TD
   F --> H
   G --> H
   C --> I[(Redis 锁)]
+  C --> J[Jaeger 可选]
+  G --> J
+  F --> J
   H --> B
 ```
 
 一个前端 `apps/platform`，一个后端 `services/platform`。独立逻辑库。源服务继续用各自租户库。
 
-## 3. V1 / V2 / V3 关系
+## 3. V1 / V2 / V3 / V4 关系
 
 | 版本 | 解决什么 | 不解决什么 |
 |---|---|---|
 | V1 | 三个中台进一个后台，能同步、能调度评测、能记风险 | 身份会话、同步租约、Trace、对比 |
 | V2 | 可靠采集、重建 Trace、对比、归因、草稿回归、基础门禁、告警冷却 | 定时评测、自动发现、发布评估、报告 |
 | V3 | 持续评测计划、候选案例、门禁策略版本、发布评估、治理报告 | 自动部署、自动改 Prompt、完整 CI/CD |
+| V4 | OpenTelemetry 采集、W3C 跨服务传播、Jaeger 查询、性能百分位 | 默认全量监控集群、把 Span 全量写入业务库 |
 
 ## 4. 职责边界
 
@@ -82,7 +86,7 @@ flowchart TD
 | Persistent Execution | `persistent_chat.py` | 同步 AgentRun |
 | Guardrail | ToolPolicy / quotas | 离线规则，不替代实时门禁 |
 | Approval | `action_executions.py` | 审计，不自动批准 |
-| Observability | AgentRun/ToolRun/ModelCall | 重建 Trace |
+| Observability | AgentRun/ToolRun/ModelCall + OTel Span | 重建 Trace 与 Jaeger 采集并存 |
 | Evaluation | `app/services/evaluations.py` | 计划、对比、门禁 |
 
 选择理由：源服务已有执行器和冻结数据集。引入 Langfuse / Ragas / Airflow 会重复运行记录或把业务数据送出进程。
@@ -91,11 +95,13 @@ flowchart TD
 
 达到：三个中台有真实数据闭环；平台账户与租户账户隔离；评测可真实调度且默认 REPLAY；门禁不会把证据不足判通过；报告基于入库统计。
 
-未达到也不阻塞毕业：OTel Collector、服务身份 JWT 全面替换、生产自动部署、千万级存储分层。
+未达到也不阻塞毕业：服务身份 JWT 全面替换、生产自动部署、千万级存储分层、Grafana+Tempo 全套。
 
 剩余问题分类：
 
-- 当前必须：REPLAY 安全边界、跨租户后端过滤、任务唯一键。已做。
-- 可接受局限：重建 Trace、内部密钥、无外部告警。
-- 规模变大后再做：分区、CDC、独立分析库。
+- 当前必须：REPLAY 安全边界、跨租户后端过滤、任务唯一键、OTel Fail-open。已做。
+- 可接受局限：默认关闭 OTel、Jaeger 内存存储、内部密钥、无外部告警。
+- 规模变大后再做：分区、CDC、独立分析库、独立 Collector 集群。
 - 不属于当前目标：Kafka 流水线、自动修代码 Agent。
+
+V4 学习文档：[v4-learning-guide.md](v4-learning-guide.md)、[v4-development-summary.md](v4-development-summary.md)。

@@ -22,6 +22,7 @@ from app.core.async_tasks import (
     TaskStatus,
 )
 from app.core.events import EVENT_MAX_RETRIES, AggregateType, EventSource, EventStatus, EventType
+from app.core.otel import close_otel, init_otel
 from app.core.redis import redis_client
 from app.core.sanitize import public_error_message
 from app.db.isolation import REGISTRY
@@ -222,11 +223,15 @@ def beat() -> None:
 
 def run_forever() -> None:
     logging.basicConfig(level=logging.INFO)
+    init_otel()
     logger.info("async worker started")
-    while True:
-        try:
-            beat()
-            run_once(block_seconds=2)
-        except Exception:
-            logger.exception("worker loop error")
-            time.sleep(1)
+    try:
+        while True:
+            try:
+                beat()
+                run_once(block_seconds=2)
+            except Exception:
+                logger.exception("worker loop error")
+                time.sleep(1)
+    finally:
+        close_otel()

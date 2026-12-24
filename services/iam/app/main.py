@@ -14,6 +14,7 @@ from app.core.config import settings
 from app.core.exceptions import register_exception_handlers
 from app.core.jwt_keys import build_jwks
 from app.core.logging import setup_logging
+from app.core.otel import close_otel, init_otel
 from app.core.redis import redis_client
 from app.core.request_id import REQUEST_ID_HEADER, RequestIdMiddleware
 from app.db.session import engine
@@ -51,6 +52,7 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         worker.join(timeout=2)
         redis_client.close()
         engine.dispose()
+        close_otel()
 
 
 def create_app() -> FastAPI:
@@ -72,7 +74,7 @@ def create_app() -> FastAPI:
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
-        expose_headers=[REQUEST_ID_HEADER],
+        expose_headers=[REQUEST_ID_HEADER, "traceparent"],
     )
     register_exception_handlers(app)
     app.include_router(crypto_router)
@@ -86,6 +88,7 @@ def create_app() -> FastAPI:
         return ok(build_jwks())
 
     app.include_router(api_router)
+    init_otel(app)
     return app
 
 

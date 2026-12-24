@@ -1,0 +1,40 @@
+[project]
+name = "neorvion-observability"
+version = "0.1.0"
+description = "Neorvion shared OpenTelemetry setup, W3C propagation, redaction and span helpers"
+requires-python = ">=3.12"
+dependencies = [
+    "opentelemetry-api>=1.29.0,<2",
+    "opentelemetry-sdk>=1.29.0,<2",
+    "opentelemetry-exporter-otlp-proto-http>=1.29.0,<2",
+    "opentelemetry-instrumentation-fastapi>=0.50b0,<1",
+    "opentelemetry-instrumentation-httpx>=0.50b0,<1",
+    "opentelemetry-instrumentation-sqlalchemy>=0.50b0,<1",
+    "opentelemetry-instrumentation-asgi>=0.50b0,<1",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["neorvion_observability"]
+
+[dependency-groups]
+dev = [
+    "fastapi>=0.117.1,<1",
+    "httpx>=0.28.1,<1",
+    "pytest>=8.4.2,<10",
+    "ruff>=0.13.1,<1",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

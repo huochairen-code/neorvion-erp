@@ -97,7 +97,17 @@ class MultiAgentWorkflow:
             : settings.multi_agent_context_chars
         ]
         intent_route = getattr(runtime.context, "intent_route", None)
-        decision = self.router.route(query, intent_route=intent_route)
+        from neorvion_observability import business_attributes, start_span
+
+        with start_span(
+            "copilot.agent_route",
+            attributes=business_attributes(
+                request_id=getattr(runtime.context, "request_id", None),
+                agent_run_id=getattr(runtime.context, "agent_run_id", None),
+            ),
+        ) as route_span:
+            decision = self.router.route(query, intent_route=intent_route)
+            route_span.set_attribute("neorvion.route_mode", str(getattr(decision, "mode", "") or ""))
         permissions = (
             runtime.context.tools.tenant.permission_codes
             if runtime.context.tools is not None

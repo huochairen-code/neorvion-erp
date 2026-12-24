@@ -10,8 +10,9 @@ ARG GIT_SHA=
 ENV GIT_SHA=${GIT_SHA}
 
 COPY packages/python/neorvion_security /opt/neorvion_security
+COPY packages/python/neorvion_observability /opt/neorvion_observability
 COPY services/platform/pyproject.toml ./
-RUN python -c "from pathlib import Path; p=Path('pyproject.toml'); p.write_text(p.read_text().replace('../../packages/python/neorvion_security', '/opt/neorvion_security'))"
+RUN python -c "from pathlib import Path; t=Path('pyproject.toml').read_text().replace('../../packages/python/neorvion_security', '/opt/neorvion_security').replace('../../packages/python/neorvion_observability', '/opt/neorvion_observability'); Path('pyproject.toml').write_text(t)"
 RUN uv sync --no-dev
 
 COPY services/platform/alembic.ini ./

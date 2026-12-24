@@ -26,15 +26,21 @@ async def load_memory_context(
     当前用户明确要求仍在用户消息里，系统提示会声明本轮要求优先于历史偏好。
     """
     try:
+        from neorvion_observability import start_span
+
         from app.memory.gateway import MemoryGateway, local_copilot_caller
 
-        gateway = MemoryGateway(session, local_copilot_caller(context))
-        items, used_tokens, _reason = await gateway.query(
-            task_type=task_type,
-            current_message=current_message,
-            limit=settings.memory_context_max_items,
-            token_budget=settings.memory_context_max_tokens,
-        )
+        with start_span(
+            "copilot.memory.retrieve",
+            attributes={"tenant.id": context.tenant_id, "neorvion.request_type": "CHAT"},
+        ):
+            gateway = MemoryGateway(session, local_copilot_caller(context))
+            items, used_tokens, _reason = await gateway.query(
+                task_type=task_type,
+                current_message=current_message,
+                limit=settings.memory_context_max_items,
+                token_budget=settings.memory_context_max_tokens,
+            )
         return items, used_tokens
     except Exception:
         logger.warning("load memory context failed tenant_id=%s", context.tenant_id, exc_info=True)

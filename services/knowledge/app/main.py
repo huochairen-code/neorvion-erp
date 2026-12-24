@@ -9,6 +9,7 @@ from app.api.v1.router import api_router
 from app.core.config import settings
 from app.core.exceptions import register_exception_handlers
 from app.core.logging import setup_logging
+from app.core.otel import close_otel, init_otel
 from app.core.request_id import REQUEST_ID_HEADER, RequestIdMiddleware
 from app.db.session import engine
 from app.services.chat_reconcile import reconcile_stale_streaming
@@ -38,6 +39,7 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
             except asyncio.CancelledError:
                 pass
         await engine.dispose()
+        close_otel()
 
 
 def create_app() -> FastAPI:
@@ -59,10 +61,11 @@ def create_app() -> FastAPI:
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
-        expose_headers=[REQUEST_ID_HEADER],
+        expose_headers=[REQUEST_ID_HEADER, "traceparent"],
     )
     register_exception_handlers(app)
     app.include_router(api_router)
+    init_otel(app)
     return app
 
 

@@ -20,6 +20,8 @@ def test_run_id_is_not_forced_to_equal_trace_id() -> None:
     assert fields["agent_run_id"] == 3
     assert fields["attempt_id"] == 2
     assert fields["span_id"] == "agent:3"
+    # 业务 run_id 不得被改写成 OTel trace_id。未启用 Tracer 时不应伪造 otel_trace_id。
+    assert fields.get("otel_trace_id") not in {"90", "req-9", fields["span_id"]}
 
 
 def test_correlate_event_adds_v24_fields_without_overwriting() -> None:

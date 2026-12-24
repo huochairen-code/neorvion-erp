@@ -216,27 +216,56 @@ class CopilotWorkflow:
                 raise AppError("模型服务响应超时", code=50460, status_code=504) from exc
 
         try:
-            if control is not None:
+            from neorvion_observability import business_attributes, record_duration_ms, set_span_status, start_span
 
-                def _consume_retry() -> int:
-                    runtime.context.model_calls += 1
-                    control.budget.consume_model_call()
-                    return control.budget.consume_retry()
+            with start_span(
+                "copilot.llm",
+                attributes=business_attributes(
+                    request_id=getattr(runtime.context, "request_id", None),
+                    agent_run_id=getattr(runtime.context, "agent_run_id", None),
+                    agent_name=getattr(runtime.context, "agent_name", None),
+                    model_name=settings.chat_model,
+                    execution_source=getattr(runtime.context, "execution_source", None),
+                ),
+            ) as llm_span:
+                if control is not None:
 
-                await control.retry.run(
-                    _stream_once,
-                    consume_retry=_consume_retry,
-                    remaining_seconds=control.budget.remaining_seconds,
-                    cancelled=runtime.context.disconnected,
-                    write_unsafe=False,
-                )
-            else:
-                await _stream_once()
-            if control is not None:
-                control.after_model(
-                    settlement_id=model_call_id,
-                    usage=usage if isinstance(usage, dict) else None,
-                    error=None,
+                    def _consume_retry() -> int:
+                        runtime.context.model_calls += 1
+                        control.budget.consume_model_call()
+                        return control.budget.consume_retry()
+
+                    await control.retry.run(
+                        _stream_once,
+                        consume_retry=_consume_retry,
+                        remaining_seconds=control.budget.remaining_seconds,
+                        cancelled=runtime.context.disconnected,
+                        write_unsafe=False,
+                    )
+                else:
+                    await _stream_once()
+                if control is not None:
+                    control.after_model(
+                        settlement_id=model_call_id,
+                        usage=usage if isinstance(usage, dict) else None,
+                        error=None,
+                    )
+                if isinstance(usage, dict):
+                    tokens = int(usage.get("prompt_tokens") or usage.get("input_tokens") or 0) + int(
+                        usage.get("completion_tokens") or usage.get("output_tokens") or 0
+                    )
+                    if tokens:
+                        llm_span.set_attribute("neorvion.token_usage", tokens)
+                set_span_status(llm_span)
+                record_duration_ms(
+                    "neorvion.llm.duration",
+                    (time.monotonic() - model_started) * 1000,
+                    {
+                        "service_name": "copilot",
+                        "operation": "copilot.llm",
+                        "status": "OK",
+                        "model_name": settings.chat_model,
+                    },
                 )
         except Exception as exc:
             if control is not None:

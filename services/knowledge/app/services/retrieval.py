@@ -123,6 +123,8 @@ class RetrievalService:
         message_id: int | None = None,
     ) -> RetrievalResult:
         started = time.perf_counter()
+        from neorvion_observability import business_attributes, current_trace_id, record_duration_ms, start_span
+
         text_query = query.strip()
         if not text_query:
             raise AppError("请输入检索内容", code=40091, status_code=400)
@@ -151,23 +153,88 @@ class RetrievalService:
                 knowledge_base_ids=[],
             )
 
+        stages: dict = {}
+        otel_id = current_trace_id()
+        if otel_id:
+            stages["otel_trace_id"] = otel_id
+        with start_span(
+            "knowledge.rag.search",
+            attributes=business_attributes(
+                request_id=get_request_id(),
+                tenant_id=self.context.tenant_id,
+                conversation_id=conversation_id,
+                run_id=message_id,
+                request_type="RAG",
+                extra={"neorvion.strategy": strategy_value, "neorvion.top_k": top_k},
+            ),
+        ):
+            result = await self._search_body(
+                text_query=text_query,
+                strategy_value=strategy_value,
+                top_k=top_k,
+                candidate_k=candidate_k,
+                vector_limit=vector_limit,
+                keyword_limit=keyword_limit,
+                rrf_constant=rrf_constant,
+                similarity_threshold=similarity_threshold,
+                rerank=rerank,
+                persist_log=persist_log,
+                conversation_id=conversation_id,
+                message_id=message_id,
+                allowed=allowed,
+                started=started,
+                stages=stages,
+            )
+            record_duration_ms(
+                "neorvion.rag.duration",
+                result.latency_ms,
+                {
+                    "service_name": "knowledge",
+                    "operation": "knowledge.rag.search",
+                    "status": "OK" if result.hits else "EMPTY",
+                    "strategy": strategy_value,
+                },
+            )
+            return result
+
+    async def _search_body(
+        self,
+        *,
+        text_query: str,
+        strategy_value: str,
+        top_k: int,
+        candidate_k: int,
+        vector_limit: int,
+        keyword_limit: int,
+        rrf_constant: int,
+        similarity_threshold: float | None,
+        rerank: bool,
+        persist_log: bool,
+        conversation_id: int | None,
+        message_id: int | None,
+        allowed: list[int],
+        started: float,
+        stages: dict,
+    ) -> RetrievalResult:
+        from neorvion_observability import record_duration_ms, start_span
+
         vector_hits: list[RetrievedHit] = []
         keyword_hits: list[RetrievedHit] = []
-        stages: dict = {}
         # TODO: HYBRID 目前是顺序执行。先 VECTOR，再 KEYWORD；以后可以研究并发优化，但必须正确管理 SQLAlchemy AsyncSession。
         if strategy_value in {RetrievalStrategy.VECTOR.value, RetrievalStrategy.HYBRID.value}:
             t0 = time.perf_counter()
-            ready_n = await self._ready_vector_count(allowed)
-            stages["ready_embeddings"] = ready_n
-            if ready_n == 0:
-                stages["vector_skipped"] = "no_ready_embeddings"
-                stages["embedding_api_calls"] = 0
-                stages["embedding_cache_hits"] = 0
-                vector_hits = []
-            else:
-                vector_hits = await self._vector_search(
-                    text_query, allowed, vector_limit, similarity_threshold, stages
-                )
+            with start_span("knowledge.rag.vector_search"):
+                ready_n = await self._ready_vector_count(allowed)
+                stages["ready_embeddings"] = ready_n
+                if ready_n == 0:
+                    stages["vector_skipped"] = "no_ready_embeddings"
+                    stages["embedding_api_calls"] = 0
+                    stages["embedding_cache_hits"] = 0
+                    vector_hits = []
+                else:
+                    vector_hits = await self._vector_search(
+                        text_query, allowed, vector_limit, similarity_threshold, stages
+                    )
             stages["vector_ms"] = int((time.perf_counter() - t0) * 1000)
             stages["vector_ranks"] = [
                 {"chunk_id": item.chunk_id, "rank": item.vector_rank, "similarity": item.vector_score}
@@ -178,7 +245,8 @@ class RetrievalService:
             stages["embedding_cache_hits"] = 0
         if strategy_value in {RetrievalStrategy.KEYWORD.value, RetrievalStrategy.HYBRID.value}:
             t0 = time.perf_counter()
-            keyword_hits = await self._keyword_search(text_query, allowed, keyword_limit)
+            with start_span("knowledge.rag.keyword_search"):
+                keyword_hits = await self._keyword_search(text_query, allowed, keyword_limit)
             stages["keyword_ms"] = int((time.perf_counter() - t0) * 1000)
             stages["keyword_ranks"] = [
                 {"chunk_id": item.chunk_id, "rank": item.keyword_rank, "score": item.keyword_score}
@@ -190,7 +258,8 @@ class RetrievalService:
         elif strategy_value == RetrievalStrategy.KEYWORD.value:
             fused = keyword_hits
         else:
-            fused = self._rrf(vector_hits, keyword_hits, k=rrf_constant)
+            with start_span("knowledge.rag.rrf"):
+                fused = self._rrf(vector_hits, keyword_hits, k=rrf_constant)
             stages["rrf_ranks"] = [
                 {"chunk_id": item.chunk_id, "rrf": item.rrf_score} for item in fused
             ]
@@ -200,8 +269,15 @@ class RetrievalService:
         rerank_degraded = False
         if rerank and fused:
             t0 = time.perf_counter()
-            fused, rerank_applied, rerank_degraded = await self._maybe_rerank(text_query, fused)
+            rerank_input = len(fused)
+            with start_span(
+                "knowledge.rag.rerank",
+                attributes={"neorvion.rerank_input": rerank_input},
+            ):
+                fused, rerank_applied, rerank_degraded = await self._maybe_rerank(text_query, fused)
             stages["rerank_ms"] = int((time.perf_counter() - t0) * 1000)
+            stages["rerank_input"] = rerank_input
+            stages["rerank_output"] = len(fused)
             stages["rerank_applied"] = rerank_applied
             stages["rerank_degraded"] = rerank_degraded
 
@@ -310,7 +386,10 @@ class RetrievalService:
         similarity_threshold: float | None,
         stages: dict,
     ) -> list[RetrievedHit]:
-        embedded = await embed_query(self.session, self.context.tenant_id, query)
+        from neorvion_observability import start_span
+
+        with start_span("knowledge.rag.embed"):
+            embedded = await embed_query(self.session, self.context.tenant_id, query)
         stages["embedding_cache_hit"] = embedded.cache_hit
         stages["embedding_api_calls"] = embedded.api_calls
         stages["embedding_cache_hits"] = 1 if embedded.cache_hit else 0

@@ -812,16 +812,19 @@ async def _prepare_with_intent(
         from app.context.builder import ContextBuilder, execution_messages
 
         task_service = BusinessTaskService(cast(AsyncSession, db), context)
-        seed = await ContextBuilder(cast(AsyncSession, db), context).build_resolver_seed(
-            conversation_id=conversation_id,
-            text=text,
-            current_message_id=turn.user_message_id,
-            candidates=await task_service.candidates(conversation_id),
-            focus_task_id=None,
-            request_id=request_id,
-            persist=True,
-            assistant_message_id=turn.message_id,
-        )
+        from neorvion_observability import start_span
+
+        with start_span("copilot.context_builder"):
+            seed = await ContextBuilder(cast(AsyncSession, db), context).build_resolver_seed(
+                conversation_id=conversation_id,
+                text=text,
+                current_message_id=turn.user_message_id,
+                candidates=await task_service.candidates(conversation_id),
+                focus_task_id=None,
+                request_id=request_id,
+                persist=True,
+                assistant_message_id=turn.message_id,
+            )
         task_resolution, task_row = await task_service.resolve_and_apply(
             conversation_id=conversation_id,
             text=text,
@@ -948,7 +951,10 @@ async def _prepare_with_intent(
                     turn.task_version = ready.version
                 await db.commit()
         text = runtime.effective_task or text
-    resolution = await resolve_chat_intent(
+    from neorvion_observability import start_span as _start_span
+
+    with _start_span("copilot.intent"):
+        resolution = await resolve_chat_intent(
         db=cast(AsyncSession, db),
         context=context,
         text=text,
@@ -991,7 +997,8 @@ async def _prepare_with_intent(
         return IntentClarification("好的，已停止这项查询。", {"status": "CANCELLED_QUERY", "status_text": "查询已取消", "pending": False}), resolution
     if should_clarify_without_run(resolution):
         return clarification_response(resolution), resolution
-    skill_session = await prepare_chat_skill(
+    with _start_span("copilot.skill_select"):
+        skill_session = await prepare_chat_skill(
         cast(AsyncSession, db),
         context,
         text,

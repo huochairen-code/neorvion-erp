@@ -113,15 +113,20 @@ class PendingSkillService:
             await self.session.commit()
 
     async def cancel_active(
-        self, conversation_id: int, request_id: str, *, business_task_id: int | None = None
+        self, conversation_id: int, request_id: str, *, business_task_id: int | None = None,
+        legacy_only: bool = False, commit: bool = True,
     ) -> bool:
         """仅取消指定业务 Task 的参数收集；切焦点不得调用此方法去杀旧任务。"""
-        row = await self.session.scalar(self._collecting(conversation_id, business_task_id).with_for_update())
+        statement = self._collecting(conversation_id, business_task_id)
+        if legacy_only:
+            statement = statement.where(PendingSkillInvocation.business_task_id.is_(None))
+        row = await self.session.scalar(statement.with_for_update())
         if row is None:
             return False
         row.status = "CANCELLED"
         row.last_client_request_id = request_id[:64]
-        await self.session.commit()
+        if commit:
+            await self.session.commit()
         return True
 
     async def resume(
@@ -153,7 +158,7 @@ class PendingSkillService:
             row.last_client_request_id = request_id[:64]
             await self.session.commit()
             logger.info("pending_expired request_id=%s pending_id=%s relation=%s", request_id, row.id, relation)
-            if relation == "CANCEL":
+            if relation in {"CANCEL", "CORRECTION", "FEEDBACK"}:
                 return PendingSkillPrompt("之前的参数收集已结束。", {"pending_id": row.id, "status": "EXPIRED"})
             if relation in {"SUPPLEMENT", "MODIFY", "AMBIGUOUS"}:
                 return PendingSkillPrompt("之前的参数收集已过期，请说明现在要处理的任务。", {"pending_id": row.id, "status": "EXPIRED"})
@@ -165,6 +170,13 @@ class PendingSkillService:
             await self.session.commit()
             logger.info("pending_replaced request_id=%s pending_id=%s skill=%s version_id=%s", request_id, row.id, key, row.skill_version_id)
             return None
+        if relation == "CORRECTION":
+            row.status = "CANCELLED"
+            row.last_client_request_id = request_id[:64]
+            await self.session.commit()
+            return PendingSkillPrompt("抱歉，已停止之前不匹配的参数收集。请重新说明你想查询或分析什么。", {"pending_id": row.id, "status": "CANCELLED", "relation": relation})
+        if relation == "FEEDBACK":
+            return PendingSkillPrompt("抱歉，可能理解错了。你可以直接说明新问题，或发送“重新开始”结束当前补参。", self._public(row, key) | {"relation": relation})
         if relation == "AMBIGUOUS":
             return PendingSkillPrompt("请说明是继续补充之前的参数，还是开始新的查询。", self._public(row, key) | {"relation": relation})
         if relation == "CANCEL" or self.collector.cancelled(task):

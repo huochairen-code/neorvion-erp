@@ -22,7 +22,6 @@ from app.core.tenant import TenantContext
 from app.models.business_task import BusinessTask, BusinessTaskStatus
 from app.models.conversation import Conversation
 
-
 _SUSPENDABLE = {
     BusinessTaskStatus.ACTIVE.value,
     BusinessTaskStatus.WAITING_INPUT.value,
@@ -167,7 +166,7 @@ class BusinessTaskService:
 
         if resolution.relation == "AMBIGUOUS" and adapter is not None and intent_llm_allowed():
             resolution = await self.resolver.maybe_llm_fallback(request, resolution, adapter)
-        task = await self.apply(conversation, resolution, text, user_message_id, assistant_message_id, expected_task_version)
+        task = await self.apply(conversation, resolution, text, user_message_id, assistant_message_id, expected_task_version, request_id=request_id)
         return resolution, task
 
     async def _retry_user_task(self, conversation_id: int, assistant_message_id: int) -> int | None:
@@ -221,13 +220,23 @@ class BusinessTaskService:
         user_message_id: int | None,
         assistant_message_id: int | None,
         expected_task_version: int | None,
+        *, request_id: str = "task-control",
     ) -> BusinessTask | None:
         if resolution.relation == "AMBIGUOUS":
             return None
         if resolution.relation == "NEW_TASK":
+            if resolution.replaced_task_id is not None:
+                old = await self.repo.get_owned(conversation.id, resolution.replaced_task_id, lock=True)
+                if old is None or old.status != BusinessTaskStatus.WAITING_INPUT.value:
+                    raise AppError("等待任务已发生变化，请刷新后重试", code=40986, status_code=409)
+                if expected_task_version is not None and old.version != expected_task_version:
+                    raise AppError("任务已被更新，请刷新后重试", code=40986, status_code=409)
+                await self._cancel_owned_task(conversation.id, old, request_id)
+            elif resolution.reason == "control_replace" and conversation.active_task_id is None:
+                await self._cancel_pending(conversation.id, None, request_id)
             await self._suspend_open(conversation.id, except_id=None)
             entities = _entity_dicts(resolution.inherit_entities) or [
-                item.as_dict() for item in extract_entities(text, source_message_id=user_message_id)
+                item.as_dict() for item in extract_entities(resolution.goal or text, source_message_id=user_message_id)
             ]
             task = await self.repo.create(
                 conversation_id=conversation.id,
@@ -242,6 +251,8 @@ class BusinessTaskService:
             await self._stamp(conversation.id, user_message_id, assistant_message_id, task.id)
             return task
         if resolution.business_task_id is None:
+            if resolution.relation == "CANCEL_TASK" and conversation.active_task_id is None:
+                await self._cancel_pending(conversation.id, None, request_id)
             return None
         task = await self.repo.get_owned(conversation.id, resolution.business_task_id, lock=True)
         if task is None:
@@ -249,16 +260,7 @@ class BusinessTaskService:
         if expected_task_version is not None and expected_task_version != task.version:
             raise AppError("任务已被更新，请刷新后重试", code=40986, status_code=409)
         if resolution.relation == "CANCEL_TASK":
-            ok = await self.repo.update_if_version(
-                conversation.id,
-                task.id,
-                task.version,
-                status=BusinessTaskStatus.CANCELLED.value,
-                completed_at=datetime.now(UTC),
-                expires_at=None,
-            )
-            if not ok:
-                raise AppError("任务已被更新，请刷新后重试", code=40986, status_code=409)
+            await self._cancel_owned_task(conversation.id, task, request_id)
             if conversation.active_task_id == task.id:
                 await self.repo.set_focus(conversation.id, None)
                 conversation.active_task_id = None
@@ -294,6 +296,23 @@ class BusinessTaskService:
         conversation.active_task_id = task.id
         await self._stamp(conversation.id, user_message_id, assistant_message_id, task.id)
         return task
+
+    async def _cancel_pending(self, conversation_id: int, task_id: int | None, request_id: str) -> None:
+        """在 Task 状态事务内同步撤销 Skill 和 Intent 补参。"""
+        from app.intent.store import IntentContextStore
+        from app.skills.pending import PendingSkillService
+
+        await PendingSkillService(self.session, self.context).cancel_active(
+            conversation_id, request_id, business_task_id=task_id, legacy_only=task_id is None, commit=False,
+        )
+        await IntentContextStore(self.session, self.context).cancel_for_task(conversation_id, request_id, task_id)
+
+    async def _cancel_owned_task(self, conversation_id: int, task: BusinessTask, request_id: str) -> None:
+        ok = await self.repo.update_if_version(conversation_id, task.id, task.version,
+            status=BusinessTaskStatus.CANCELLED.value, completed_at=datetime.now(UTC), expires_at=None)
+        if not ok:
+            raise AppError("任务已被更新，请刷新后重试", code=40986, status_code=409)
+        await self._cancel_pending(conversation_id, task.id, request_id)
 
     async def _reopen_if_needed(self, task: BusinessTask, resolution: TaskResolution) -> None:
         if not resolution.reopen and task.status not in _REOPENABLE:
@@ -401,17 +420,9 @@ class BusinessTaskService:
         task = await self.repo.get_owned(conversation_id, task_id, lock=True)
         if task is None:
             raise AppError("指定的任务不存在或不属于当前会话", code=40486, status_code=404)
-        version = expected_version if expected_version is not None else task.version
-        ok = await self.repo.update_if_version(
-            conversation_id,
-            task.id,
-            version,
-            status=BusinessTaskStatus.CANCELLED.value,
-            completed_at=datetime.now(UTC),
-            expires_at=None,
-        )
-        if not ok:
+        if expected_version is not None and expected_version != task.version:
             raise AppError("任务已被更新，请刷新后重试", code=40986, status_code=409)
+        await self._cancel_owned_task(conversation_id, task, f"task-cancel-{task.id}")
         conversation = await self.session.get(Conversation, conversation_id)
         if conversation is not None and conversation.active_task_id == task.id:
             await self.repo.set_focus(conversation_id, None)

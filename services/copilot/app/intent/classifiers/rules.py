@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 
 from app.ai.types import ChatAdapter
+from app.business_tasks.control import is_task_cancel, task_control
 from app.intent.query import describe_query, is_sku_sales_query
 from app.intent.registry import IntentRegistry, get_intent_registry
 from app.intent.schemas import (
@@ -392,11 +393,12 @@ class RulesIntentClassifier:
 
     @staticmethod
     def _is_cancel(text: str) -> bool:
-        return bool(re.fullmatch(r"(取消|算了|不用了|停止)[！!。.\s]*", text.strip()))
+        return is_task_cancel(text)
 
     @staticmethod
     def _is_restart(text: str) -> bool:
-        return "重新开始" in text or "换一个任务" in text
+        control = task_control(text)
+        return control is not None and control.kind in {"RESTART", "REPLACE"}
 
     @staticmethod
     def _context_resolved(result: ClassificationResult, context: ConversationContext) -> bool:

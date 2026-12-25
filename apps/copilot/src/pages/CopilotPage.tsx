@@ -758,6 +758,11 @@ export function CopilotPage() {
           ) : null}
         </header>
       ) : null}
+      {activeTask?.status === 'WAITING_INPUT' ? (
+        <div className="shrink-0 border-b border-[color:var(--nv-border)] px-4 py-2 text-center text-xs text-[color:var(--nv-text-secondary)]">
+          等待补充参数。可发送「取消」结束当前任务，或发送「重新开始：新问题」。
+        </div>
+      ) : null}
       <section
         ref={scroller}
         onScroll={(event) => {

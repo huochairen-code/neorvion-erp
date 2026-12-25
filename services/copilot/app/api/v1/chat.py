@@ -852,18 +852,15 @@ async def _prepare_with_intent(
                 payload,
             ), None
         if task_resolution.relation == "CANCEL_TASK":
-            from app.skills.pending import PendingSkillService
-
-            if task_row is not None:
-                await PendingSkillService(cast(AsyncSession, db), context).cancel_active(
-                    conversation_id, request_id, business_task_id=task_row.id
-                )
             await db.commit()
             return IntentClarification(
                 task_resolution.clarification or "已取消该任务。",
                 task_resolution.public_payload() | {"pending": False, "status": "CANCELLED"},
             ), None
 
+        if task_resolution.reason == "control_replace" and task_resolution.goal:
+            # 原始用户消息仍持久化；新执行目标不带取消/重开口令。
+            text = original_text = task_resolution.goal
         if task_row is not None:
             business_task_id = task_row.id
             runtime.business_task_id = task_row.id
@@ -980,6 +977,8 @@ async def _prepare_with_intent(
         adapter=selector_adapter,
         skill_mode=skill_mode,
         explicit_skill_key=explicit_skill_key,
+        business_task_id=runtime.business_task_id,
+        allow_pending_resume=allow_pending_resume,
     )
     apply_resolution_to_runtime(runtime, resolution)
     if scoped_order_no:
@@ -1054,7 +1053,13 @@ async def _prepare_with_intent(
                     "当前已授权的查询工具无法完成全量金额排名；请联系管理员配置对应的只读能力。",
                     {"status": "CAPABILITY_UNAVAILABLE", "status_text": "缺少可用的全量排名查询能力", "pending": False, "required_tool": required},
                 ), resolution
-    if isinstance(skill_session, PendingSkillPrompt) and runtime.business_task_id is not None:
+    if (
+        isinstance(skill_session, PendingSkillPrompt)
+        and runtime.business_task_id is not None
+        and skill_session.public_data.get("status") == "COLLECTING_INPUT"
+        and skill_session.public_data.get("missing_fields")
+        and skill_session.public_data.get("relation") not in {"FEEDBACK", "AMBIGUOUS", "DUPLICATE"}
+    ):
         from app.business_tasks.service import BusinessTaskService
         from app.models.business_task import BusinessTask
 

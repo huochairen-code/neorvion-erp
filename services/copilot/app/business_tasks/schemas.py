@@ -90,6 +90,7 @@ class TaskResolution:
     goal: str = ""
     clarification: str | None = None
     reopen: bool = False
+    replaced_task_id: int | None = None
 
     def public_payload(self) -> dict[str, Any]:
         return {
@@ -109,5 +110,6 @@ class TaskResolution:
                 for item in self.candidates
             ],
             "reopen": self.reopen,
+            "replaced_task_id": self.replaced_task_id,
             "clarification": self.clarification,
         }

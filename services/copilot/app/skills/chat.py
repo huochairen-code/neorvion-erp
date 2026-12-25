@@ -296,6 +296,12 @@ async def prepare_chat_skill(
             code=40988,
             status_code=409,
         )
+    if resumed is None:
+        from app.business_tasks.control import task_control
+
+        control = task_control(task)
+        if control is not None and control.kind == "REPLACE":
+            task = control.goal
     source_task = task
     if isinstance(resumed, (ResumedSkillInput, ResumedSkillPlan)):
         original = resumed.pending.selection_snapshot.get("origin_task")

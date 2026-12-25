@@ -200,14 +200,10 @@ async def cancel_conversation_task(
     payload: BusinessTaskFocusIn | None = None,
 ):
     from app.business_tasks.service import BusinessTaskService
-    from app.skills.pending import PendingSkillService
 
     service = BusinessTaskService(cast(AsyncSession, db), context)
     expected = payload.expected_version if payload is not None else None
     task = await service.cancel(conversation_id, task_id, expected)
-    await PendingSkillService(cast(AsyncSession, db), context).cancel_active(
-        conversation_id, f"task-cancel-{task.id}", business_task_id=task.id
-    )
     await db.commit()
     return ok(BusinessTaskOut.model_validate(task, from_attributes=True))
 

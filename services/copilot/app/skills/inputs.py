@@ -6,6 +6,7 @@ from datetime import date, datetime
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from app.business_tasks.control import is_task_cancel
 from app.core.config import settings
 from app.core.exceptions import AppError
 from app.mcp.security import validate_arguments
@@ -26,7 +27,6 @@ class InputCollection:
 class SkillInputCollector:
     """按 JSON Schema 属性提取确定性参数，并合并已确认值；不会让模型补造必填项。"""
 
-    _cancel = re.compile(r"^(?:取消|算了|停止|不用了|cancel)[！!。.\s]*$", re.I)
     _relative_days = re.compile(r"(?:最近|近|近期)?\s*(\d{1,3})\s*(?:天|日|days?|d)(?![A-Za-z0-9])", re.I)
     _date_range = re.compile(r"\d{4}-\d{2}-\d{2}(?:\s*(?:到|至|~)\s*\d{4}-\d{2}-\d{2})?")
 
@@ -55,7 +55,7 @@ class SkillInputCollector:
         return InputCollection(values, missing, self._question(missing, properties) if missing else None)
 
     def cancelled(self, task: str) -> bool:
-        return bool(self._cancel.fullmatch(task.strip()))
+        return is_task_cancel(task)
 
     @staticmethod
     def business_today() -> date:

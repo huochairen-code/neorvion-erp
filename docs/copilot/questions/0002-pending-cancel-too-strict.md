@@ -1,6 +1,7 @@
 # 0002 Pending 取消口令过严，纠正/重开被当成补参
 
-- 状态：待修复
+- 状态：源码修复，专项通过，待真实服务验收
+- 解决方案：[0002 Pending 取消口令过严](../solutions/0002-pending-cancel-too-strict.md)
 - 日期：2026-11-25
 - 范围：`SkillInputCollector.cancelled` + `PendingSkillService.resume`
 - 关联：[0001](0001-sku-query-stuck-on-sales-order-review.md)
@@ -39,8 +40,12 @@ r"^(?:取消|算了|停止|不用了|cancel)[！!。.\s]*$"
 
 单独发 `取消`，等「已取消本次 Skill 参数收集」后再问新问题。
 
-## 后续可改方向（未实施）
+## 原建议改法（历史记录）
 
 - 识别「重新开始 / 换一个 / 我不是问订单」并取消 Pending
 - 补参失败且新消息与当前必填字段类型冲突时自动取消并重新选择
 - 前端在 Pending 期间展示「正在收集 xxx，发送取消可中止」避免用户以为已经重开
+
+## V24 核查结果（2026-12-25）
+
+0001 已修复 SKU 能力匹配，但取消/重开语义、旧 Task 与 Skill/Intent Pending 同步结束仍有缺口。本次已统一控制语义并补充专项回归，详细实现、测试与待验收事项见解决方案。

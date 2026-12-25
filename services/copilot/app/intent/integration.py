@@ -8,6 +8,7 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.types import ChatAdapter
+from app.business_tasks.control import is_task_cancel
 from app.core.tenant import TenantContext
 from app.graph.workflow import AgentRuntime
 from app.intent.context import ContextResolver
@@ -39,6 +40,8 @@ async def resolve_chat_intent(
     explicit_skill_key: str | None = None,
     pending_skill_key: str | None = None,
     has_open_proposal: bool = False,
+    business_task_id: int | None = None,
+    allow_pending_resume: bool = True,
 ) -> IntentResolution:
     """Chat 入口的唯一 Feature Flag 判断点。业务代码消费 resolution，不再散落开关。"""
     service = IntentUnderstandingService()
@@ -53,15 +56,18 @@ async def resolve_chat_intent(
     row = await store.load(conversation_id) if store is not None and conversation_id is not None else None
     cancel_requested = _is_cancel(text)
     if cancel_requested and store is not None and conversation_id is not None:
-        await store.cancel(conversation_id, request_id)
+        if await store.cancel_for_task(conversation_id, request_id, business_task_id):
+            await db.commit()
+    # V17 当前 Task 才能使用自己的 Pending，NEW_TASK 不读取旧会话投影。
+    pending_row = row if allow_pending_resume and getattr(row, "business_task_id", None) == business_task_id else None
     resolved_context = ContextResolver().resolve(
         tenant_id=context.tenant_id,
         user_id=context.user_id,
         conversation_id=conversation_id,
         current_text=text,
         recent_messages=recent_messages,
-        stored_entities=list(row.entities) if row is not None and row.status == "COLLECTING" else None,
-        pending=store.pending_payload(row) if store is not None else {},
+        stored_entities=list(pending_row.entities) if pending_row is not None and pending_row.status == "COLLECTING" else None,
+        pending=store.pending_payload(pending_row) if store is not None else {},
         pending_skill_key=pending_skill_key,
         has_open_proposal=has_open_proposal,
     )
@@ -79,6 +85,7 @@ async def resolve_chat_intent(
             request_id=request_id,
             message_id=message_id,
             persist_pending=True,
+            business_task_id=business_task_id,
         )
     return resolution
 
@@ -123,5 +130,4 @@ def clarification_response(resolution: IntentResolution) -> IntentClarification:
 
 
 def _is_cancel(text: str) -> bool:
-    stripped = text.strip()
-    return stripped in {"取消", "算了", "不用了", "停止", "取消刚才的查询", "取消刚才的订单查询"} or stripped.startswith("取消本次")
+    return is_task_cancel(text)

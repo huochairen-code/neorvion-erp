@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import json
 import logging
+from dataclasses import replace
 from datetime import UTC, datetime
 
+from app.business_tasks.control import task_control
 from app.business_tasks.entities import (
     domain_of,
     extract_entities,
@@ -93,6 +95,9 @@ class TaskResolver:
         retry = self._retry(request)
         if retry is not None:
             return retry
+        controlled = self._control(request)
+        if controlled is not None:
+            return controlled
         explicit = self._explicit(request)
         if explicit is not None:
             return explicit
@@ -115,6 +120,48 @@ class TaskResolver:
             return self._new(request, "explicit_new")
         decided = self._from_text(request)
         return decided
+
+    def _control(self, request: TaskResolveRequest) -> TaskResolution | None:
+        """先处理对话控制，再进入任务匹配；只结束明确选定的等待任务。"""
+        explicit_id = request.requested_task_id or request.reply_to_task_id
+        selected = _by_id(request.candidates, explicit_id or request.focus_task_id)
+        if explicit_id is not None and selected is None:
+            return None  # 交原有显式任务归属校验
+        waiting = _alive_waiting(request.candidates)
+        target = selected if selected is not None and selected.status in _OPEN else None
+        if selected is None and len(waiting) == 1:
+            target = waiting[0]
+        fields = target.missing_params if target and target.status == "WAITING_INPUT" else ()
+        control = task_control(request.text, fields)
+        if control is None or request.task_action in {"new", "cancel"}:
+            return None
+        if control.kind == "FEEDBACK":
+            if not fields:
+                return None
+            return TaskResolution(relation="AMBIGUOUS", business_task_id=None, reason="control_feedback",
+                clarification="抱歉，可能理解错了。请说明你想查询什么，或发送“重新开始”结束当前补参。")
+        if selected is None and len(waiting) > 1:
+            # 不猜测要取消哪个任务。
+            return TaskResolution(relation="AMBIGUOUS", business_task_id=None, reason="control_multiple_waiting",
+                candidates=tuple(waiting), clarification="当前有多个等待补参的任务，请先选择要结束的任务。")
+        if control.kind in {"CANCEL", "RESTART", "CORRECT"}:
+            if control.kind == "CORRECT" and not fields:
+                return None
+            if control.kind == "CORRECT" and is_sku_sales_query(control.goal):
+                result = self._new(replace(request, text=control.goal), "control_replace", entities=extract_entities(control.goal, source_message_id=request.user_message_id))
+                return replace(result, replaced_task_id=target.id if target else None)
+            # 普通取消仍由已有 _cancel 处理；显式控制不误当 ERP 业务取消。
+            if control.kind == "CANCEL" and target is None:
+                return None
+            return TaskResolution(relation="CANCEL_TASK", business_task_id=target.id if target else None,
+                reason="control_cancel" if control.kind == "CANCEL" else "control_restart",
+                task_type=target.task_type if target else "generic", goal=target.goal if target else "",
+                clarification="已取消该任务。已发生的 ERP 操作不会被撤销。" if control.kind == "CANCEL" else "已停止之前的参数收集，请重新说明你想查询或分析什么。")
+        if control.kind == "REPLACE":
+            result = self._new(replace(request, text=control.goal), "control_replace",
+                entities=extract_entities(control.goal, source_message_id=request.user_message_id))
+            return replace(result, replaced_task_id=target.id if target and target.status == "WAITING_INPUT" else None)
+        return None
 
     def _retry(self, request: TaskResolveRequest) -> TaskResolution | None:
         if request.retry_of_message_id is None:
@@ -180,6 +227,11 @@ class TaskResolver:
         focus = _by_id(request.candidates, request.focus_task_id)
         waiting = _alive_waiting(request.candidates)
         target = focus if focus is not None else (waiting[0] if len(waiting) == 1 else None)
+        if target is None and len(waiting) > 1:
+            return TaskResolution(
+                relation="AMBIGUOUS", business_task_id=None, reason="control_multiple_waiting",
+                candidates=tuple(waiting), clarification="当前有多个等待补参的任务，请先选择要结束的任务。",
+            )
         if target is None:
             return TaskResolution(
                 relation="CANCEL_TASK",
@@ -241,7 +293,11 @@ class TaskResolver:
                 supplement_target = waiting[0]
 
         if supplement_target is not None and "order_id" in supplement_target.missing_params and current_entities and all(item.kind == "sku" for item in current_entities):
-            return self._new(request, "sku_not_order_id", current_type, current_entities)
+            result = self._new(request, "sku_not_order_id", current_type, current_entities)
+            return replace(result, replaced_task_id=supplement_target.id)
+        if supplement_target is not None and any(field.rsplit(".", 1)[-1] in {"sku", "sku_code"} for field in supplement_target.missing_params) and current_entities and all(item.kind == "sales_order" for item in current_entities) and not looks_complete_query(request.text):
+            result = self._new(request, "order_not_sku", current_type, current_entities)
+            return replace(result, replaced_task_id=supplement_target.id)
 
         if supplement_target is not None and self._is_supplement(request, supplement_target):
             if looks_complete_query(request.text) and not same_domain(current_type, supplement_target.task_type):
@@ -435,7 +491,7 @@ class TaskResolver:
 
     async def maybe_llm_fallback(self, request: TaskResolveRequest, current: TaskResolution, adapter) -> TaskResolution:
         """仅在规则仍为 AMBIGUOUS 且调用方提供适配器时尝试结构化兜底。失败则保持澄清。"""
-        if current.relation != "AMBIGUOUS" or current.reason == "multiple_order_refs" or adapter is None:
+        if current.relation != "AMBIGUOUS" or current.reason == "multiple_order_refs" or current.reason.startswith("control_") or adapter is None:
             return current
         try:
             payload = {

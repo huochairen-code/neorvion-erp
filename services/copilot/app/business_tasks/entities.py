@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 
+from app.business_tasks.control import is_task_cancel
 from app.business_tasks.schemas import EntityRef
 from app.intent.query import describe_query, is_sku_sales_query
 
@@ -18,9 +19,6 @@ _COMPLETE_QUERY = re.compile(
 )
 _SWITCH = re.compile(r"回到|切换到|继续刚才|刚才那个|之前的|那个任务|刚才的任务")
 _CLOSE = re.compile(r"^(关闭任务|结束任务|完成了|这个做完了)[。.!！\s]*$")
-_EXPLICIT_CANCEL = frozenset(
-    {"取消", "算了", "不用了", "停止", "取消刚才的查询", "取消刚才的订单查询"}
-)
 
 
 def extract_entities(text: str, *, source_message_id: int | None = None) -> tuple[EntityRef, ...]:
@@ -82,10 +80,7 @@ def looks_close(text: str) -> bool:
 
 
 def is_explicit_cancel(text: str) -> bool:
-    stripped = text.strip()
-    if stripped in _EXPLICIT_CANCEL or stripped.startswith("取消本次"):
-        return True
-    return False
+    return is_task_cancel(text)
 
 
 def is_business_cancel_talk(text: str) -> bool:

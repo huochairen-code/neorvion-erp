@@ -45,6 +45,7 @@ class IntentContextStore:
         request_id: str,
         message_id: int | None = None,
         persist_pending: bool = True,
+        business_task_id: int | None = None,
     ) -> IntentContext:
         row = await self.load(conversation_id)
         now = datetime.now(UTC)
@@ -61,7 +62,7 @@ class IntentContextStore:
             )
             self.session.add(row)
         preserved = {}
-        if row is not None and row.intent_key == "after_sale.analysis" and row.status in {"COLLECTING", "READY"}:
+        if getattr(row, "business_task_id", None) == business_task_id and row.intent_key == "after_sale.analysis" and row.status in {"COLLECTING", "READY"}:
             origin = (row.last_resolution or {}) if isinstance(row.last_resolution, dict) else {}
             if origin.get("origin_task") is not None:
                 preserved = {
@@ -86,13 +87,14 @@ class IntentContextStore:
         if persist_pending and resolution.pending and resolution.resolved_intents:
             if not (preserved and row.intent_key == "after_sale.analysis"):
                 row.status = "COLLECTING"
+                row.business_task_id = business_task_id
                 row.intent_key = resolution.resolved_intents[0]
                 row.collected_slots = {
                     name: value for task in resolution.tasks for name, value in task.slots.items()
                 }
                 row.missing_slots = list(resolution.missing_slots)
                 row.expires_at = now + timedelta(seconds=settings.intent_pending_ttl_seconds)
-        elif resolution.cancel_pending and not (preserved and row.intent_key == "after_sale.analysis"):
+        elif resolution.cancel_pending and getattr(row, "business_task_id", None) == business_task_id and not (preserved and row.intent_key == "after_sale.analysis"):
             row.status = "CANCELLED"
             row.intent_key = None
             row.missing_slots = []
@@ -100,6 +102,7 @@ class IntentContextStore:
             persist_pending
             and row.status == "COLLECTING"
             and not resolution.pending
+            and getattr(row, "business_task_id", None) == business_task_id
             and not (preserved and row.intent_key == "after_sale.analysis")
         ):
             row.status = "READY" if not resolution.missing_slots else row.status
@@ -114,6 +117,22 @@ class IntentContextStore:
         row.status = "CANCELLED"
         row.last_request_id = request_id[:64]
         await self.session.commit()
+        return True
+
+    async def cancel_for_task(self, conversation_id: int, request_id: str, business_task_id: int | None) -> bool:
+        """锁定指定 Task 的意图投影；None 只匹配历史未归属行，由外层提交。"""
+        row = await self.session.scalar(select(IntentContext).where(
+            IntentContext.tenant_id == self.context.tenant_id,
+            IntentContext.user_id == self.context.user_id,
+            IntentContext.conversation_id == conversation_id,
+            IntentContext.business_task_id == business_task_id,
+            IntentContext.status == "COLLECTING",
+        ).with_for_update())
+        if row is None:
+            return False
+        row.status = "CANCELLED"
+        row.last_request_id = request_id[:64]
+        row.missing_slots = []
         return True
 
     async def discard_interrupted_request(self, conversation_id: int, request_id: str) -> None:

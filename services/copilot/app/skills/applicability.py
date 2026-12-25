@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 
+from app.business_tasks.control import task_control
 from app.intent.query import describe_query, is_sku_sales_query
 from app.skills.classification import TaskClassifier
 from app.skills.inputs import SkillInputCollector
@@ -67,11 +68,17 @@ def _review_task(text: str) -> bool:
 def pending_relation(text: str, *, missing_fields: list[str], skill_key: str) -> str:
     """辨别补参、会话取消与新任务；纯取消不等于 ERP 订单业务取消。"""
     stripped = text.strip()
-    if any(word in stripped for word in ("算了，", "算了,", "不用了，", "不用了,")):
-        return "NEW_TASK"
-    if stripped in {"算了", "取消", "不用了", "停止", "取消刚才的查询", "取消刚才的订单查询"}:
-        return "CANCEL"
-    if stripped.startswith(("重新开始", "重新查询")) and len(stripped) > 4:
+    control = task_control(stripped, missing_fields)
+    if control is not None:
+        if control.kind in {"CANCEL", "RESTART"}:
+            return "CANCEL"
+        if control.kind == "REPLACE":
+            return "NEW_TASK"
+        if control.kind == "CORRECT":
+            return "NEW_TASK" if is_sku_sales_query(stripped) else "CORRECTION"
+        if control.kind == "FEEDBACK":
+            return "FEEDBACK"
+    if stripped.startswith("重新查询") and len(stripped) > 4:
         return "NEW_TASK"
     if is_sku_sales_query(stripped) and skill_key == "sales-order-review":
         return "NEW_TASK"
@@ -80,6 +87,8 @@ def pending_relation(text: str, *, missing_fields: list[str], skill_key: str) ->
             return "SUPPLEMENT"
         if "order_id" in missing_fields:
             return "NEW_TASK"
+    if re.fullmatch(r"SO\d+", stripped, re.I) and any(field.rsplit(".", 1)[-1] in {"sku", "sku_code"} for field in missing_fields):
+        return "NEW_TASK"
     if "order_id" in missing_fields and (
         stripped.isdigit() or re.fullmatch(r"SO\d+", stripped, re.I)
     ):

@@ -344,6 +344,18 @@ export interface KnowledgeCitation {
   rerank_score: number | null;
 }
 
+export interface KnowledgeMessageFeedback {
+  id: number;
+  conversation_id: number;
+  message_id: number;
+  rating: string;
+  reason?: string | null;
+  comment?: string;
+  expected_answer?: string;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface KnowledgeMessage {
   id: number;
   conversation_id: number;
@@ -356,6 +368,7 @@ export interface KnowledgeMessage {
   error_message: string | null;
   created_at: string;
   citations: KnowledgeCitation[];
+  feedback?: KnowledgeMessageFeedback | null;
 }
 
 export interface KnowledgeConversationDetail extends KnowledgeConversation {

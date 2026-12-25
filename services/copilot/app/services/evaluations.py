@@ -69,7 +69,11 @@ class AgentEvaluationService:
         return EvaluationDatasetOut.model_validate(row, from_attributes=True)
 
     async def list_datasets(self, page: int, page_size: int) -> dict:
-        rows, total = await self.repo.datasets(page, page_size)
+        rows, total = await self.repo.datasets(
+            page,
+            page_size,
+            tenant_wide=bool(getattr(self.context, "is_platform_admin", False)),
+        )
         return {
             "items": [EvaluationDatasetOut.model_validate(x, from_attributes=True) for x in rows],
             "total": total,

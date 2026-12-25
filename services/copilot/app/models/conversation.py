@@ -268,3 +268,61 @@ class Evidence(TenantMixin, Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=text("now()")
     )
+
+
+class MessageFeedback(TimestampMixin, TenantMixin, Base):
+    """用户对助手回答的评价。同一用户对同一消息幂等更新。"""
+
+    __tablename__ = "copilot_message_feedbacks"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id", name="uq_copilot_message_feedbacks_tenant_id"),
+        UniqueConstraint(
+            "tenant_id",
+            "user_id",
+            "message_id",
+            name="uq_copilot_message_feedbacks_owner_message",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "user_id", "conversation_id"],
+            [
+                "copilot_conversations.tenant_id",
+                "copilot_conversations.user_id",
+                "copilot_conversations.id",
+            ],
+            ondelete="CASCADE",
+            name="fk_copilot_message_feedbacks_conversation",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "conversation_id", "message_id"],
+            [
+                "copilot_messages.tenant_id",
+                "copilot_messages.conversation_id",
+                "copilot_messages.id",
+            ],
+            ondelete="CASCADE",
+            name="fk_copilot_message_feedbacks_message",
+        ),
+        Index("ix_copilot_message_feedbacks_updated", "tenant_id", "updated_at"),
+        CheckConstraint("rating IN ('UP','DOWN')", name="ck_copilot_message_feedback_rating"),
+        CheckConstraint(
+            "reason IN ("
+            "'INTENT_ERROR','ANSWER_ERROR','TOOL_SELECTION_ERROR','TOOL_EXECUTION_ERROR',"
+            "'RETRIEVAL_INACCURATE','INCOMPLETE','HALLUCINATION','TOO_SLOW','OTHER'"
+            ")",
+            name="ck_copilot_message_feedback_reason",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    conversation_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    message_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    user_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    rating: Mapped[str] = mapped_column(String(8), nullable=False)
+    reason: Mapped[str | None] = mapped_column(String(32))
+    comment: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    expected_answer: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    user_question: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    assistant_answer: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    request_id: Mapped[str] = mapped_column(String(64), nullable=False, server_default="")
+    business_task_id: Mapped[int | None] = mapped_column(BigInteger)
+    evidence: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, server_default="{}")

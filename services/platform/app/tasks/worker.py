@@ -17,9 +17,11 @@ from app.core.config import settings
 from app.db.session import SessionLocal
 from app.models.data import SyncJob
 from app.models.evaluation import EvalJob
+from app.models.governance_data import SampleCleanJob
 from app.services.data_sync import DataSyncService
 from app.services.eval_plans import EvalPlanService
 from app.services.evaluation import EvaluationHubService
+from app.services.governance_data import GovernanceDataService
 from app.services.reports import GovernanceReportService
 from app.tasks.locks import acquire_lock, lock_key, release_lock
 
@@ -80,6 +82,29 @@ async def _run_eval(job_id: int) -> None:
         logger.exception("eval job failed job_id=%s", job_id)
 
 
+async def schedule_clean(job_id: int) -> None:
+    key = ("clean", job_id)
+    if key in _inflight:
+        return
+    _inflight.add(key)
+
+    async def _wrapped() -> None:
+        try:
+            await _run_clean(job_id)
+        finally:
+            _inflight.discard(key)
+
+    _spawn(_wrapped())
+
+
+async def _run_clean(job_id: int) -> None:
+    try:
+        async with SessionLocal() as session:
+            await GovernanceDataService(session).execute_clean_job(job_id)
+    except Exception:
+        logger.exception("clean job failed job_id=%s", job_id)
+
+
 async def recover_loop() -> None:
     """服务重启后从数据库捞出 QUEUED 或租约过期的 RUNNING 任务。"""
     while True:
@@ -113,10 +138,25 @@ async def recover_loop() -> None:
                         )
                     ).all()
                 )
+                try:
+                    clean_ids = list(
+                        (
+                            await session.scalars(
+                                select(SampleCleanJob.id).where(
+                                    SampleCleanJob.status == "QUEUED",
+                                )
+                            )
+                        ).all()
+                    )
+                except Exception:
+                    await session.rollback()
+                    clean_ids = []
             for job_id in sync_ids:
                 await schedule_sync(job_id)
             for job_id in eval_ids:
                 await schedule_eval(job_id)
+            for job_id in clean_ids:
+                await schedule_clean(job_id)
         except Exception:
             logger.exception("platform recover loop failed")
         await asyncio.sleep(max(10, settings.worker_poll_seconds * 10))
@@ -185,9 +225,9 @@ async def _maybe_security_scan() -> None:
         return
     try:
         async with SessionLocal() as session:
-            from app.services.security import SecurityService
+            from app.services.security import SecurityHubService
 
-            await SecurityService(session).ingest_and_detect(tenant_ids)
+            await SecurityHubService(session).ingest_and_detect(tenant_ids)
     except Exception:
         logger.exception("scheduled security scan failed")
 

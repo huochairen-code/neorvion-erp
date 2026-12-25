@@ -34,3 +34,15 @@ export const cancelConversationTask = (conversationId: number, taskId: number, e
       expected_version: expectedVersion,
     }),
   );
+
+export const upsertMessageFeedback = (
+  conversationId: number,
+  messageId: number,
+  payload: { rating: 'UP' | 'DOWN'; reason?: string; comment?: string; expected_answer?: string },
+) =>
+  unwrap(
+    api.put<ApiResponse<import('@/types').MessageFeedback>>(
+      `/api/v1/conversations/${conversationId}/messages/${messageId}/feedback`,
+      payload,
+    ),
+  );

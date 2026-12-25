@@ -16,6 +16,7 @@ from app.core.permissions import PermissionCode
 from app.core.tenant import TenantContext
 from app.db.session import open_tenant_session
 from app.models.rag import RetrievalLog
+from app.services.feedback import FeedbackService
 from app.repositories.evaluation import EvaluationRepository
 from app.schemas.common import ApiResponse, ok
 from app.schemas.evaluation import CaseCreateIn
@@ -171,6 +172,19 @@ async def export_retrieval_logs(
         )
     next_cursor = rows[-1].id if rows else cursor
     return ok({"items": items, "next_cursor": next_cursor, "has_more": len(rows) == limit})
+
+
+@router.get("/feedbacks")
+async def export_feedbacks(
+    session: ExportDb,
+    tenant_id: ExportTenantId,
+    cursor: int = Query(default=0, ge=0),
+    limit: int = Query(default=100, ge=1, le=200),
+) -> ApiResponse[Any]:
+    items, next_cursor = await FeedbackService(session, _export_context(tenant_id)).export_page(
+        cursor, limit
+    )
+    return ok({"items": items, "next_cursor": next_cursor, "has_more": len(items) == limit})
 
 
 @router.get("/evaluation/datasets")

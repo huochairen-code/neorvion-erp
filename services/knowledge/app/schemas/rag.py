@@ -144,6 +144,7 @@ class MessageOut(BaseModel):
     error_message: str | None
     created_at: datetime
     citations: list[CitationOut] = Field(default_factory=list)
+    feedback: dict[str, Any] | None = None
 
 
 class ConversationDetailOut(ConversationOut):

@@ -782,6 +782,7 @@ export function CopilotPage() {
             {visible.map((message, index) => (
               <ChatMessage
                 key={visibleMessageKey(message, index)}
+                conversationId={selected}
                 message={
                   cancelRequested && message.status === 'RUNNING'
                     ? { ...message, interrupt_reason: message.interrupt_reason ?? 'cancel_requested' }

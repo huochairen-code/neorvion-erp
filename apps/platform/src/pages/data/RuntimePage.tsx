@@ -1,8 +1,8 @@
-import { useQuery } from '@tanstack/react-query';
-import { Card, Empty, Form, Input, Select, Spin, Switch, Table, Tag } from 'antd';
+import { useMutation, useQuery } from '@tanstack/react-query';
+import { App, Button, Card, Empty, Form, Input, Select, Spin, Switch, Table, Tag } from 'antd';
 import { useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { getTrace, getTraces, type TraceRow } from '@/api/platform';
+import { collectGovernanceFromTrace, getMe, getTrace, getTraces, type TraceRow } from '@/api/platform';
 import { useFilterStore } from '@/stores/filter-store';
 
 export function RuntimePage() {
@@ -178,12 +178,27 @@ function Waterfall({ spans }: { spans: Array<Record<string, unknown>> }) {
 
 export function TraceDetailPage() {
   const navigate = useNavigate();
+  const { message } = App.useApp();
   const tenantId = useFilterStore((s) => s.tenantId);
+  const me = useQuery({ queryKey: ['platform-me'], queryFn: getMe });
   const { source = '', tenantId: tenantParam, traceId = '' } = useParams();
   const tenant = Number(tenantParam);
   const query = useQuery({
     queryKey: ['trace', source, tenant, traceId, tenantId],
     queryFn: () => getTrace(source, tenant, traceId),
+  });
+  const collect = useMutation({
+    mutationFn: () =>
+      collectGovernanceFromTrace({
+        source_service: source,
+        tenant_id: tenant,
+        trace_id: decodeURIComponent(traceId),
+      }),
+    onSuccess: (row) => {
+      message.success('已加入待治理样本');
+      navigate(`/data/governance/samples/${row.id}`);
+    },
+    onError: (error: Error) => message.error(error.message),
   });
   if (query.isLoading) return <Spin />;
   if (query.error) return <Card>加载失败：{(query.error as Error).message}</Card>;
@@ -194,7 +209,19 @@ export function TraceDetailPage() {
   const security = (data.related_security_events as Array<Record<string, unknown>>) ?? [];
   return (
     <div className="space-y-4">
-      <Card title="Trace 执行详情" extra={<a onClick={() => navigate('/data/runtime')}>返回运行记录</a>}>
+      <Card
+        title="Trace 执行详情"
+        extra={
+          <span>
+            {me.data?.platform_role === 'ADMIN' ? (
+              <Button className="mr-3" loading={collect.isPending} onClick={() => collect.mutate()}>
+                加入治理样本
+              </Button>
+            ) : null}
+            <a onClick={() => navigate('/data/runtime')}>返回运行记录</a>
+          </span>
+        }
+      >
         <p>{String(data.note ?? '')}</p>
         <p>
           业务 Trace {String(trace.trace_id ?? '-')}，OTel {String(trace.otel_trace_id ?? '未采集')}，Run{' '}

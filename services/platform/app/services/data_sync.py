@@ -34,9 +34,11 @@ COPILOT_STREAMS = (
     ("skill_runs", "/api/v1/internal/platform/skill-runs", True),
     ("model_calls", "/api/v1/internal/platform/model-calls", True),
     ("task_runs", "/api/v1/internal/platform/task-runs", True),
+    ("feedbacks", "/api/v1/internal/platform/feedbacks", True),
 )
 KNOWLEDGE_STREAMS = (
     ("retrieval_logs", "/api/v1/internal/platform/retrieval-logs", True),
+    ("feedbacks", "/api/v1/internal/platform/feedbacks", True),
 )
 
 
@@ -301,6 +303,10 @@ class DataSyncService:
             )
         if streams:
             await ObservabilityService(self.session).rebuild_tenant(source, tenant_id)
+        if source in {"copilot", "knowledge"}:
+            from app.services.governance_data import GovernanceDataService
+
+            await GovernanceDataService(self.session).ingest_synced_feedbacks(source, tenant_id)
         return metric_n, event_n
 
     async def _upsert_metrics(

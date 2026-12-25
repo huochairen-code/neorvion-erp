@@ -40,18 +40,21 @@ class AgentEvaluationRepository:
     async def dataset(
         self, dataset_id: int, *, lock: bool = False
     ) -> AgentEvaluationDataset | None:
-        stmt = select(AgentEvaluationDataset).where(
+        filters = [
             AgentEvaluationDataset.tenant_id == self.tenant_id,
-            AgentEvaluationDataset.user_id == self.user_id,
             AgentEvaluationDataset.id == dataset_id,
-        )
+        ]
+        if self.user_id:
+            filters.append(AgentEvaluationDataset.user_id == self.user_id)
+        stmt = select(AgentEvaluationDataset).where(*filters)
         return await self.session.scalar(stmt.with_for_update() if lock else stmt)
 
-    async def datasets(self, page: int, page_size: int) -> tuple[list[AgentEvaluationDataset], int]:
-        filters = (
-            AgentEvaluationDataset.tenant_id == self.tenant_id,
-            AgentEvaluationDataset.user_id == self.user_id,
-        )
+    async def datasets(
+        self, page: int, page_size: int, *, tenant_wide: bool = False
+    ) -> tuple[list[AgentEvaluationDataset], int]:
+        filters = (AgentEvaluationDataset.tenant_id == self.tenant_id,)
+        if not tenant_wide:
+            filters = (*filters, AgentEvaluationDataset.user_id == self.user_id)
         total = int(
             await self.session.scalar(
                 select(func.count()).select_from(AgentEvaluationDataset).where(*filters)
@@ -99,14 +102,19 @@ class AgentEvaluationRepository:
             ).all()
         )
 
+    def _tenant_owner_filters(self, model):
+        filters = [model.tenant_id == self.tenant_id]
+        if self.user_id:
+            filters.append(model.user_id == self.user_id)
+        return filters
+
     async def versions(self, dataset_id: int) -> list[AgentEvaluationDatasetVersion]:
         return list(
             (
                 await self.session.scalars(
                     select(AgentEvaluationDatasetVersion)
                     .where(
-                        AgentEvaluationDatasetVersion.tenant_id == self.tenant_id,
-                        AgentEvaluationDatasetVersion.user_id == self.user_id,
+                        *self._tenant_owner_filters(AgentEvaluationDatasetVersion),
                         AgentEvaluationDatasetVersion.dataset_id == dataset_id,
                     )
                     .order_by(AgentEvaluationDatasetVersion.version.desc())
@@ -117,16 +125,14 @@ class AgentEvaluationRepository:
     async def version(self, version_id: int) -> AgentEvaluationDatasetVersion | None:
         return await self.session.scalar(
             select(AgentEvaluationDatasetVersion).where(
-                AgentEvaluationDatasetVersion.tenant_id == self.tenant_id,
-                AgentEvaluationDatasetVersion.user_id == self.user_id,
+                *self._tenant_owner_filters(AgentEvaluationDatasetVersion),
                 AgentEvaluationDatasetVersion.id == version_id,
             )
         )
 
     async def run(self, run_id: int, *, lock: bool = False) -> AgentEvaluationRun | None:
         stmt = select(AgentEvaluationRun).where(
-            AgentEvaluationRun.tenant_id == self.tenant_id,
-            AgentEvaluationRun.user_id == self.user_id,
+            *self._tenant_owner_filters(AgentEvaluationRun),
             AgentEvaluationRun.id == run_id,
         )
         return await self.session.scalar(stmt.with_for_update() if lock else stmt)

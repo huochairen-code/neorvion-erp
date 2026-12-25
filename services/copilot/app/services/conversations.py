@@ -242,6 +242,15 @@ class ConversationService:
         task_rows = await BusinessTaskService(self.session, self.context).candidates(conversation_id)
         task_outs = [BusinessTaskOut.model_validate(item, from_attributes=True) for item in task_rows]
         active_task = next((item for item in task_outs if item.id == row.active_task_id), None)
+        from app.services.feedback import FeedbackService
+
+        try:
+            feedback_map = await FeedbackService(self.session, self.context).map_for_messages(
+                [item.id for item in messages]
+            )
+        except Exception:
+            # 反馈表未迁移或查询失败时不能让会话详情 500。
+            feedback_map = {}
         return ConversationDetailOut(
             **self._out(row).model_dump(),
             tasks=task_outs,
@@ -287,6 +296,11 @@ class ConversationService:
                         "can_cancel": _can_cancel(item.status),
                         "debug_execution": debug_execution,
                         "context_debug": context_by_message.get(item.id),
+                        "feedback": (
+                            feedback_map[item.id].model_dump(mode="json")
+                            if item.id in feedback_map
+                            else None
+                        ),
                     }
                 )
                 for item in messages

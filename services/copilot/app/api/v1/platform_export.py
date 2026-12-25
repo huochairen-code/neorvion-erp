@@ -15,6 +15,7 @@ from app.core.tenant import TenantContext
 from app.db.session import open_tenant_session
 from app.models.agent_trace import AgentRun, AgentTaskRun
 from app.models.conversation import Message, ToolRun
+from app.services.feedback import FeedbackService
 from app.models.ecosystem import SkillRun
 from app.models.evaluation import ModelCall
 from app.models.governance import AIGovernanceAudit
@@ -659,6 +660,19 @@ async def export_task_runs(
             }
         )
     return ok({"items": items, "next_cursor": last_id, "has_more": len(items) == limit})
+
+
+@router.get("/feedbacks")
+async def export_feedbacks(
+    session: ExportDb,
+    tenant_id: ExportTenantId,
+    cursor: int = Query(default=0, ge=0),
+    limit: int = Query(default=100, ge=1, le=200),
+) -> ApiResponse[Any]:
+    items, next_cursor = await FeedbackService(session, _export_context(tenant_id)).export_page(
+        cursor, limit
+    )
+    return ok({"items": items, "next_cursor": next_cursor, "has_more": len(items) == limit})
 
 
 @router.get("/evaluation/datasets")

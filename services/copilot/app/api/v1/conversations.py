@@ -21,7 +21,9 @@ from app.schemas.conversation import (
     ConversationOut,
     ConversationRename,
 )
+from app.schemas.feedback import MessageFeedbackIn, MessageFeedbackOut
 from app.services.conversations import ConversationService
+from app.services.feedback import FeedbackService
 
 router = APIRouter(prefix="/conversations", tags=["copilot-conversations"])
 
@@ -252,3 +254,23 @@ async def rename_conversation(
 async def delete_conversation(conversation_id: int, context: CopilotContext, db: DbSession):
     await ConversationService(cast(AsyncSession, db), context).delete(conversation_id)
     return Response(status_code=204)
+
+
+@router.put(
+    "/{conversation_id}/messages/{message_id}/feedback",
+    response_model=ApiResponse[MessageFeedbackOut],
+    summary="提交或更新对本条助手回答的反馈",
+)
+async def upsert_message_feedback(
+    conversation_id: int,
+    message_id: int,
+    payload: MessageFeedbackIn,
+    context: CopilotContext,
+    db: DbSession,
+):
+    return ok(
+        await FeedbackService(cast(AsyncSession, db), context).upsert(
+            conversation_id, message_id, payload
+        ),
+        "已记录反馈",
+    )

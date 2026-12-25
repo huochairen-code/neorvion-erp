@@ -129,6 +129,18 @@ export interface Message {
   connection_state?: ConnectionState
   connection_attempt?: number
   connection_max_attempts?: number
+  feedback?: MessageFeedback | null
+}
+export interface MessageFeedback {
+  id: number
+  conversation_id: number
+  message_id: number
+  rating: 'UP' | 'DOWN' | string
+  reason?: string | null
+  comment?: string
+  expected_answer?: string
+  created_at: string
+  updated_at: string
 }
 export interface Conversation {id:number;title:string;status:string;created_at:string;updated_at:string;active_task_id?:number|null}
 export interface ConversationDetail extends Conversation {

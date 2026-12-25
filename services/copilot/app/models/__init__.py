@@ -10,7 +10,7 @@ from app.models.action_proposal import ActionProposal, ProposalRevision, Proposa
 from app.models.agent_trace import AgentRun, AgentTaskRun
 from app.models.business_task import BusinessTask
 from app.models.context import ContextSnapshot, TaskSummary
-from app.models.conversation import Conversation, Evidence, Message, ToolRun
+from app.models.conversation import Conversation, Evidence, Message, MessageFeedback, ToolRun
 from app.models.ecosystem import (
     McpServer,
     McpToolVersion,
@@ -68,6 +68,7 @@ __all__ = [
     "Conversation",
     "Evidence",
     "Message",
+    "MessageFeedback",
     "ToolRun",
     "ActionProposal",
     "ProposalRevision",

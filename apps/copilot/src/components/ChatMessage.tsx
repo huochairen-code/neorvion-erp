@@ -7,6 +7,7 @@ import { AgentExecutionPanel } from '@/components/AgentExecutionPanel';
 import { ContextDebugCard } from '@/components/ContextDebugCard';
 import { SkillRunCard } from '@/components/SkillRunCard';
 import { IntentStatusCard } from '@/components/IntentStatusCard';
+import { MessageFeedback } from '@/components/MessageFeedback';
 import {
   canRetryMessage,
   hasRunnableDetails,
@@ -17,6 +18,7 @@ import {
 
 export const ChatMessage = memo(function ChatMessage({
   message,
+  conversationId,
   onCancelIntent,
   onRetry,
   onReconnect,
@@ -26,6 +28,7 @@ export const ChatMessage = memo(function ChatMessage({
   onStartNewTask,
 }: {
   message: Message;
+  conversationId?: number | null;
   onCancelIntent?: () => void;
   onRetry?: () => void;
   onReconnect?: () => void;
@@ -99,6 +102,7 @@ export const ChatMessage = memo(function ChatMessage({
               {message.analysis_status && message.status === 'RUNNING' ? <div className="mb-2 text-xs text-[color:var(--nv-primary)]">{message.analysis_status}</div> : null}
               {message.content ? <SafeMarkdown text={message.content} /> : null}
               {!interrupted ? <EvidenceCard items={message.evidences ?? []} /> : null}
+              {!interrupted ? <MessageFeedback conversationId={conversationId ?? null} message={message} /> : null}
             </div>
             {showDots ? (
               <div className="flex items-center gap-1 py-2 text-[color:var(--nv-primary)]">

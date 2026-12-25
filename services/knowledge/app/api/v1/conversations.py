@@ -7,6 +7,7 @@ from app.api.deps import DbSession, KnowledgeReadContext, require_api_scope
 from app.core.tenant import TenantContext
 from app.models.rag import Conversation, Message
 from app.schemas.common import ApiResponse, ok
+from app.schemas.feedback import MessageFeedbackIn, MessageFeedbackOut
 from app.schemas.rag import (
     ChatAskIn,
     CitationOut,
@@ -19,6 +20,7 @@ from app.schemas.rag import (
     MessageOut,
 )
 from app.services.chat import ChatService
+from app.services.feedback import FeedbackService
 
 router = APIRouter(tags=["knowledge-chat"])
 
@@ -104,10 +106,20 @@ async def get_conversation(
     service = ChatService(session, context)
     row = await service.get_conversation(conversation_id)
     messages = await service.conversations.list_messages(row.id)
+    try:
+        feedback_map = await FeedbackService(session, context).map_for_messages(
+            [item.id for item in messages]
+        )
+    except Exception:
+        feedback_map = {}
     out_messages = []
     for message in messages:
         citations = await service.conversations.list_citations(message.id)
-        out_messages.append(_message_out(message, citations))
+        item = _message_out(message, citations)
+        feedback = feedback_map.get(message.id)
+        if feedback is not None:
+            item.feedback = feedback.model_dump(mode="json")
+        out_messages.append(item)
     base = _conversation_out(row)
     return ok(ConversationDetailOut(**base.model_dump(), messages=out_messages))
 
@@ -173,6 +185,22 @@ async def ask(
             "X-Accel-Buffering": "no",
         },
     )
+
+
+@router.put(
+    "/conversations/{conversation_id}/messages/{message_id}/feedback",
+    response_model=ApiResponse[MessageFeedbackOut],
+    summary="提交或更新对本条助手回答的反馈",
+)
+async def upsert_message_feedback(
+    conversation_id: int,
+    message_id: int,
+    payload: MessageFeedbackIn,
+    context: KnowledgeReadContext,
+    session: DbSession,
+) -> ApiResponse[MessageFeedbackOut]:
+    row = await FeedbackService(session, context).upsert(conversation_id, message_id, payload)
+    return ok(row, "已记录反馈")
 
 
 @router.post("/memory-preferences", response_model=ApiResponse[dict], summary="保存通用回答偏好")

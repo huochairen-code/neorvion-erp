@@ -47,12 +47,16 @@ _TOKEN_RE = re.compile(
 )
 _EMAIL_RE = re.compile(r"[A-Z0-9._%+\-]+@[A-Z0-9.\-]+\.[A-Z]{2,}", re.I)
 _PHONE_RE = re.compile(r"(?<!\d)(?:\+?86)?1[3-9]\d{9}(?!\d)")
+_ID_CARD_RE = re.compile(
+    r"(?<!\d)[1-9]\d{5}(?:18|19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\d{3}[\dXx](?!\d)"
+)
 
 
 def redact_text(value: str, *, keep: int = 4, max_len: int | None = None) -> str:
     text = _TOKEN_RE.sub("[REDACTED]", value)
     text = _EMAIL_RE.sub(lambda m: _mask(m.group(0), keep), text)
     text = _PHONE_RE.sub(lambda m: _mask(m.group(0), 3), text)
+    text = _ID_CARD_RE.sub(lambda m: _mask(m.group(0), 4), text)
     if max_len is not None and len(text) > max_len:
         text = text[:max_len] + "…"
     return text

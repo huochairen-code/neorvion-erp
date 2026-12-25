@@ -24,6 +24,7 @@ import {
   updateConversation,
 } from '@/api/rag';
 import { ChatMarkdown } from '@/components/ChatMarkdown';
+import { MessageFeedback } from '@/components/MessageFeedback';
 import { abortKnowledgeStreams } from '@/lib/knowledge-stream';
 import { usePermissions } from '@/hooks/usePermissions';
 
@@ -321,6 +322,9 @@ export function ChatPage() {
                     ) : null}
                     {item.status === KNOWLEDGE_MESSAGE_STATUS.failed ? (
                       <div className="mt-1 text-xs text-red-500">{item.error_message}</div>
+                    ) : null}
+                    {item.role === KNOWLEDGE_MESSAGE_ROLE.assistant && conversationId ? (
+                      <MessageFeedback conversationId={conversationId} message={item} />
                     ) : null}
                   </div>
                 </div>

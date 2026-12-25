@@ -187,6 +187,10 @@ class MessageOut(BaseModel):
         default=None,
         description="上下文来源调试信息；仅治理读权限可见，不含 System Prompt 或工具原文",
     )
+    feedback: dict | None = Field(
+        default=None,
+        description="当前用户对本条助手回答的反馈；未反馈时为空",
+    )
 
 
 class ConversationOut(BaseModel):

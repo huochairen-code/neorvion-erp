@@ -1,4 +1,4 @@
-# Neorvion Platform 架构指南（V1～V4）
+# Neorvion Platform 架构指南（V1～V5）
 
 本文说明当前仓库里真实跑起来的 Platform，不是未来规划。
 
@@ -38,6 +38,7 @@ flowchart TD
 | V2 | 可靠采集、重建 Trace、对比、归因、草稿回归、基础门禁、告警冷却 | 定时评测、自动发现、发布评估、报告 |
 | V3 | 持续评测计划、候选案例、门禁策略版本、发布评估、治理报告 | 自动部署、自动改 Prompt、完整 CI/CD |
 | V4 | OpenTelemetry 采集、W3C 跨服务传播、Jaeger 查询、性能百分位 | 默认全量监控集群、把 Span 全量写入业务库 |
+| V5 | 用户反馈、样本清洗标注、审核后写入评测集 | 自动微调模型、复杂会签、语义近重去重 |
 
 ## 4. 职责边界
 
@@ -104,4 +105,5 @@ flowchart TD
 - 规模变大后再做：分区、CDC、独立分析库、独立 Collector 集群。
 - 不属于当前目标：Kafka 流水线、自动修代码 Agent。
 
-V4 学习文档：[v4-learning-guide.md](v4-learning-guide.md)、[v4-development-summary.md](v4-development-summary.md)。
+V4 学习文档：[v4-learning-guide.md](v4-learning-guide.md)、[v4-development-summary.md](v4-development-summary.md)。  
+V5 学习文档：[v5-learning-guide.md](v5-learning-guide.md)、[v5-development-summary.md](v5-development-summary.md)。

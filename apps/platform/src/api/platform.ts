@@ -134,6 +134,120 @@ export function getPerformance(hours = 24, extra?: { source_service?: string }) 
   );
 }
 
+export function getGovernanceOverview(days = 30, extra?: { source_service?: string }) {
+  return unwrapApi(
+    apiClient.get<ApiResponse<Record<string, unknown>>>('/api/v1/data/governance/overview', {
+      params: params({ days, source_service: extra?.source_service }),
+    }),
+  );
+}
+
+export function getGovernanceFeedbacks(page = 1, extra?: Record<string, string | number | undefined>) {
+  return unwrapApi(
+    apiClient.get<ApiResponse<Page<Record<string, unknown>>>>('/api/v1/data/governance/feedbacks', {
+      params: params({ page, ...extra }),
+    }),
+  );
+}
+
+export function getGovernanceSamples(page = 1, extra?: Record<string, string | number | undefined>) {
+  return unwrapApi(
+    apiClient.get<ApiResponse<Page<Record<string, unknown>>>>('/api/v1/data/governance/samples', {
+      params: params({ page, ...extra }),
+    }),
+  );
+}
+
+export function getGovernanceSample(id: number) {
+  return unwrapApi(
+    apiClient.get<ApiResponse<Record<string, unknown>>>(`/api/v1/data/governance/samples/${id}`, {
+      params: params(),
+    }),
+  );
+}
+
+export function collectGovernanceFromTrace(payload: {
+  source_service: string;
+  tenant_id: number;
+  trace_id: string;
+  note?: string;
+}) {
+  return unwrapApi(
+    apiClient.post<ApiResponse<Record<string, unknown>>>('/api/v1/data/governance/samples/from-trace', payload, {
+      params: params(),
+    }),
+  );
+}
+
+export function createGovernanceSample(payload: Record<string, unknown>) {
+  return unwrapApi(
+    apiClient.post<ApiResponse<Record<string, unknown>>>('/api/v1/data/governance/samples', payload, {
+      params: params(),
+    }),
+  );
+}
+
+export function ingestGovernanceFailures(hours = 24) {
+  return unwrapApi(
+    apiClient.post<ApiResponse<{ created_or_updated: number }>>(
+      '/api/v1/data/governance/samples/ingest-failures',
+      null,
+      { params: params({ hours }) },
+    ),
+  );
+}
+
+export function cleanGovernanceSample(id: number) {
+  return unwrapApi(
+    apiClient.post<ApiResponse<Record<string, unknown>>>(`/api/v1/data/governance/samples/${id}/clean`, null, {
+      params: params(),
+    }),
+  );
+}
+
+export function suggestGovernanceSample(id: number) {
+  return unwrapApi(
+    apiClient.post<ApiResponse<Record<string, unknown>>>(`/api/v1/data/governance/samples/${id}/suggest`, null, {
+      params: params(),
+    }),
+  );
+}
+
+export function annotateGovernanceSample(
+  id: number,
+  payload: Record<string, unknown>,
+  expectedVersion?: number,
+  submitReview = false,
+) {
+  return unwrapApi(
+    apiClient.post<ApiResponse<Record<string, unknown>>>(
+      `/api/v1/data/governance/samples/${id}/annotate`,
+      { payload, expected_version: expectedVersion, submit_review: submitReview },
+      { params: params() },
+    ),
+  );
+}
+
+export function reviewGovernanceSample(id: number, decision: string, comment?: string, expectedVersion?: number) {
+  return unwrapApi(
+    apiClient.post<ApiResponse<Record<string, unknown>>>(
+      `/api/v1/data/governance/samples/${id}/review`,
+      { decision, comment, expected_version: expectedVersion },
+      { params: params() },
+    ),
+  );
+}
+
+export function publishGovernanceSample(id: number, targetId: number, freeze = true, expectedVersion?: number) {
+  return unwrapApi(
+    apiClient.post<ApiResponse<Record<string, unknown>>>(
+      `/api/v1/data/governance/samples/${id}/publish`,
+      { target_id: targetId, freeze, expected_version: expectedVersion },
+      { params: params() },
+    ),
+  );
+}
+
 export function compareEvalJobs(payload: { baseline_job_id: number; candidate_job_id: number }) {
   return unwrapApi(
     apiClient.post<ApiResponse<Record<string, unknown>>>('/api/v1/eval/compare', payload, { params: params() }),

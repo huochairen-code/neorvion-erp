@@ -9,6 +9,7 @@ from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
     BigInteger,
     Boolean,
+    CheckConstraint,
     DateTime,
     Float,
     ForeignKeyConstraint,
@@ -231,6 +232,55 @@ class Message(TimestampMixin, TenantMixin, Base):
         nullable=True,
         comment="重新生成所指向的原助手消息 ID，用作历史截止",
     )
+
+
+class MessageFeedback(TimestampMixin, TenantMixin, Base):
+    """用户对知识问答回答的评价。同一用户对同一消息幂等更新。"""
+
+    __tablename__ = "message_feedbacks"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id", name="uq_message_feedbacks_tenant_id"),
+        UniqueConstraint(
+            "tenant_id",
+            "user_id",
+            "message_id",
+            name="uq_message_feedbacks_owner_message",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "conversation_id"],
+            ["conversations.tenant_id", "conversations.id"],
+            ondelete="CASCADE",
+            name="fk_message_feedbacks_conversation",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "message_id"],
+            ["messages.tenant_id", "messages.id"],
+            ondelete="CASCADE",
+            name="fk_message_feedbacks_message",
+        ),
+        Index("ix_message_feedbacks_updated", "tenant_id", "updated_at"),
+        CheckConstraint("rating IN ('UP','DOWN')", name="ck_message_feedback_rating"),
+        CheckConstraint(
+            "reason IN ("
+            "'INTENT_ERROR','ANSWER_ERROR','TOOL_SELECTION_ERROR','TOOL_EXECUTION_ERROR',"
+            "'RETRIEVAL_INACCURATE','INCOMPLETE','HALLUCINATION','TOO_SLOW','OTHER'"
+            ")",
+            name="ck_message_feedback_reason",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    conversation_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    message_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    user_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    rating: Mapped[str] = mapped_column(String(8), nullable=False)
+    reason: Mapped[str | None] = mapped_column(String(32))
+    comment: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    expected_answer: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    user_question: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    assistant_answer: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    request_id: Mapped[str] = mapped_column(String(64), nullable=False, server_default="")
+    evidence: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
 
 
 class MessageCitation(TimestampMixin, TenantMixin, Base):

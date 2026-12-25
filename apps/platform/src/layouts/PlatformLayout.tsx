@@ -22,6 +22,9 @@ function menuItems(isAdmin: boolean): MenuProps['items'] {
         { key: '/data/sync', label: '同步记录' },
         { key: '/data/runtime', label: 'AI 运行记录' },
         { key: '/data/performance', label: '性能分析' },
+        { key: '/data/governance', label: 'AI 数据治理' },
+        { key: '/data/governance/feedbacks', label: '用户反馈' },
+        { key: '/data/governance/samples', label: '样本工作台' },
       ],
     },
     {

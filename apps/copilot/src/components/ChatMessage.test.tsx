@@ -55,6 +55,27 @@ describe('ChatMessage', () => {
     expect(html).not.toContain('SINGLE_AGENT');
   });
 
+  it('已完成助手回答展示反馈入口且失败不抛到渲染', () => {
+    const html = renderToStaticMarkup(
+      <ChatMessage
+        conversationId={12}
+        message={{
+          id: 9,
+          role: 'assistant',
+          content: '请提供 SKU',
+          status: 'COMPLETED',
+          request_id: 'rid',
+          created_at: '',
+          updated_at: '',
+          tool_runs: [],
+          evidences: [],
+        }}
+      />,
+    );
+    expect(html).toContain('有帮助');
+    expect(html).toContain('没帮助');
+  });
+
   it('成功工具结果禁止盲目重试时展示原因而不是按钮', () => {
     const html = renderToStaticMarkup(
       <ChatMessage

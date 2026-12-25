@@ -11,6 +11,12 @@ import { PlatformLayout } from '@/layouts/PlatformLayout';
 import { AdminPage } from '@/pages/admin/AdminPage';
 import { DataOverviewPage, DataSourcesPage, MetricsPage } from '@/pages/data/DataHubPage';
 import { PerformancePage } from '@/pages/data/PerformancePage';
+import {
+  GovernanceDashboardPage,
+  GovernanceFeedbackPage,
+  GovernanceSampleDetailPage,
+  GovernanceSamplesPage,
+} from '@/pages/data/GovernancePage';
 import { RuntimePage, TraceDetailPage } from '@/pages/data/RuntimePage';
 import { EvalJobDetailPage, EvalOverviewPage, EvalTargetsPage } from '@/pages/eval/EvalHubPage';
 import { EvalComparePage } from '@/pages/eval/EvalComparePage';
@@ -98,6 +104,10 @@ export function App() {
               <Route path="/data/metrics" element={<MetricsPage />} />
               <Route path="/data/runtime" element={<RuntimePage />} />
               <Route path="/data/performance" element={<PerformancePage />} />
+              <Route path="/data/governance" element={<GovernanceDashboardPage />} />
+              <Route path="/data/governance/feedbacks" element={<GovernanceFeedbackPage />} />
+              <Route path="/data/governance/samples" element={<GovernanceSamplesPage />} />
+              <Route path="/data/governance/samples/:id" element={<GovernanceSampleDetailPage />} />
               <Route path="/data/traces/:source/:tenantId/:traceId" element={<TraceDetailPage />} />
               <Route path="/eval" element={<EvalOverviewPage />} />
               <Route path="/eval/targets" element={<EvalTargetsPage />} />

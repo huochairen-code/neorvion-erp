@@ -14,6 +14,15 @@ from app.models.governance import (
     QualityGateResult,
     ReleaseAssessment,
 )
+from app.models.governance_data import (
+    AiFeedback,
+    GovernanceSample,
+    SampleAnnotation,
+    SampleCleanJob,
+    SampleCleanRun,
+    SamplePublication,
+    SampleReview,
+)
 from app.models.observability import PlatformSpan, PlatformTrace
 from app.models.security import (
     PlatformAuditLog,
@@ -40,6 +49,13 @@ __all__ = [
     "QualityGatePolicy",
     "QualityGateResult",
     "ReleaseAssessment",
+    "AiFeedback",
+    "GovernanceSample",
+    "SampleAnnotation",
+    "SampleCleanJob",
+    "SampleCleanRun",
+    "SamplePublication",
+    "SampleReview",
     "PlatformSpan",
     "PlatformTrace",
     "PlatformAuditLog",

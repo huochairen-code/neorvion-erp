@@ -98,6 +98,19 @@ export function deleteConversation(id: number) {
   return unwrapApi(apiClient.delete<ApiResponse<null>>(`/api/v1/conversations/${id}`));
 }
 
+export function upsertMessageFeedback(
+  conversationId: number,
+  messageId: number,
+  payload: { rating: 'UP' | 'DOWN'; reason?: string; comment?: string; expected_answer?: string },
+) {
+  return unwrapApi(
+    apiClient.put<ApiResponse<Record<string, unknown>>>(
+      `/api/v1/conversations/${conversationId}/messages/${messageId}/feedback`,
+      payload,
+    ),
+  );
+}
+
 export function saveMemoryPreference(payload: { memory_key?: string; content: string; request_id: string }) {
   return unwrapApi(apiClient.post<ApiResponse<{ memory_id?: number; status?: string }>>(
     '/api/v1/memory-preferences',

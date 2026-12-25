@@ -102,7 +102,7 @@ class ListAfterSalesArgs(ToolArgs):
     """按售后申请创建时间查询；退款或完成时间不能使用此筛选口径。"""
 
     q: str | None = Field(default=None, max_length=64)
-    sales_order_id: int | None = Field(default=None, gt=0)
+    sales_order_id: int | None = Field(default=None, gt=0, description="销售订单真实整数主键；按订单查售后时必传，不是售后单主键或外部订单号")
     customer_id: int | None = Field(default=None, gt=0)
     sku_code: str | None = Field(default=None, max_length=64)
     type: str | None = Field(default=None, max_length=24)

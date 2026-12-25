@@ -1,6 +1,7 @@
 # 0001 问 SKU 销售情况却命中销售订单审查（含订单分析后跟进售后断档）
 
-- 状态：待修复
+- 状态：源码修复及专项回归通过，待真实服务验收（2026-12-25）
+- 解决方案：[0001-sku-query-stuck-on-sales-order-review.md](../solutions/0001-sku-query-stuck-on-sales-order-review.md)
 - 日期：2026-11-25
 - 范围：`SkillSelector` + `PendingSkillService` + `SkillInputCollector` + 售后 Tool 能力 + 多轮上下文
 - 环境：`SKILL_CHAT_ENABLED=true`，`SKILL_SELECTOR_MODE=HYBRID`（案例 B 亦可能走 Agent 只读工具，不依赖 Skill Pending）

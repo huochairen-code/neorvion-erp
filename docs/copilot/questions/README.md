@@ -4,7 +4,7 @@
 
 | 编号 | 状态 | 标题 |
 | --- | --- | --- |
-| [0001](0001-sku-query-stuck-on-sales-order-review.md) | 待修复 | 案例 A：SKU 销售误选订单审查卡 Pending；案例 B：订单分析后跟进「查询售后记录」因无按单列售后工具而断档 |
+| [0001](0001-sku-query-stuck-on-sales-order-review.md) | 源码修复，专项通过，待真实服务验收 | SKU 销售误选订单审查；订单售后跟进与作用域约束（[解决方案](../solutions/0001-sku-query-stuck-on-sales-order-review.md)） |
 | [0002](0002-pending-cancel-too-strict.md) | 待修复 | Pending 取消口令过严，纠正/重开被当成补参 |
 | [0003](0003-intent-understanding-improvements.md) | 方案整理 | V15 意图理解架构优化与待解决问题清单 |
 | [0004](0004-generation-stuck-cancel-40980.md) | 待修复 | 生成卡住后发「取消」得到 40980，会话 RUNNING 占死 |

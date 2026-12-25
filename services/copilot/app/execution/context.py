@@ -291,6 +291,13 @@ def apply_constraint_intersection(runtime: AgentRuntime, prepared: PreparedExecu
     tools = runtime.tools
     if tools is None:
         return
+    order_after_sale_id = prepared.confirmed_inputs.get("order_after_sale_id")
+    if isinstance(order_after_sale_id, int) and not isinstance(order_after_sale_id, bool) and order_after_sale_id > 0:
+        tools.order_after_sale_id = order_after_sale_id
+        from app.agents.router import AgentRoute
+
+        runtime.intent_route = AgentRoute("single", ("sales_agent",), "按已验证销售订单查询售后")
+        runtime.allow_multi_agent = False
     if prepared.rewritten_query or prepared.rewrite_reason:
         tools.knowledge_query = {
             "original_query": prepared.original_message,

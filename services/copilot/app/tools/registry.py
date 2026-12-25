@@ -293,7 +293,7 @@ def build_tool_registry() -> ToolRegistry:
             ),
             ToolSpec(
                 "list_after_sales",
-                "按售后申请创建时间、状态和类型分页查询售后单；返回 total，分析全量须翻页；退款金额按币种核对，不得跨币种相加。",
+                "按销售订单主键 sales_order_id、售后申请创建时间、状态和类型分页查询售后单。查询某订单售后必须先用 list_sales_orders(order_no_exact) 获取真实主键，再按 sales_order_id 过滤；不得要求用户提供售后单主键。返回 total，分析全量须翻页；退款金额按币种核对，不得跨币种相加。",
                 ListAfterSalesArgs,
                 PermissionCode.AFTER_SALE_READ.value,
                 "/api/v1/after-sales",

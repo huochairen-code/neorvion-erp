@@ -61,6 +61,37 @@ def _capability(context: TenantContext, runtime: AgentRuntime) -> IntentClarific
     return None
 
 
+async def prepare_order_after_sale_scope(
+    context: TenantContext, runtime: AgentRuntime, order_no: str, text: str, request_id: str,
+) -> IntentClarification | None:
+    """先精确查单号，再把真实订单主键作为本轮只读工具约束交给后台。"""
+    unavailable = _capability(context, runtime)
+    if unavailable:
+        return unavailable
+    from app.skills.chat import _lookup_order_number
+
+    try:
+        order_id = await _lookup_order_number(order_no, request_id, runtime)
+    except AppError as exc:
+        if exc.code != 40471:
+            raise
+        return IntentClarification(exc.message, {"status": "ORDER_NOT_FOUND", "pending": False})
+    runtime.confirmed_inputs = {**runtime.confirmed_inputs, "order_after_sale_id": order_id}
+    runtime.tools.order_after_sale_id = order_id
+    # _capability 已验证该工具在既有 Agent 及治理权限范围内，只收窄，不扩大。
+    runtime.tools.allowed_tools = frozenset({"list_after_sales"})
+    runtime.tools.forbid_write_tools = True
+    runtime.allow_multi_agent = False
+    from app.agents.router import AgentRoute
+
+    runtime.intent_route = AgentRoute("single", ("sales_agent",), "按已验证销售订单查询售后")
+    runtime.effective_task = (
+        f"{text}\n已通过 ERP 精确定位销售订单 {order_no}，真实主键 {order_id}。"
+        f"请调用 list_after_sales(sales_order_id={order_id})，依据真实结果回答；需要完整列表时按页核查 total。"
+    )
+    return None
+
+
 async def resume_after_sale(
     db: AsyncSession, context: TenantContext, conversation_id: int | None,
     text: str, request_id: str, runtime: AgentRuntime,

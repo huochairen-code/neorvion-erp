@@ -29,6 +29,10 @@ class AgentRouter:
             return intent_route
         if intent_route is not None and intent_route.mode:
             return AgentRoute(intent_route.mode, intent_route.agents, intent_route.reason)
+        from app.intent.query import is_sku_sales_query
+
+        if is_sku_sales_query(query):
+            return AgentRoute("single", ("inventory_agent",), "单 SKU 销量及库存覆盖能力")
         lowered = query.strip().lower()
         if "无法出库" in lowered:
             return AgentRoute(

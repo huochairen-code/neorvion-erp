@@ -53,6 +53,7 @@ class ToolRuntime:
     blocked_tools: frozenset[str] | None = None
     knowledge_query: dict[str, Any] | None = None
     control: Any = None
+    order_after_sale_id: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -150,6 +151,10 @@ class ToolExecutor:
             raw_args = json.loads(call.arguments or "{}")
             if not isinstance(raw_args, dict):
                 raise ValueError
+            if call.name == "list_after_sales" and runtime.order_after_sale_id is not None:
+                if raw_args.get("sales_order_id") not in (None, runtime.order_after_sale_id):
+                    raise ValueError("售后查询订单与当前任务不一致")
+                raw_args["sales_order_id"] = runtime.order_after_sale_id
             args = spec.args_model.model_validate(raw_args)
         except (json.JSONDecodeError, ValueError, ValidationError) as exc:
             if control is not None:
@@ -181,7 +186,12 @@ class ToolExecutor:
                     request_id=runtime.request_id,
                 )
 
-        from neorvion_observability import business_attributes, record_duration_ms, set_span_status, start_span
+        from neorvion_observability import (
+            business_attributes,
+            record_duration_ms,
+            set_span_status,
+            start_span,
+        )
 
         try:
             with start_span(
@@ -227,6 +237,8 @@ class ToolExecutor:
         if spec.source == "ERP" and evidences:
             evidence = evidences[0]
             metadata = evidence["metadata"]
+            if call.name == "list_after_sales":
+                metadata["sales_order_id"] = args.sales_order_id
             metadata["truncated"] = truncated
             if truncated:
                 metadata["complete"] = False

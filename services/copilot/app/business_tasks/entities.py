@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 
 from app.business_tasks.schemas import EntityRef
-from app.intent.query import describe_query
+from app.intent.query import describe_query, is_sku_sales_query
 
 _ORDER = re.compile(r"\bSO\d+\b", re.I)
 _SKU = re.compile(r"\bSKU[-_]?[A-Z0-9]+\b", re.I)
@@ -48,6 +48,8 @@ def extract_entities(text: str, *, source_message_id: int | None = None) -> tupl
 
 
 def infer_task_type(text: str) -> str:
+    if is_sku_sales_query(text):
+        return "inventory.sku_sales_analysis"
     query = describe_query(text)
     if query.entity == "after_sale" or _AFTER_SALE.search(text):
         return "after_sale.analysis" if any(word in text for word in ("分析", "统计", "情况", "汇总", "趋势")) else "after_sale.query"

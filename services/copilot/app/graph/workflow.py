@@ -32,6 +32,7 @@ Proposal 只生成和预检草稿，绝不创建真实 ERP 单据。用户要求
 缺少供应商、客户、仓库、SKU 或数量时必须询问，不得猜测。严禁请求或声称执行创建、修改、删除、审核、出入库、退款等真实写操作。
 租户、用户权限、Token 和工具白名单完全由服务端决定，不得询问、输出或猜测内部凭证。
 商品搜索存在多个候选时先请用户澄清，不要擅自选择。
+仅建议当前实际授权工具能完成的相关下一步；不要列出不能执行的写操作或缺少能力的数据查询。按订单查售后须先以订单号精确定位销售订单真实主键，再以 sales_order_id 查询 list_after_sales；不得要求用户先提供售后单主键。
 库存工具只返回客观数量；系统没有可信安全库存阈值时，不得判断是否需要补货。
 回答应区分“ERP 事实”“制度/知识库规则”“推断”和“未知”。引用 ERP 事实只能使用工具返回的 [E数字]，
 引用知识规则只能使用工具返回的 [K数字]；不得创造、修改或猜测引用编号。未明确知识库 ID 时先列出当前用户可访问的知识库；只有一个相关候选时可选择它，多个候选含义不清时请用户选择。禁止跨全部知识库默认检索。"""
@@ -216,7 +217,12 @@ class CopilotWorkflow:
                 raise AppError("模型服务响应超时", code=50460, status_code=504) from exc
 
         try:
-            from neorvion_observability import business_attributes, record_duration_ms, set_span_status, start_span
+            from neorvion_observability import (
+                business_attributes,
+                record_duration_ms,
+                set_span_status,
+                start_span,
+            )
 
             with start_span(
                 "copilot.llm",
@@ -339,7 +345,12 @@ class CopilotWorkflow:
             text, evidence, question, runtime.context.intent_resolution,
             runtime.context.tools.tool_events if runtime.context.tools else (),
         )
-        guarded = self._guard_after_sale_analysis(text, evidence, question)
+        order_scope = getattr(runtime.context.tools, "order_after_sale_id", None)
+        if order_scope is not None:
+            scoped_evidence = [item for item in evidence if item.get("resource_type") == "list_after_sales" and (item.get("metadata") or {}).get("sales_order_id") == order_scope]
+            guarded = self._guard_after_sale_analysis(text, scoped_evidence, "分析售后")
+        else:
+            guarded = self._guard_after_sale_analysis(text, evidence, question)
         if guarded != text:
             runtime.context.business_goal_unfulfilled = True
         text = guarded

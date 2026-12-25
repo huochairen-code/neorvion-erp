@@ -131,6 +131,10 @@ class SkillSelector:
                         classification,
                     )
                 )
+        from app.intent.query import is_sku_sales_query
+
+        if is_sku_sales_query(task) and "inventory-analysis" in available:
+            return done(SkillSelection((available["inventory-analysis"],), "RULE", "单 SKU 销量复用库存覆盖统计", 1.0, classification))
         if classification.negative_action:
             return done(SkillSelection(
                 (),
@@ -168,6 +172,10 @@ class SkillSelector:
         classification: TaskClassification,
     ) -> SkillSelection:
         """Feature Flag 关闭时保持 V14.1++ 三个内置 Skill 的保守双信号行为。"""
+        from app.intent.query import is_sku_sales_query
+
+        if is_sku_sales_query(task) and "inventory-analysis" in available:
+            return SkillSelection((available["inventory-analysis"],), "RULE", "单 SKU 销量复用库存覆盖统计", 1.0, classification)
         rules = {
             "inventory-analysis": (r"\bsku[-_a-z0-9]*\b", r"库存|覆盖天数|缺货|inventory|stock|coverage"),
             "sales-order-review": (r"销售订单|订单审查|sales\s+order|\bso[-_0-9]+\b", r"审查|检查|风险|review|audit"),

@@ -24,7 +24,7 @@ from app.business_tasks.schemas import (
     TaskResolution,
     TaskResolveRequest,
 )
-from app.intent.query import describe_query
+from app.intent.query import describe_query, is_order_after_sale_followup, is_sku_sales_query
 from app.skills.inputs import SkillInputCollector
 
 logger = logging.getLogger(__name__)
@@ -208,6 +208,18 @@ class TaskResolver:
             if item.status in {"WAITING_INPUT", "EXPIRED"} and _expired(item)
         ]
 
+        if request.text.strip().startswith(("重新开始", "重新查询")) and is_sku_sales_query(request.text):
+            return self._new(request, "explicit_restart_sku_sales", current_type, current_entities)
+        if is_sku_sales_query(request.text) and focus is not None and focus.task_type != current_type:
+            return self._new(request, "sku_sales_not_order", current_type, current_entities)
+        if is_order_after_sale_followup(request.text) and not current_entities and focus is not None:
+            orders = tuple(item for item in _inherit(focus, []) if item.kind == "sales_order")
+            if focus.task_type.startswith("sales_order.") and focus.status in {"ACTIVE", "COMPLETED"} and orders:
+                if len({item.value for item in orders}) != 1:
+                    return TaskResolution(relation="AMBIGUOUS", business_task_id=None, reason="multiple_order_refs",
+                        clarification="刚才涉及多张订单，请指定要查询售后的订单号。")
+                return self._new(request, "focused_order_after_sale", "after_sale.query", orders)
+
         if looks_switch(request.text):
             matched = self._match_switch(request, current_type)
             if matched is not None:
@@ -227,6 +239,9 @@ class TaskResolver:
                 supplement_target = focus
             elif len(waiting) == 1:
                 supplement_target = waiting[0]
+
+        if supplement_target is not None and "order_id" in supplement_target.missing_params and current_entities and all(item.kind == "sku" for item in current_entities):
+            return self._new(request, "sku_not_order_id", current_type, current_entities)
 
         if supplement_target is not None and self._is_supplement(request, supplement_target):
             if looks_complete_query(request.text) and not same_domain(current_type, supplement_target.task_type):
@@ -289,7 +304,11 @@ class TaskResolver:
         if any(field.rsplit(".", 1)[-1] in {"start_date", "end_date"} for field in missing):
             if SkillInputCollector.is_date_supplement(text):
                 return True
-        if "order_id" in missing and (text.isdigit() or extract_entities(text)):
+        entities = extract_entities(text, source_message_id=request.user_message_id)
+        if any(field.rsplit(".", 1)[-1] in {"sku", "sku_code"} for field in missing):
+            if len(entities) == 1 and entities[0].kind == "sku" and text.upper() == entities[0].value:
+                return True
+        if "order_id" in missing and (text.isdigit() or (len(entities) == 1 and entities[0].kind == "sales_order")):
             return describe_query(text).shape != "RANK"
         if looks_complete_query(text) and infer_task_type(text) != target.task_type:
             return False
@@ -310,7 +329,7 @@ class TaskResolver:
             business_task_id=target.id,
             reason=reason,
             source_message_ids=tuple(item for item in sources if item),
-            inherit_entities=_inherit(target, []),
+            inherit_entities=tuple(dict.fromkeys((*_inherit(target, []), *extract_entities(request.text, source_message_id=request.user_message_id)))),
             missing=tuple(target.missing_params),
             task_type=target.task_type,
             goal=target.goal,
@@ -408,7 +427,7 @@ class TaskResolver:
             relation="NEW_TASK",
             business_task_id=None,
             reason=reason,
-            source_message_ids=(request.user_message_id,) if request.user_message_id else (),
+            source_message_ids=tuple(dict.fromkeys(item for item in (request.user_message_id, *(entity.source_message_id for entity in entities)) if item)),
             inherit_entities=entities,
             task_type=inferred,
             goal=request.text.strip()[:4000],
@@ -416,7 +435,7 @@ class TaskResolver:
 
     async def maybe_llm_fallback(self, request: TaskResolveRequest, current: TaskResolution, adapter) -> TaskResolution:
         """仅在规则仍为 AMBIGUOUS 且调用方提供适配器时尝试结构化兜底。失败则保持澄清。"""
-        if current.relation != "AMBIGUOUS" or adapter is None:
+        if current.relation != "AMBIGUOUS" or current.reason == "multiple_order_refs" or adapter is None:
             return current
         try:
             payload = {

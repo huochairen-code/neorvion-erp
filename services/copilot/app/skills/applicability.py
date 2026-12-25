@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-from app.intent.query import describe_query
+from app.intent.query import describe_query, is_sku_sales_query
 from app.skills.classification import TaskClassifier
 from app.skills.inputs import SkillInputCollector
 
@@ -12,6 +12,13 @@ from app.skills.inputs import SkillInputCollector
 def assess_skill(task: str, allowed_tools: tuple[str, ...] | list[str], metadata: dict | None = None, allowed_agents: tuple[str, ...] | list[str] = (), input_schema: dict | None = None, *, skill_key: str | None = None) -> tuple[bool, str]:
     """依据固定版本的工具及可选能力元数据，在 InputCollector 前拒绝错误补参。"""
     query = describe_query(task)
+    sku_sales = is_sku_sales_query(task)
+    if sku_sales:
+        if skill_key == "sales-order-review" or "analyze_inventory_coverage" not in allowed_tools:
+            return False, "单 SKU 销售分析需要 SKU 销量统计能力，而非单笔订单审查"
+        # 否定订单的纠正语句不能提升成订单查询。
+        from app.intent.query import QueryShape
+        query = QueryShape(negative=query.negative)
     task_domains = set(TaskClassifier().classify(task).domains)
     agent_domains = {name.removesuffix("_agent").upper() for name in allowed_agents}
     if task_domains and agent_domains and task_domains.isdisjoint(agent_domains):
@@ -64,6 +71,15 @@ def pending_relation(text: str, *, missing_fields: list[str], skill_key: str) ->
         return "NEW_TASK"
     if stripped in {"算了", "取消", "不用了", "停止", "取消刚才的查询", "取消刚才的订单查询"}:
         return "CANCEL"
+    if stripped.startswith(("重新开始", "重新查询")) and len(stripped) > 4:
+        return "NEW_TASK"
+    if is_sku_sales_query(stripped) and skill_key == "sales-order-review":
+        return "NEW_TASK"
+    if re.fullmatch(r"SKU[-_A-Za-z0-9]+", stripped, re.I):
+        if any(field.rsplit(".", 1)[-1] in {"sku", "sku_code"} for field in missing_fields):
+            return "SUPPLEMENT"
+        if "order_id" in missing_fields:
+            return "NEW_TASK"
     if "order_id" in missing_fields and (
         stripped.isdigit() or re.fullmatch(r"SO\d+", stripped, re.I)
     ):

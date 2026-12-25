@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 
 from app.ai.types import ChatAdapter
-from app.intent.query import describe_query
+from app.intent.query import describe_query, is_sku_sales_query
 from app.intent.registry import IntentRegistry, get_intent_registry
 from app.intent.schemas import (
     ClassificationResult,
@@ -82,7 +82,7 @@ class RulesIntentClassifier:
         if describe_query(text).negative and not self._action_verb.search(text) and not re.search(r"[，,；;].*(?:查|查询|排名)", text):
             return self._single("general.chat", "CHAT", "GENERAL", 0.95, ("negated_query",), context)
         new_query = describe_query(text)
-        explicit_new_task = new_query.shape in {"RANK", "AGGREGATE", "COMPARE", "TREND"} or (
+        explicit_new_task = is_sku_sales_query(text) or new_query.shape in {"RANK", "AGGREGATE", "COMPARE", "TREND"} or (
             "查询" in text and len(text) > 12 and not re.fullmatch(r"(?:订单主键|order[_ ]?id)?\s*\d+", text, re.I)
         )
         if context.pending_intent_key and not self._is_cancel(text) and not self._is_restart(text) and not explicit_new_task:
@@ -174,6 +174,10 @@ class RulesIntentClassifier:
             return self._candidate("knowledge.how_to", slots, 0.82, ("guide_or_negation",))
         if self._confirm_write.fullmatch(text.strip()) and not context.has_open_proposal:
             return self._candidate("general.chat", slots, 0.8, ("unconfirmed_do_it",))
+        if is_sku_sales_query(text):
+            return self._candidate("inventory.sku_sales_analysis", slots, 0.96, ("sku_sales",))
+        if "售后" in text and self._query.search(text) and not self._analyze.search(text):
+            return self._candidate("sales.after_sale_query", slots, 0.94, ("after_sale_list",))
         if self._short_analyze.fullmatch(text.strip()) or (
             self._analyze.search(text) and (slots.get("sku_code") or self._entity(context, "sku_code"))
         ):

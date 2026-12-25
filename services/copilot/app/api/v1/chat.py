@@ -802,6 +802,7 @@ async def _prepare_with_intent(
     )
     from app.intent.after_sale import request_after_sale_time, resume_after_sale
 
+    original_text = text
     task_relation = None
     business_task_id = None
     task_row = None
@@ -951,6 +952,20 @@ async def _prepare_with_intent(
                     turn.task_version = ready.version
                 await db.commit()
         text = runtime.effective_task or text
+    if task_row is not None and task_relation == "SUPPLEMENT_INPUT" and task_row.task_type == "inventory.sku_sales_analysis":
+        # 原始补参交给 Pending；意图则继续使用原目标，避免 SKU/日期短句被识别为新业务。
+        text = f"{task_row.goal}\n用户本次补充：{original_text}"
+        runtime.effective_task = text
+    scoped_order_no = None
+    if task_row is not None and task_row.task_type == "after_sale.query" and skill_mode != "MANUAL" and explicit_skill_key is None:
+        orders = {item.get("value") for item in (task_row.entity_refs or []) if item.get("kind") == "sales_order" and item.get("trusted")}
+        if len(orders) == 1:
+            order_no = scoped_order_no = next(iter(orders))
+            runtime.effective_task = text = (
+                f"{original_text}\n当前订单号：{order_no}。"
+                "必须使用 list_sales_orders(order_no_exact) 精确定位此订单，再使用 list_after_sales(sales_order_id) 查询；"
+                "未找到唯一订单则说明，禁止无订单过滤查询或推测主键。"
+            )
     from neorvion_observability import start_span as _start_span
 
     with _start_span("copilot.intent"):
@@ -967,6 +982,14 @@ async def _prepare_with_intent(
         explicit_skill_key=explicit_skill_key,
     )
     apply_resolution_to_runtime(runtime, resolution)
+    if scoped_order_no:
+        from app.intent.after_sale import prepare_order_after_sale_scope
+
+        unavailable = await prepare_order_after_sale_scope(context, runtime, scoped_order_no, original_text, request_id)
+        if unavailable is not None:
+            return unavailable, resolution
+        # 作用域售后列表已经确定为普通只读 Agent，不进入订单审查 Skill。
+        return None, resolution
     after_sale_request_ok = skill_mode != "MANUAL" and explicit_skill_key is None and task_relation in {None, "NEW_TASK"}
     if after_sale_request_ok:
         required = await request_after_sale_time(
@@ -1001,7 +1024,7 @@ async def _prepare_with_intent(
         skill_session = await prepare_chat_skill(
         cast(AsyncSession, db),
         context,
-        text,
+        original_text if task_relation == "SUPPLEMENT_INPUT" and task_row is not None and task_row.task_type == "inventory.sku_sales_analysis" else text,
         request_id,
         runtime,
         conversation_id=conversation_id,

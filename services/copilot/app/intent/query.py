@@ -29,6 +29,22 @@ _rank_count = re.compile(r"(?:最高|最低|最大|最小).{0,3}?(\d+|[一二三
 _chinese_numbers = {"一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9, "十": 10}
 
 
+def is_sku_sales_query(text: str) -> bool:
+    """识别单 SKU 销售/销量目标，排除真实订单查询及对订单的否定纠正。"""
+    text = text.splitlines()[0] if text.splitlines() else text
+    text = re.sub(r"不是(?:要查|查|分析|审查)?销售订单|不是(?:要查|查)?订单|而不是(?:销售)?订单", "", text)
+    return bool(
+        re.search(r"sku", text, re.I)
+        and re.search(r"销售情况|销量|卖了多少|销售分析", text)
+        and not re.search(r"订单|售后|采购|调拨|创建|删除|修改|不要|不想|无需|别查|销售额|金额", text)
+    )
+
+
+def is_order_after_sale_followup(text: str) -> bool:
+    """仅识别紧接订单的简短售后列表请求；全局售后分析不继承订单。"""
+    return bool(re.fullmatch(r"(?:查询|查看|查一下|查)(?:刚才(?:那张|那笔)?订单的?|该订单的?|这笔订单的?)?售后(?:记录|列表|单)?[！!。？?\s]*", text.strip()))
+
+
 def describe_query(text: str) -> QueryShape:
     """提取通用查询形态供 V15 Task 和 Skill 能力匹配复用；否定句不触发排名。"""
     parts = re.split(r"[，,；;]", text)

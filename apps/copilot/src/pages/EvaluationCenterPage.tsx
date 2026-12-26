@@ -189,7 +189,7 @@ function RunPanel() {
   const versions = useQuery({ queryKey: ['tenant', tenantId, 'agent-evaluation-versions', datasetId], queryFn: ({ signal }) => listEvaluationVersions(datasetId!, signal), enabled: datasetId != null });
   const [versionId, setVersionId] = useState<number>();
   const [mode, setMode] = useState<'SINGLE' | 'MULTI' | 'AUTO'>('AUTO');
-  const [executionKind, setExecutionKind] = useState<'REPLAY' | 'SELECTOR_LIVE' | 'INTENT_LIVE' | 'END_TO_END'>('REPLAY');
+  const [executionKind, setExecutionKind] = useState<'REPLAY' | 'LIVE' | 'SELECTOR_LIVE' | 'INTENT_LIVE' | 'END_TO_END'>('REPLAY');
   const [selectorProfile, setSelectorProfile] = useState<'BASELINE' | 'BASIC' | 'HYBRID'>('HYBRID');
   const [selectedRun, setSelectedRun] = useState<number>();
   const detail = useQuery({ queryKey: ['tenant', tenantId, 'agent-evaluation-run', selectedRun], queryFn: ({ signal }) => getEvaluationRun(selectedRun!, signal), enabled: selectedRun != null });
@@ -221,16 +221,17 @@ function RunPanel() {
             onChange={setVersionId}
           />
           <Select value={mode} options={['SINGLE', 'MULTI', 'AUTO'].map((value) => ({ label: value, value }))} onChange={setMode} />
-          <Select value={executionKind} className="w-48" options={[
-            { label: '确定性 Replay', value: 'REPLAY' },
+          <Select value={executionKind} className="w-56" options={[
+            { label: '确定性 Replay（不重跑 Agent）', value: 'REPLAY' },
+            { label: 'LIVE 真实执行', value: 'LIVE' },
             { label: 'Selector Live', value: 'SELECTOR_LIVE' },
             { label: 'Intent Live', value: 'INTENT_LIVE' },
-            { label: '端到端（需环境）', value: 'END_TO_END', disabled: true },
+            { label: 'E2E 完整链路', value: 'END_TO_END' },
           ]} onChange={setExecutionKind} />
           <Select value={selectorProfile} className="w-40" options={['BASELINE', 'BASIC', 'HYBRID'].map((value) => ({ label: value, value }))} onChange={setSelectorProfile} />
           <Button type="primary" disabled={!versionId} loading={create.isPending} onClick={() => create.mutate()}>启动 {executionKind} Run</Button>
         </Space>
-        <div className="mt-3 text-xs text-slate-500">Replay 对意图集跑确定性规则分类；Intent Live 才调用真实分类模型。Mock 成功不能当成生产验收。END_TO_END 需要专用只读身份。</div>
+        <div className="mt-3 text-xs text-slate-500">REPLAY 只重评历史证据，不重跑 Agent。LIVE/E2E 走 PersistentChat + Harness，默认禁止写工具，评测身份不是管理员。MOCK 成功不能当成生产能力报告。</div>
       </Card>
       <Card title="运行记录">
         {rows.length ? (

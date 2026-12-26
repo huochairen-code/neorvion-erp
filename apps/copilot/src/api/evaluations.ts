@@ -33,7 +33,7 @@ export interface EvaluationRun {
   id: number;
   dataset_version_id: number;
   mode: 'SINGLE' | 'MULTI' | 'AUTO';
-  execution_kind: 'REPLAY' | 'SELECTOR_LIVE' | 'INTENT_LIVE' | 'END_TO_END';
+  execution_kind: 'REPLAY' | 'LIVE' | 'SELECTOR_LIVE' | 'INTENT_LIVE' | 'END_TO_END';
   model_provider: string;
   model_name: string;
   environment_fingerprint: string;
@@ -152,7 +152,7 @@ export const listEvaluationRuns = (signal?: AbortSignal) =>
 export const createEvaluationRun = (payload: {
   dataset_version_id: number;
   mode: 'SINGLE' | 'MULTI' | 'AUTO';
-  execution_kind: 'REPLAY' | 'SELECTOR_LIVE' | 'INTENT_LIVE' | 'END_TO_END';
+  execution_kind: 'REPLAY' | 'LIVE' | 'SELECTOR_LIVE' | 'INTENT_LIVE' | 'END_TO_END';
   idempotency_key: string;
   config?: {
     selector_profile?: 'BASELINE' | 'BASIC' | 'HYBRID';

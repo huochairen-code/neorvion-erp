@@ -6,6 +6,7 @@ from datetime import datetime
 from typing import Annotated, Any
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, Query
+from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -250,6 +251,11 @@ async def export_experiments(
     return ok(data.model_dump(mode="json"))
 
 
+class ExperimentRunOverride(BaseModel):
+    evaluate_generation: bool | None = None
+    coverage_scope: str | None = None
+
+
 @router.post("/evaluation/experiments/{experiment_id}/run")
 async def start_experiment_run(
     experiment_id: int,
@@ -257,11 +263,31 @@ async def start_experiment_run(
     tenant_id: ExportTenantId,
     background: BackgroundTasks,
     actor_user_id: int = Query(default=0, ge=0),
+    payload: ExperimentRunOverride | None = None,
 ) -> ApiResponse[Any]:
     context = _export_context(tenant_id, actor_user_id)
-    row = await EvaluationRunService(session, context).start(experiment_id)
+    overrides = {}
+    if payload is not None:
+        if payload.evaluate_generation is not None:
+            overrides["evaluate_generation"] = payload.evaluate_generation
+        if payload.coverage_scope:
+            overrides["coverage_scope"] = payload.coverage_scope
+    row = await EvaluationRunService(session, context).start(
+        experiment_id, config_overrides=overrides or None
+    )
     _schedule_eval_run(background, row.id)
     return ok(_run_out(row).model_dump(mode="json"), "已排队评测")
+
+
+@router.post("/evaluation/runs/{run_id}/cancel")
+async def export_cancel_run(
+    run_id: int,
+    session: ExportDb,
+    tenant_id: ExportTenantId,
+    actor_user_id: int = Query(default=0, ge=0),
+) -> ApiResponse[Any]:
+    row = await EvaluationRunService(session, _export_context(tenant_id, actor_user_id)).cancel(run_id)
+    return ok(_run_out(row).model_dump(mode="json"), "已请求取消")
 
 
 @router.get("/evaluation/runs/{run_id}")

@@ -113,7 +113,14 @@ class PreparedExecutionContext(BaseModel):
     prepared_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     skip_intent: bool = Field(default=True, description="HTTP 已完成预检时后台不得重跑 Intent")
     execution_source: Literal[
-        "CHAT", "SKILL_CHAT", "EVALUATION_REPLAY", "ECOSYSTEM_SKILL", "INSIGHT", "BACKGROUND"
+        "CHAT",
+        "SKILL_CHAT",
+        "EVALUATION_REPLAY",
+        "EVALUATION_LIVE",
+        "EVALUATION_E2E",
+        "ECOSYSTEM_SKILL",
+        "INSIGHT",
+        "BACKGROUND",
     ] = Field(default="CHAT", description="执行来源；身份仍以 TenantContext 为准")
     parent_run_id: int | None = Field(default=None, description="Multi-Agent 或重试的父 AgentRun ID")
     consumed_model_calls: int = Field(default=0, description="已消耗模型次数，恢复时不得清零")

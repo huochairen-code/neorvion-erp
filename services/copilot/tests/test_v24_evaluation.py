@@ -17,14 +17,14 @@ def _catalog() -> list[dict]:
     )
 
 
-def test_live_execution_kind_is_still_rejected_by_schema() -> None:
-    with pytest.raises(ValidationError):
-        EvaluationRunCreate(
-            dataset_version_id=1,
-            mode="AUTO",
-            execution_kind="LIVE",  # type: ignore[arg-type]
-            idempotency_key="blocked-live-eval",
-        )
+def test_live_execution_kind_is_accepted_for_manual_eval() -> None:
+    row = EvaluationRunCreate(
+        dataset_version_id=1,
+        mode="AUTO",
+        execution_kind="LIVE",
+        idempotency_key="manual-live-eval",
+    )
+    assert row.execution_kind == "LIVE"
 
 
 def test_v24_regression_catalog_is_ready_recorded_replay() -> None:

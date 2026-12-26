@@ -57,6 +57,11 @@ def policy_from(
         enforce_wall = True
     if source == "EVALUATION_REPLAY":
         notes["replay_no_tools"] = "Replay 评测读取冻结 Fixture，不调用业务 Tool 或 LangGraph"
+    if source in {"EVALUATION_LIVE", "EVALUATION_E2E"}:
+        notes["eval_forbid_write"] = "LIVE/E2E 评测强制禁止写工具，不绕过 ToolPolicy 或审批"
+        forbid_write = True
+    else:
+        forbid_write = bool(prepared.forbid_write_tools) if prepared else False
     return ExecutionPolicy(
         allowed_agents=list(prepared.allowed_agents) if prepared and prepared.allowed_agents else None,
         allowed_tools=allowed_tools,
@@ -67,7 +72,7 @@ def policy_from(
         max_retry_attempts=settings.harness_max_retry_attempts,
         max_agent_delegations=settings.multi_agent_max_agents,
         max_execution_seconds=wall,
-        forbid_write_tools=bool(prepared.forbid_write_tools) if prepared else False,
+        forbid_write_tools=forbid_write,
         allow_multi_agent=(
             prepared.allow_multi_agent
             if prepared and prepared.allow_multi_agent is not None

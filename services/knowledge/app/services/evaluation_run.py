@@ -155,7 +155,7 @@ class EvaluationRunService:
         self.repo = EvaluationRepository(session, context.tenant_id if context else None)
         self.lease_owner = f"{os.getpid()}:{uuid.uuid4().hex[:8]}"
 
-    async def start(self, experiment_id: int) -> EvaluationRun:
+    async def start(self, experiment_id: int, config_overrides: dict | None = None) -> EvaluationRun:
         assert self.context is not None
         self.auth.require_all(self.context, (PermissionCode.KNOWLEDGE_CREATE,))
         repo = EvaluationRepository(self.session, self.context.tenant_id)
@@ -167,8 +167,13 @@ class EvaluationRunService:
         eval_service = EvaluationService(self.session, self.context)
         dataset, version_row = await self._locked_snapshot(eval_service, experiment.dataset_id)
         snapshot = version_row.snapshot or {}
+        merged = dict(experiment.config or {})
+        if config_overrides:
+            for key, value in config_overrides.items():
+                if value is not None:
+                    merged[key] = value
         config = freeze_run_config(
-            dict(experiment.config or {}),
+            merged,
             knowledge_base_ids=list(dataset.knowledge_base_ids or []),
         )
         ready_cases = _filter_eval_cases(list(snapshot.get("cases") or []), config)

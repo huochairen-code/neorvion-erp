@@ -9,6 +9,7 @@
 - [IAM V2 权限配置、会话与故障处理](iam-operations.md)
 - [架构](architecture.md)
 - [Platform V5 AI 数据治理](platform/v5-learning-guide.md)（[开发说明](platform/v5-development-summary.md)）
+- [Platform V6 真实评测引擎](platform/v6-learning-guide.md)（[开发说明](platform/v6-development-summary.md)）
 - [核心 ER](er.md)
 - [项目目录](project-structure.md)
 - [开发规范](development-rules.md)

@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Header, Query
+from pydantic import BaseModel
 from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -754,6 +755,41 @@ async def export_evaluation_metrics(
     tenant_id: ExportTenantId,
 ) -> ApiResponse[Any]:
     return ok(await AgentEvaluationService(session, _export_context(tenant_id)).metrics(run_id))
+
+
+@router.post("/evaluation/runs/{run_id}/cancel")
+async def export_cancel_evaluation_run(
+    run_id: int,
+    session: ExportDb,
+    tenant_id: ExportTenantId,
+    actor_user_id: int = Query(default=0, ge=0),
+) -> ApiResponse[Any]:
+    row = await AgentEvaluationService(session, _export_context(tenant_id, actor_user_id)).cancel(run_id)
+    return ok(row.model_dump(mode="json"), "已请求取消")
+
+
+class JudgeIn(BaseModel):
+    question: str
+    answer: str
+    expected: dict[str, Any] | None = None
+    evidence: list[str] | None = None
+
+
+@router.post("/evaluation/judge")
+async def export_judge_answer(
+    payload: JudgeIn,
+    _: Annotated[None, Depends(_require_export_key)],
+) -> ApiResponse[Any]:
+    """Platform 裁判评估器调用 Copilot 已有模型。失败不得伪造分数。"""
+    from app.evaluation.judge import judge_agent_answer
+
+    judge, raw, error = await judge_agent_answer(
+        question=payload.question,
+        answer=payload.answer,
+        expected=payload.expected,
+        evidence=payload.evidence,
+    )
+    return ok({"judge": judge, "raw": raw, "error": error})
 
 
 @router.post("/evaluation/datasets/{dataset_id}/cases/import-v24-regression")

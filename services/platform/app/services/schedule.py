@@ -7,8 +7,11 @@ from typing import Any
 
 
 ALLOWED_EXECUTION_KINDS = frozenset({"REPLAY"})
-# SELECTOR_LIVE / INTENT_LIVE 在源服务可只读运行，但 Platform 持续评测默认仍只允许 REPLAY。
-# END_TO_END 未通过写操作安全验收，禁止自动调度。
+MANUAL_EXECUTION_KINDS = frozenset(
+    {"REPLAY", "SELECTOR_LIVE", "INTENT_LIVE", "LIVE", "END_TO_END", "MOCK"}
+)
+# 持续评测仍只允许 REPLAY，避免定时任务消耗真实模型与写路径。
+# 手动 LIVE/E2E 由 EvaluationHubService 另行放行，且强制禁止写工具。
 
 
 def interval_bucket(now: datetime, interval_minutes: int) -> datetime:

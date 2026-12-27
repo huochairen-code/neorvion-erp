@@ -1,4 +1,4 @@
-# Neorvion Platform 架构指南（V1～V5）
+# Neorvion Platform 架构指南（V1～V6）
 
 本文说明当前仓库里真实跑起来的 Platform，不是未来规划。
 
@@ -39,6 +39,7 @@ flowchart TD
 | V3 | 持续评测计划、候选案例、门禁策略版本、发布评估、治理报告 | 自动部署、自动改 Prompt、完整 CI/CD |
 | V4 | OpenTelemetry 采集、W3C 跨服务传播、Jaeger 查询、性能百分位 | 默认全量监控集群、把 Span 全量写入业务库 |
 | V5 | 用户反馈、样本清洗标注、审核后写入评测集 | 自动微调模型、复杂会签、语义近重去重 |
+| V6 | LIVE/E2E 真实评测、多维评估器、LLM 裁判、失败分类 | 自动发布门禁、生产写路径 E2E、把裁判当客观真理 |
 
 ## 4. 职责边界
 
@@ -88,13 +89,13 @@ flowchart TD
 | Guardrail | ToolPolicy / quotas | 离线规则，不替代实时门禁 |
 | Approval | `action_executions.py` | 审计，不自动批准 |
 | Observability | AgentRun/ToolRun/ModelCall + OTel Span | 重建 Trace 与 Jaeger 采集并存 |
-| Evaluation | `app/services/evaluations.py` | 计划、对比、门禁 |
+| Evaluation | `app/services/evaluations.py` + `app/evaluation/live.py` | 调度 LIVE/REPLAY，引擎只评估不执行 |
 
 选择理由：源服务已有执行器和冻结数据集。引入 Langfuse / Ragas / Airflow 会重复运行记录或把业务数据送出进程。
 
 ## 7. 当前阶段毕业标准
 
-达到：三个中台有真实数据闭环；平台账户与租户账户隔离；评测可真实调度且默认 REPLAY；门禁不会把证据不足判通过；报告基于入库统计。
+达到：三个中台有真实数据闭环；平台账户与租户账户隔离；评测可真实调度；手动任务可 LIVE/E2E，计划任务仍默认 REPLAY；门禁不会把证据不足判通过；评估器 SKIPPED/ERROR 不计通过率；报告基于入库统计。
 
 未达到也不阻塞毕业：服务身份 JWT 全面替换、生产自动部署、千万级存储分层、Grafana+Tempo 全套。
 
@@ -106,4 +107,5 @@ flowchart TD
 - 不属于当前目标：Kafka 流水线、自动修代码 Agent。
 
 V4 学习文档：[v4-learning-guide.md](v4-learning-guide.md)、[v4-development-summary.md](v4-development-summary.md)。  
-V5 学习文档：[v5-learning-guide.md](v5-learning-guide.md)、[v5-development-summary.md](v5-development-summary.md)。
+V5 学习文档：[v5-learning-guide.md](v5-learning-guide.md)、[v5-development-summary.md](v5-development-summary.md)。  
+V6 学习文档：[v6-learning-guide.md](v6-learning-guide.md)、[v6-development-summary.md](v6-development-summary.md)。

@@ -130,9 +130,9 @@ class EvaluationDatasetVersionOut(BaseModel):
 class EvaluationRunCreate(BaseModel):
     dataset_version_id: int = Field(gt=0, description="必须指向不可变冻结版本")
     mode: Literal["SINGLE", "MULTI", "AUTO"]
-    execution_kind: Literal["REPLAY", "SELECTOR_LIVE", "INTENT_LIVE", "END_TO_END"] = Field(
+    execution_kind: Literal["REPLAY", "LIVE", "SELECTOR_LIVE", "INTENT_LIVE", "END_TO_END"] = Field(
         default="REPLAY",
-        description="REPLAY 确定性回放；SELECTOR_LIVE 真实 Catalog/Selector；INTENT_LIVE 真实意图分类；END_TO_END 需受控服务身份",
+        description="REPLAY 冻结回放（不重跑 Agent）；LIVE 真实 Chat/Harness；SELECTOR_LIVE 真实选型；INTENT_LIVE 真实意图；END_TO_END 完整业务链路且禁止写工具",
     )
     idempotency_key: str = Field(min_length=8, max_length=96)
     comparison_group: str | None = Field(default=None, max_length=64)
@@ -151,6 +151,12 @@ class EvaluationRunCreate(BaseModel):
             "notes",
             "selector_use_llm",
             "intent_use_llm",
+            "enable_judge",
+            "allow_write_tools",
+            "case_keys",
+            "coverage_scope",
+            "evaluation_permission_codes",
+            "platform_job_id",
         }
         if set(value) - allowed:
             raise ValueError("评测配置包含未知字段")
@@ -170,6 +176,17 @@ class EvaluationRunCreate(BaseModel):
             raise ValueError("selector_use_llm 必须是布尔值")
         if "intent_use_llm" in value and not isinstance(value["intent_use_llm"], bool):
             raise ValueError("intent_use_llm 必须是布尔值")
+        if "enable_judge" in value and not isinstance(value["enable_judge"], bool):
+            raise ValueError("enable_judge 必须是布尔值")
+        if value.get("allow_write_tools"):
+            raise ValueError("LIVE/E2E 评测禁止开启写工具")
+        keys = value.get("case_keys")
+        if keys is not None and (
+            not isinstance(keys, list) or any(not isinstance(item, str) or not item.strip() for item in keys)
+        ):
+            raise ValueError("case_keys 必须是非空字符串列表")
+        if value.get("coverage_scope") not in {None, "SOURCE", "E2E"}:
+            raise ValueError("coverage_scope 无效")
         return value
 
 
@@ -181,6 +198,8 @@ class EvaluationCaseRunOut(BaseModel):
     actual_answer: str | None
     metrics: dict[str, Any]
     assertion_results: list[dict[str, Any]]
+    result: dict[str, Any] = {}
+    agent_run_id: int | None = None
     judge_model: str | None
     judge_prompt_version: str | None
     judge_feedback: dict[str, Any] | None

@@ -407,21 +407,28 @@ class AgentEvaluationService:
                 code=40390,
                 status_code=403,
             )
-        if payload.execution_kind == "END_TO_END":
-            if not settings.skill_evaluation_e2e_enabled:
+        if payload.execution_kind in {"LIVE", "END_TO_END"}:
+            if not settings.evaluation_live_enabled:
+                raise AppError("LIVE 评测功能开关未开启", code=40398, status_code=403)
+            if payload.execution_kind == "END_TO_END" and not settings.skill_evaluation_e2e_enabled:
                 raise AppError(
                     "END_TO_END 评测功能开关未开启",
                     code=40398,
                     status_code=403,
                 )
-            raise AppError(
-                "END_TO_END 评测需要专用只读服务身份和外部依赖，当前环境未配置",
-                code=50390,
-                status_code=503,
-            )
+            if (payload.config or {}).get("allow_write_tools"):
+                raise AppError("LIVE/E2E 评测禁止开启写工具", code=40399, status_code=403)
         ready = [item for item in version.snapshot if item.get("status") == "READY"]
         if not ready:
             raise AppError("冻结版本没有已审核 READY Case", code=40090, status_code=400)
+        from app.evaluation.identity import EVAL_READ_PERMISSIONS, sanitize_eval_permissions
+
+        live = payload.execution_kind in {"LIVE", "END_TO_END"}
+        permission_codes = (
+            sanitize_eval_permissions((payload.config or {}).get("evaluation_permission_codes") or EVAL_READ_PERMISSIONS)
+            if live
+            else frozenset(str(item) for item in self.context.permission_codes)
+        )
         config = {
             **payload.config,
             "dataset_content_hash": version.content_hash,
@@ -429,7 +436,11 @@ class AgentEvaluationService:
             "tool_registry_version": "v4",
             "prompt_version": "v8",
             "safety_write_tools": False,
-            "evaluation_permission_codes": sorted(self.context.permission_codes),
+            "evaluation_permission_codes": sorted(permission_codes),
+            "traffic_mark": "EVALUATION" if live else "REPLAY",
+            "identity_mode": "evaluation-live" if live else "replay",
+            "coverage_scope": (payload.config or {}).get("coverage_scope")
+            or ("E2E" if payload.execution_kind == "END_TO_END" else "SOURCE"),
         }
         experiment_keys = {
             "selector_profile",
@@ -968,6 +979,16 @@ class ReplayEvaluationRunner:
                 case_run.status = "FAILED"
                 case_run.error_code = 40493
                 continue
+            wanted = (run.config_snapshot or {}).get("case_keys")
+            if wanted and str(case_run.case_key) not in {str(item) for item in wanted}:
+                case_run.status = "SKIPPED"
+                case_run.task_outcome = "INDETERMINATE"
+                case_run.assertion_results = [
+                    {"kind": "case_filter", "passed": True, "reason": "not_selected"}
+                ]
+                case_run.finished_at = datetime.now(UTC)
+                await self.session.commit()
+                continue
             result = await self.case_result(run, case)
             from app.harness.coordinator import AgentHarness
 
@@ -983,20 +1004,27 @@ class ReplayEvaluationRunner:
                 token_version=0,
                 authz_version=0,
             )
-            _request, execution = AgentHarness().wrap_replay_case(
-                evaluation_run_id=run.id,
-                case_key=str(case_run.case_key),
-                tenant_context=eval_context,
-                user_input=str(case.get("user_input") or ""),
-                fixture=result if isinstance(result, dict) else None,
-            )
+            if run.execution_kind == "REPLAY":
+                _request, execution = AgentHarness().wrap_replay_case(
+                    evaluation_run_id=run.id,
+                    case_key=str(case_run.case_key),
+                    tenant_context=eval_context,
+                    user_input=str(case.get("user_input") or ""),
+                    fixture=result if isinstance(result, dict) else None,
+                )
+                if isinstance(result, dict):
+                    result = {
+                        **result,
+                        "execution": execution.model_dump(mode="json"),
+                        "stop_reason": result.get("stop_reason") or execution.stop_reason,
+                        "replay_mode": result.get("replay_mode") or "RECORDED",
+                    }
+            elif isinstance(result, dict):
+                result.setdefault(
+                    "replay_mode",
+                    "LIVE" if run.execution_kind in {"LIVE", "END_TO_END"} else run.execution_kind,
+                )
             if isinstance(result, dict):
-                result = {
-                    **result,
-                    "execution": execution.model_dump(mode="json"),
-                    "stop_reason": result.get("stop_reason") or execution.stop_reason,
-                    "replay_mode": "RECORDED",
-                }
                 raw_usage = result.get("usage")
                 usage = raw_usage if isinstance(raw_usage, dict) else {}
                 next_tokens = (
@@ -1037,6 +1065,9 @@ class ReplayEvaluationRunner:
                 }
                 case_run.metrics = metrics
                 case_run.assertion_results = assertions
+                agent_run_id = result.get("agent_run_id")
+                if agent_run_id:
+                    case_run.agent_run_id = int(agent_run_id)
                 raw_judge = result.get("judge")
                 judge = raw_judge if isinstance(raw_judge, dict) else {}
                 raw_feedback = judge.get("feedback")

@@ -125,7 +125,7 @@ class EvalGovernanceService:
             )
         )
         comparable, reason = _compatibility(baseline, candidate)
-        summary, case_diff, matched = await self._diff_cases(baseline.id, candidate.id)
+        summary, case_diff, matched = await self._diff_cases(baseline, candidate)
         if existing is None:
             existing = EvalComparison(
                 baseline_job_id=baseline.id,
@@ -405,12 +405,12 @@ class EvalGovernanceService:
         )
         return rows, total
 
-    async def _diff_cases(self, baseline_id: int, candidate_id: int) -> tuple[dict[str, Any], dict[str, Any], int]:
+    async def _diff_cases(self, baseline: EvalJob, candidate: EvalJob) -> tuple[dict[str, Any], dict[str, Any], int]:
         base_rows = list(
-            (await self.session.scalars(select(EvalCaseResult).where(EvalCaseResult.job_id == baseline_id))).all()
+            (await self.session.scalars(select(EvalCaseResult).where(EvalCaseResult.job_id == baseline.id))).all()
         )
         cand_rows = list(
-            (await self.session.scalars(select(EvalCaseResult).where(EvalCaseResult.job_id == candidate_id))).all()
+            (await self.session.scalars(select(EvalCaseResult).where(EvalCaseResult.job_id == candidate.id))).all()
         )
         base_map = {row.source_case_id: row for row in base_rows}
         cand_map = {row.source_case_id: row for row in cand_rows}
@@ -434,12 +434,44 @@ class EvalGovernanceService:
             "baseline_only": sorted(set(base_map) - set(cand_map)),
             "candidate_only": sorted(set(cand_map) - set(base_map)),
         }
+        left_report = baseline.engine_report if isinstance(baseline.engine_report, dict) else {}
+        right_report = candidate.engine_report if isinstance(candidate.engine_report, dict) else {}
+        dim_left = left_report.get("dimensions") if isinstance(left_report.get("dimensions"), dict) else {}
+        dim_right = right_report.get("dimensions") if isinstance(right_report.get("dimensions"), dict) else {}
+        dim_delta: dict[str, Any] = {}
+        for key in sorted(set(dim_left) | set(dim_right)):
+            a = (dim_left.get(key) or {}).get("pass_rate")
+            b = (dim_right.get(key) or {}).get("pass_rate")
+            dim_delta[key] = {
+                "baseline": a,
+                "candidate": b,
+                "delta": (float(b) - float(a)) if a is not None and b is not None else None,
+            }
+        lat_left = left_report.get("latency") if isinstance(left_report.get("latency"), dict) else {}
+        lat_right = right_report.get("latency") if isinstance(right_report.get("latency"), dict) else {}
+        usage_left = baseline.actual_usage if isinstance(baseline.actual_usage, dict) else {}
+        usage_right = candidate.actual_usage if isinstance(candidate.actual_usage, dict) else {}
+        left_rate = left_report.get("pass_rate")
+        right_rate = right_report.get("pass_rate")
         summary = {
             "matched": len(matched),
             "new_failures": len(new_fail),
             "fixed": len(fixed),
             "still_failing": len(still_fail),
             "still_passing": len(still_pass),
+            "pass_rate": {
+                "baseline": left_rate,
+                "candidate": right_rate,
+                "delta": (float(right_rate) - float(left_rate)) if left_rate is not None and right_rate is not None else None,
+            },
+            "dimensions": dim_delta,
+            "latency_ms": {
+                "baseline_p50": lat_left.get("p50_ms"),
+                "candidate_p50": lat_right.get("p50_ms"),
+                "baseline_sample_size": lat_left.get("sample_size"),
+                "candidate_sample_size": lat_right.get("sample_size"),
+            },
+            "usage": {"baseline": usage_left, "candidate": usage_right},
         }
         case_diff = {
             "new_failures": new_fail,
@@ -461,4 +493,12 @@ def _compatibility(baseline: EvalJob, candidate: EvalJob) -> tuple[bool, str | N
             return False, "数据集内容哈希不同，只能比较重叠样本"
     if baseline.execution_kind != candidate.execution_kind:
         return False, "评测模式不同，口径不可直接比较"
+    left_scope = getattr(baseline, "coverage_scope", None) or "SOURCE"
+    right_scope = getattr(candidate, "coverage_scope", None) or "SOURCE"
+    if left_scope != right_scope:
+        return False, "覆盖范围不同，结果可能不可直接比较"
+    left_eval = getattr(baseline, "evaluator_versions", None) or {}
+    right_eval = getattr(candidate, "evaluator_versions", None) or {}
+    if left_eval and right_eval and left_eval != right_eval:
+        return False, "评估器版本不同，结果可能不可直接比较"
     return True, None

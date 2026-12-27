@@ -3,6 +3,7 @@ from app.models.data import DataSource, MetricSnapshot, RuntimeEvent, SyncCursor
 from app.models.evaluation import (
     EvalCaseResult,
     EvalComparison,
+    EvalEvaluatorResult,
     EvalJob,
     EvalPlan,
     EvalRegressionCase,
@@ -41,6 +42,7 @@ __all__ = [
     "SyncJob",
     "EvalCaseResult",
     "EvalComparison",
+    "EvalEvaluatorResult",
     "EvalJob",
     "EvalPlan",
     "EvalRegressionCase",

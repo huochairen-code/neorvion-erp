@@ -1,5 +1,6 @@
 from datetime import datetime
 from typing import Any
+from uuid import uuid4
 
 from fastapi import APIRouter, Query
 from pydantic import BaseModel, ConfigDict, Field
@@ -32,6 +33,12 @@ class EvalJobCreate(BaseModel):
     execution_kind: str = "REPLAY"
     source_dataset_version_id: int | None = None
     idempotency_key: str | None = Field(default=None, min_length=8, max_length=96)
+    coverage_scope: str = "SOURCE"
+    enable_judge: bool = False
+    case_keys: list[str] | None = None
+    replay_of_job_id: int | None = None
+    token_budget: int | None = None
+    cost_budget: float | None = None
 
 
 class EvalJobOut(BaseModel):
@@ -60,6 +67,12 @@ class EvalJobOut(BaseModel):
     trigger_kind: str = "MANUAL"
     estimated_usage: dict[str, Any] = {}
     actual_usage: dict[str, Any] = {}
+    coverage_scope: str = "SOURCE"
+    result_class: str = "PENDING"
+    engine_report: dict[str, Any] = {}
+    evaluator_versions: dict[str, Any] = {}
+    traffic_mark: str = ""
+    replay_of_job_id: int | None = None
 
 
 class EvalCaseOut(BaseModel):
@@ -77,6 +90,9 @@ class EvalCaseOut(BaseModel):
     attribution_code: str | None = None
     attribution_source: str | None = None
     trace_id: str | None = None
+    failure_class: str | None = None
+    hard_failed: bool = False
+    dimension_scores: dict[str, Any] = {}
 
 
 @router.get("/overview")
@@ -128,6 +144,12 @@ async def create_job(
         execution_kind=payload.execution_kind,
         source_dataset_version_id=payload.source_dataset_version_id,
         idempotency_key=payload.idempotency_key,
+        coverage_scope=payload.coverage_scope,
+        enable_judge=payload.enable_judge,
+        case_keys=payload.case_keys,
+        replay_of_job_id=payload.replay_of_job_id,
+        token_budget=payload.token_budget,
+        cost_budget=payload.cost_budget,
     )
     await worker.schedule_eval(job.id)
     return ok(EvalJobOut.model_validate(job), "已创建评测任务")
@@ -192,9 +214,54 @@ async def job_detail(
                 for row in related
                 if row.tenant_id == job.tenant_id
             ],
-            "trace_note": "评测 Trace 与线上 CHAT/RAG 分开。没有关联记录时不编造跳转。",
+            "evaluators": await service.list_evaluator_results(job.id, scope.ids),
+            "engine_report": job.engine_report,
+            "result_class": job.result_class,
+            "coverage_scope": job.coverage_scope,
+            "trace_note": "评测 Trace 与线上 CHAT/RAG 分开。没有关联记录时不编造跳转。LIVE 表示真实运行，E2E 表示覆盖范围，二者不是互斥。",
         }
     )
+
+
+@router.get("/jobs/{job_id}/cases/{case_id}")
+async def case_detail(
+    job_id: int,
+    case_id: int,
+    principal: Principal,
+    db: DbSession,
+    scope: TenantScopeDep,
+) -> ApiResponse[dict[str, Any]]:
+    detail = await EvaluationHubService(db).case_detail(
+        job_id,
+        case_id,
+        scope.ids,
+        include_sensitive=principal.can_view_sensitive or principal.is_admin,
+    )
+    return ok(detail)
+
+
+@router.post("/jobs/{job_id}/rescore")
+async def rescore_job(
+    job_id: int,
+    principal: AdminPrincipal,
+    db: DbSession,
+    scope: TenantScopeDep,
+) -> ApiResponse[EvalJobOut]:
+    """只重新执行评估器，不重新调用被测 Agent / RAG。"""
+    service = EvaluationHubService(db)
+    source = await service.get_job(job_id, scope.ids)
+    job = await service.create_job(
+        principal,
+        target_id=source.target_id,
+        tenant_ids=scope.ids,
+        execution_kind="REPLAY",
+        source_dataset_version_id=source.source_dataset_version,
+        replay_of_job_id=source.id,
+        coverage_scope=source.coverage_scope or "SOURCE",
+        idempotency_key=f"rescore-{source.id}-{principal.user_id}-{uuid4().hex[:8]}",
+    )
+    await worker.schedule_eval(job.id)
+    return ok(EvalJobOut.model_validate(job), "已创建重评任务（不重新执行 Agent）")
 
 
 class CompareIn(BaseModel):

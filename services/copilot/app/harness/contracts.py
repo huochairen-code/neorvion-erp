@@ -16,6 +16,8 @@ ExecutionSource = Literal[
     "CHAT",
     "SKILL_CHAT",
     "EVALUATION_REPLAY",
+    "EVALUATION_LIVE",
+    "EVALUATION_E2E",
     "ECOSYSTEM_SKILL",
     "INSIGHT",
     "BACKGROUND",

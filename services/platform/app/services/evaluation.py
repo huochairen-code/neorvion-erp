@@ -15,16 +15,18 @@ from app.core.exceptions import AppError
 from app.core.redaction import redact, strip_io
 from app.schemas.auth import PlatformPrincipal
 from app.services.audit import AuditService
-from app.models.evaluation import EvalCaseResult, EvalJob, EvalPlan, EvalTarget
 from app.services.eval_governance import attribute_copilot_case, attribute_knowledge_case
 from app.services.quality_gate import apply_quality_gate
+from app.eval_engine.engine import EvaluationEngine
+from app.eval_engine.types import MANUAL_KINDS
+from app.models.evaluation import EvalCaseResult, EvalEvaluatorResult, EvalJob, EvalPlan, EvalTarget
 from app.services.schedule import reject_live_kind
 from app.tasks.claim import claim_eval_job, heartbeat_eval, worker_id
 from app.tasks.locks import acquire_lock, lock_key, release_lock
 
-_RUNNING_STATUSES = {"QUEUED", "RUNNING", "PENDING", "PAUSED", "PARTIAL_FAILED"}
+_RUNNING_STATUSES = {"QUEUED", "RUNNING", "PENDING", "PAUSED"}
 _SUCCESS_STATUSES = {"SUCCEEDED", "SUCCESS", "COMPLETED"}
-_FAILED_STATUSES = {"FAILED", "ERROR"}
+_FAILED_STATUSES = {"FAILED", "ERROR", "PARTIAL_FAILED"}
 _CANCELLED_STATUSES = {"CANCELLED", "CANCELED"}
 
 
@@ -105,6 +107,9 @@ class EvaluationHubService:
                     "attribution_code": row.attribution_code,
                     "attribution_source": row.attribution_source,
                     "trace_id": row.trace_id,
+                    "failure_class": row.failure_class,
+                    "hard_failed": row.hard_failed,
+                    "dimension_scores": row.dimension_scores,
                 }
             )
         return result
@@ -118,20 +123,30 @@ class EvaluationHubService:
         execution_kind: str = "REPLAY",
         source_dataset_version_id: int | None = None,
         idempotency_key: str | None = None,
+        coverage_scope: str = "SOURCE",
+        enable_judge: bool = False,
+        case_keys: list[str] | None = None,
+        replay_of_job_id: int | None = None,
+        token_budget: int | None = None,
+        cost_budget: float | None = None,
     ) -> EvalJob:
-        """创建评测任务并调用源服务真实执行器。
+        """创建评测任务。
 
-        Knowledge：POST experiments/{id}/run。
-        Copilot：POST evaluations/runs，默认 REPLAY，safety_write_tools 在源服务硬编码为 False。
+        REPLAY：源服务回放冻结 fixture，不重跑 Agent。
+        LIVE/E2E：源服务真实执行；写工具在 Copilot 侧强制禁止。
+        MOCK：Platform 本地模拟，标记 MOCK，不得当作模型能力。
+        replay_of_job_id：只重新执行评估器。
         """
         target = await self.session.get(EvalTarget, target_id)
         if target is None or target.tenant_id not in tenant_ids:
             raise AppError("评测对象不存在或不可访问", code=40461, status_code=404)
-        live_error = reject_live_kind(execution_kind)
-        if live_error and execution_kind == "END_TO_END":
-            raise AppError(live_error, code=40080, status_code=400)
-        if execution_kind not in {"REPLAY", "SELECTOR_LIVE", "INTENT_LIVE"}:
+        kind = (execution_kind or "REPLAY").upper()
+        if kind not in MANUAL_KINDS:
             raise AppError("不支持的评测模式", code=40080, status_code=400)
+        if coverage_scope not in {"SOURCE", "E2E"}:
+            raise AppError("不支持的覆盖范围", code=40080, status_code=400)
+        if kind == "END_TO_END":
+            coverage_scope = "E2E"
         key = idempotency_key or f"eval:{target_id}:{principal.user_id}:{uuid.uuid4().hex[:10]}"
         existing = await self.session.scalar(select(EvalJob).where(EvalJob.idempotency_key == key))
         if existing is not None:
@@ -145,22 +160,34 @@ class EvaluationHubService:
             source_dataset_id=target.source_dataset_id,
             source_experiment_id=target.source_experiment_id,
             source_dataset_version=source_dataset_version_id or target.current_version,
-            execution_kind=execution_kind,
+            execution_kind=kind,
             status="QUEUED",
             triggered_by=principal.user_id,
             idempotency_key=key,
+            coverage_scope=coverage_scope,
+            traffic_mark="EVALUATION",
+            replay_of_job_id=replay_of_job_id,
+            token_budget=token_budget,
+            cost_budget=cost_budget,
             config_snapshot={
                 "requested": {
                     "target_name": target.display_name,
-                    "execution_kind": execution_kind,
+                    "execution_kind": kind,
+                    "coverage_scope": coverage_scope,
+                    "enable_judge": enable_judge,
+                    "case_keys": case_keys or [],
                     "requested_version": source_dataset_version_id or target.current_version,
+                    "replay_of_job_id": replay_of_job_id,
                 },
                 "runtime": {},
                 "archived": {},
                 "unknown": [],
                 "target_name": target.display_name,
                 "target_extra": target.extra,
-                "execution_kind": execution_kind,
+                "execution_kind": kind,
+                "coverage_scope": coverage_scope,
+                "enable_judge": enable_judge,
+                "case_keys": case_keys or [],
                 "requested_version": source_dataset_version_id or target.current_version,
             },
         )
@@ -202,20 +229,28 @@ class EvaluationHubService:
                 return job
             try:
                 await heartbeat_eval(self.session, job.id, owner=owner)
-                if job.source_service == "knowledge":
+                if job.execution_kind == "MOCK":
+                    await self._run_mock(job)
+                elif job.replay_of_job_id:
+                    await self._run_rescore(job)
+                elif job.source_service == "knowledge":
                     await self._start_knowledge(job)
                 elif job.source_service == "copilot":
                     await self._start_copilot(job)
                 else:
                     raise AppError("不支持的评测对象", code=40060, status_code=400)
                 await self.session.commit()
-                await self.collect_job(job.id)
+                if job.source_run_id or job.execution_kind == "MOCK" or job.replay_of_job_id:
+                    await self.collect_job(job.id) if job.source_run_id else await self._finish_local(job)
             except AppError as exc:
                 job = await self.session.get(EvalJob, job_id) or job
                 job.status = "FAILED"
                 job.error_message = exc.message
                 job.finished_at = datetime.now(UTC)
                 job.lease_until = None
+                job.result_class = (
+                    "TARGET_UNAVAILABLE" if exc.status_code >= 500 else "ENV_CONFIG_ERROR"
+                )
                 await self.session.commit()
             return await self.session.get(EvalJob, job_id) or job
         finally:
@@ -229,6 +264,8 @@ class EvaluationHubService:
             await self._collect_knowledge(job)
         else:
             await self._collect_copilot(job)
+        if job.status in {"SUCCESS", "FAILED"}:
+            await EvaluationEngine(self.session).run_for_job(job)
         if job.status == "SUCCESS":
             await self._apply_gate(job)
         await self.session.commit()
@@ -246,6 +283,23 @@ class EvaluationHubService:
         job.finished_at = datetime.now(UTC)
         job.lease_until = None
         job.error_message = "管理员取消"
+        job.result_class = "SCHEDULER_ERROR"
+        if job.source_run_id:
+            try:
+                if job.source_service == "copilot":
+                    await copilot_client.post(
+                        f"/api/v1/internal/platform/evaluation/runs/{job.source_run_id}/cancel",
+                        tenant_id=job.tenant_id,
+                        params={"actor_user_id": principal.user_id},
+                    )
+                elif job.source_service == "knowledge":
+                    await knowledge_client.post(
+                        f"/api/v1/internal/platform/evaluation/runs/{job.source_run_id}/cancel",
+                        tenant_id=job.tenant_id,
+                        params={"actor_user_id": principal.user_id},
+                    )
+            except AppError:
+                job.error_message = "已取消 Platform 任务；源服务取消未确认"
         await AuditService(self.session).write(
             principal,
             action="EVAL_JOB_CANCELLED",
@@ -256,6 +310,141 @@ class EvaluationHubService:
         await self.session.commit()
         await self.session.refresh(job)
         return job
+
+    async def _run_mock(self, job: EvalJob) -> None:
+        engine = EvaluationEngine(self.session)
+        for item in engine.mock_cases():
+            await self._upsert_case(job, item)
+        job.source_run_id = None
+        job.traffic_mark = "MOCK"
+
+    async def _run_rescore(self, job: EvalJob) -> None:
+        baseline = await self.session.get(EvalJob, job.replay_of_job_id)
+        if baseline is None or baseline.tenant_id != job.tenant_id:
+            raise AppError("用于重评的历史任务不存在", code=40462, status_code=404)
+        rows = list(
+            (
+                await self.session.scalars(
+                    select(EvalCaseResult).where(EvalCaseResult.job_id == baseline.id)
+                )
+            ).all()
+        )
+        if not rows:
+            raise AppError("历史任务没有可重评的样本证据", code=40065, status_code=400)
+        for row in rows:
+            await self._upsert_case(
+                job,
+                {
+                    "source_case_id": row.source_case_id,
+                    "status": row.status,
+                    "expected": row.expected,
+                    "actual": {**(row.actual or {}), "rescored_from_job_id": baseline.id},
+                    "metrics": row.metrics,
+                    "failure_reason": row.failure_reason,
+                    "judge_type": row.judge_type,
+                    "trace_id": row.trace_id,
+                    "attribution_code": row.attribution_code,
+                    "attribution_source": row.attribution_source,
+                },
+            )
+        job.traffic_mark = "RESCORE"
+
+    async def _finish_local(self, job: EvalJob) -> EvalJob:
+        job.status = "SUCCESS"
+        job.finished_at = datetime.now(UTC)
+        job.lease_until = None
+        await EvaluationEngine(self.session).run_for_job(job)
+        await self._apply_gate(job)
+        await self.session.commit()
+        await self.session.refresh(job)
+        return job
+
+    async def _upsert_case(self, job: EvalJob, item: dict[str, Any]) -> None:
+        stmt = insert(EvalCaseResult).values(
+            job_id=job.id,
+            source_case_id=str(item.get("source_case_id")),
+            status=str(item.get("status") or "PENDING"),
+            expected=redact(item.get("expected") or {}),
+            actual=redact(item.get("actual") or {}),
+            metrics=redact(item.get("metrics") or {}),
+            failure_reason=item.get("failure_reason"),
+            judge_type=item.get("judge_type") or "DETERMINISTIC",
+            attribution_code=item.get("attribution_code") or "UNKNOWN",
+            attribution_source=item.get("attribution_source") or "AUTO",
+            trace_id=item.get("trace_id"),
+        )
+        stmt = stmt.on_conflict_do_update(
+            constraint="uq_platform_eval_case",
+            set_={
+                "status": stmt.excluded.status,
+                "expected": stmt.excluded.expected,
+                "actual": stmt.excluded.actual,
+                "metrics": stmt.excluded.metrics,
+                "failure_reason": stmt.excluded.failure_reason,
+                "judge_type": stmt.excluded.judge_type,
+                "attribution_code": stmt.excluded.attribution_code,
+                "attribution_source": stmt.excluded.attribution_source,
+                "trace_id": stmt.excluded.trace_id,
+            },
+        )
+        await self.session.execute(stmt)
+
+    async def list_evaluator_results(self, job_id: int, tenant_ids: list[int]) -> list[dict[str, Any]]:
+        await self.get_job(job_id, tenant_ids)
+        rows = list(
+            (
+                await self.session.scalars(
+                    select(EvalEvaluatorResult)
+                    .where(EvalEvaluatorResult.job_id == job_id)
+                    .order_by(EvalEvaluatorResult.id.asc())
+                )
+            ).all()
+        )
+        return [
+            {
+                "id": row.id,
+                "case_result_id": row.case_result_id,
+                "evaluator_key": row.evaluator_key,
+                "evaluator_type": row.evaluator_type,
+                "rule_version": row.rule_version,
+                "status": row.status,
+                "score": float(row.score) if row.score is not None else None,
+                "threshold": float(row.threshold) if row.threshold is not None else None,
+                "reason": row.reason,
+                "evidence_refs": row.evidence_refs,
+                "extra": row.extra,
+            }
+            for row in rows
+        ]
+
+    async def case_detail(self, job_id: int, case_id: int, tenant_ids: list[int], *, include_sensitive: bool) -> dict[str, Any]:
+        job = await self.get_job(job_id, tenant_ids)
+        row = await self.session.get(EvalCaseResult, case_id)
+        if row is None or row.job_id != job.id:
+            raise AppError("评测样本不存在", code=40463, status_code=404)
+        evaluators = [
+            item
+            for item in await self.list_evaluator_results(job_id, tenant_ids)
+            if item["case_result_id"] == row.id
+        ]
+        expected = row.expected if include_sensitive else strip_io(row.expected)
+        actual = row.actual if include_sensitive else strip_io(row.actual)
+        return {
+            "job_id": job.id,
+            "execution_kind": job.execution_kind,
+            "coverage_scope": job.coverage_scope,
+            "question": (actual or {}).get("question") or (expected or {}).get("question"),
+            "expected": expected,
+            "actual": actual,
+            "status": row.status,
+            "failure_class": row.failure_class,
+            "hard_failed": row.hard_failed,
+            "failure_reason": row.failure_reason,
+            "trace_id": row.trace_id,
+            "evaluators": evaluators,
+            "dimension_scores": row.dimension_scores,
+            "note": "SKIPPED/ERROR 表示评估条件不足或评估器异常，不是 Agent 答错。",
+        }
 
     async def _apply_gate(self, job: EvalJob) -> None:
         baseline = None
@@ -360,10 +549,15 @@ class EvaluationHubService:
     async def _start_knowledge(self, job: EvalJob) -> None:
         if not job.source_experiment_id:
             raise AppError("Knowledge 评测需要已有实验", code=40062, status_code=400)
+        requested = (job.config_snapshot or {}).get("requested") or {}
+        body: dict[str, Any] = {"coverage_scope": job.coverage_scope}
+        if job.execution_kind in {"LIVE", "END_TO_END"} or job.coverage_scope == "E2E" or requested.get("enable_judge"):
+            body["evaluate_generation"] = True
         row = await knowledge_client.post(
             f"/api/v1/internal/platform/evaluation/experiments/{job.source_experiment_id}/run",
             tenant_id=job.tenant_id,
             params={"actor_user_id": job.triggered_by},
+            json=body,
         )
         job.source_run_id = int(row["id"])
         job.source_dataset_version = row.get("dataset_version")
@@ -406,11 +600,24 @@ class EvaluationHubService:
             raise AppError("指定的数据集版本不存在，拒绝回退到最新版本", code=40064, status_code=400)
         version_id = int(picked["id"])
         job.source_dataset_version = version_id
+        requested = (job.config_snapshot or {}).get("requested") or {}
+        config: dict[str, Any] = {}
+        if requested.get("enable_judge"):
+            config["enable_judge"] = True
+        if requested.get("case_keys"):
+            config["case_keys"] = requested.get("case_keys")
+        if job.coverage_scope:
+            config["coverage_scope"] = job.coverage_scope
+        config["platform_job_id"] = job.id
+        kind = job.execution_kind or "REPLAY"
+        if kind == "LIVE":
+            config.setdefault("coverage_scope", job.coverage_scope or "SOURCE")
         payload: dict[str, Any] = {
             "dataset_version_id": version_id,
             "mode": "SINGLE",
-            "execution_kind": job.execution_kind or "REPLAY",
+            "execution_kind": kind if kind != "MOCK" else "REPLAY",
             "idempotency_key": job.idempotency_key,
+            "config": config,
         }
         if job.token_budget:
             payload["token_budget"] = int(job.token_budget)
@@ -562,7 +769,28 @@ class EvaluationHubService:
                 source_case_id=str(item.get("case_key") or item.get("id")),
                 status=case_status,
                 expected=redact({"assertions": item.get("assertion_results")}),
-                actual=redact({"answer": item.get("actual_answer")}),
+                actual=redact(
+                    {
+                        "answer": item.get("actual_answer"),
+                        "result": item.get("result") or {},
+                        "agent_run_id": item.get("agent_run_id"),
+                        "question": (item.get("result") or {}).get("question"),
+                        "tool_calls": (item.get("result") or {}).get("tool_calls"),
+                        "judge": {
+                            "model": item.get("judge_model"),
+                            "prompt_version": item.get("judge_prompt_version"),
+                            "feedback": item.get("judge_feedback"),
+                            "threshold": 0.7,
+                            "passed": None,
+                        }
+                        if item.get("judge_model") or item.get("judge_feedback")
+                        else None,
+                        "invoked_runtime": ((item.get("result") or {}).get("invoked_runtime")),
+                        "replay_mode": ((item.get("result") or {}).get("replay_mode")),
+                        "latency_ms": (item.get("metrics") or {}).get("latency_ms"),
+                        "usage": (item.get("metrics") or {}),
+                    }
+                ),
                 metrics=redact(item.get("metrics") or {}),
                 failure_reason=_copilot_failure_reason(item),
                 judge_type=_judge_type(item),

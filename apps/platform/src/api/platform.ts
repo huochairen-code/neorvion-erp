@@ -55,7 +55,14 @@ export function getEvalTargets() {
   return unwrapApi(apiClient.get<ApiResponse<EvalTarget[]>>('/api/v1/eval/targets', { params: params() }));
 }
 
-export function createEvalJob(payload: { target_id: number; execution_kind?: string; idempotency_key?: string }) {
+export function createEvalJob(payload: {
+  target_id: number;
+  execution_kind?: string;
+  coverage_scope?: string;
+  enable_judge?: boolean;
+  replay_of_job_id?: number;
+  idempotency_key?: string;
+}) {
   return unwrapApi(apiClient.post<ApiResponse<EvalJob>>('/api/v1/eval/jobs', payload, { params: params() }));
 }
 
@@ -292,6 +299,18 @@ export function cancelEvalJob(id: number) {
   return unwrapApi(apiClient.post<ApiResponse<EvalJob>>(`/api/v1/eval/jobs/${id}/cancel`, null, { params: params() }));
 }
 
+export function rescoreEvalJob(id: number) {
+  return unwrapApi(apiClient.post<ApiResponse<EvalJob>>(`/api/v1/eval/jobs/${id}/rescore`, null, { params: params() }));
+}
+
+export function getEvalCase(jobId: number, caseId: number) {
+  return unwrapApi(
+    apiClient.get<ApiResponse<Record<string, unknown>>>(`/api/v1/eval/jobs/${jobId}/cases/${caseId}`, {
+      params: params(),
+    }),
+  );
+}
+
 export function getEvalPlans() {
   return unwrapApi(apiClient.get<ApiResponse<EvalPlan[]>>('/api/v1/eval/plans', { params: params() }));
 }
@@ -502,12 +521,19 @@ export interface EvalJob {
   summary_metrics: Record<string, unknown>;
   error_message: string | null;
   created_at: string;
+  started_at?: string | null;
+  finished_at?: string | null;
   source_run_id: number | null;
   gate_status?: string;
   plan_id?: number | null;
   trigger_kind?: string;
   estimated_usage?: Record<string, unknown>;
   actual_usage?: Record<string, unknown>;
+  coverage_scope?: string;
+  result_class?: string;
+  engine_report?: Record<string, unknown>;
+  traffic_mark?: string;
+  replay_of_job_id?: number | null;
 }
 
 export interface EvalPlan {
@@ -536,12 +562,22 @@ export interface EvalCase {
   failure_reason: string | null;
   judge_type: string;
   attribution_code?: string;
+  failure_class?: string;
+  hard_failed?: boolean;
+  dimension_scores?: Record<string, unknown>;
+  trace_id?: string | null;
 }
 
 export interface EvalJobDetail {
   job: EvalJob;
   cases: EvalCase[];
   failed_cases: EvalCase[];
+  evaluators?: Array<Record<string, unknown>>;
+  engine_report?: Record<string, unknown>;
+  result_class?: string;
+  coverage_scope?: string;
+  related_traces?: Array<Record<string, unknown>>;
+  trace_note?: string;
 }
 
 export interface SecurityEvent {

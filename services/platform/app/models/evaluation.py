@@ -125,6 +125,16 @@ class EvalJob(Base):
     actual_usage: Mapped[dict[str, Any]] = mapped_column(
         JSONB, nullable=False, server_default=text("'{}'::jsonb")
     )
+    coverage_scope: Mapped[str] = mapped_column(String(32), nullable=False, server_default="SOURCE")
+    result_class: Mapped[str] = mapped_column(String(32), nullable=False, server_default="PENDING")
+    engine_report: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, server_default=text("'{}'::jsonb")
+    )
+    evaluator_versions: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, server_default=text("'{}'::jsonb")
+    )
+    traffic_mark: Mapped[str] = mapped_column(String(32), nullable=False, server_default="")
+    replay_of_job_id: Mapped[int | None] = mapped_column(BigInteger)
 
 
 class EvalCaseResult(Base):
@@ -150,6 +160,49 @@ class EvalCaseResult(Base):
     attribution_code: Mapped[str] = mapped_column(String(64), nullable=False, server_default="UNKNOWN")
     attribution_source: Mapped[str] = mapped_column(String(16), nullable=False, server_default="AUTO")
     trace_id: Mapped[str | None] = mapped_column(String(128))
+    failure_class: Mapped[str] = mapped_column(String(32), nullable=False, server_default="NONE")
+    hard_failed: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    dimension_scores: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, server_default=text("'{}'::jsonb")
+    )
+
+
+class EvalEvaluatorResult(Base):
+    """单样本、单评估器结果。SKIPPED/ERROR 不得直接记为被测服务答错。"""
+
+    __tablename__ = "platform_eval_evaluator_results"
+    __table_args__ = (
+        UniqueConstraint("job_id", "case_result_id", "evaluator_key", name="uq_platform_eval_evaluator"),
+        Index("ix_platform_eval_evaluator_job", "job_id", "status"),
+        CheckConstraint(
+            "status IN ('PASS','FAIL','SKIPPED','ERROR')",
+            name="ck_platform_eval_evaluator_status",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    job_id: Mapped[int] = mapped_column(
+        BigInteger,
+        ForeignKey("platform_eval_jobs.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    case_result_id: Mapped[int] = mapped_column(
+        BigInteger,
+        ForeignKey("platform_eval_case_results.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    evaluator_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    evaluator_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    rule_version: Mapped[str] = mapped_column(String(64), nullable=False, server_default="")
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    score: Mapped[float | None] = mapped_column(Numeric(8, 5))
+    threshold: Mapped[float | None] = mapped_column(Numeric(8, 5))
+    reason: Mapped[str | None] = mapped_column(Text)
+    evidence_refs: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, server_default=text("'{}'::jsonb")
+    )
+    extra: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"))
 
 
 class EvalComparison(Base):

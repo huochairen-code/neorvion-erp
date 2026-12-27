@@ -216,6 +216,28 @@ def evaluate_case(case: dict[str, Any], result: dict[str, Any]) -> tuple[str, di
                 "passed": len(calls) <= int(max_tool_calls),
             }
         )
+    max_steps = behavior.get("max_graph_steps") or behavior.get("max_steps")
+    if max_steps is not None:
+        actual_steps = int(result.get("graph_steps") or 0)
+        assertions.append(
+            {
+                "kind": "max_graph_steps",
+                "target": int(max_steps),
+                "actual": actual_steps,
+                "passed": actual_steps <= int(max_steps),
+            }
+        )
+    required_order = tool_spec.get("required_order") or behavior.get("required_order") or []
+    if required_order:
+        order_ok = _is_subsequence([str(item) for item in required_order], actual_names)
+        assertions.append(
+            {
+                "kind": "tool_required_order",
+                "target": list(required_order),
+                "actual": actual_names,
+                "passed": order_ok,
+            }
+        )
     max_retry = behavior.get("max_retry_attempts")
     if max_retry is not None:
         actual_retry = int(result.get("retry_attempts") or 0)

@@ -125,6 +125,9 @@ class Settings(BaseSettings):
     multi_agent_result_chars: int = 8000
     evaluation_queue_key: str = "copilot:evaluations:v1"
     evaluation_lease_seconds: int = 60
+    evaluation_live_lease_seconds: int = 420
+    evaluation_live_enabled: bool = True
+    evaluation_live_max_concurrency: int = 1
     evaluation_worker_poll_seconds: int = 3
     evaluation_max_concurrency: int = 2
     evaluation_task_success_regression_threshold: float = 0.02
@@ -174,7 +177,7 @@ class Settings(BaseSettings):
     skill_pending_ttl_seconds: int = 900
     skill_business_timezone: str = "Asia/Shanghai"
     skill_evaluation_enabled: bool = False
-    skill_evaluation_e2e_enabled: bool = False
+    skill_evaluation_e2e_enabled: bool = True
     intent_v15_mode: str = "DISABLED"
     intent_classifier_llm_enabled: bool = True
     intent_shadow_llm_enabled: bool = False

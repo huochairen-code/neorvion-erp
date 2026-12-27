@@ -12,12 +12,18 @@ from app.core.config import settings
 from app.core.otel import close_otel, init_otel
 from app.db.session import engine, open_tenant_session
 from app.models.evaluation import AgentEvaluationRun
-from app.services.evaluations import (
-    IntentLiveEvaluationRunner,
-    ReplayEvaluationRunner,
-    SelectorLiveEvaluationRunner,
-)
+from app.evaluation.identity import LIVE_KINDS
+from app.evaluation.live import select_runner
 from app.tasks.evaluation_queue import pop_evaluation
+
+_live_sema: asyncio.Semaphore | None = None
+
+
+def _live_semaphore() -> asyncio.Semaphore:
+    global _live_sema
+    if _live_sema is None:
+        _live_sema = asyncio.Semaphore(max(1, settings.evaluation_live_max_concurrency))
+    return _live_sema
 
 logger = logging.getLogger(__name__)
 
@@ -51,13 +57,10 @@ async def execute_evaluation(tenant_id: int, user_id: int, run_id: int, owner: s
         )
         if row is None:
             return False
-        runner_type = (
-            IntentLiveEvaluationRunner
-            if row.execution_kind == "INTENT_LIVE"
-            else SelectorLiveEvaluationRunner
-            if row.execution_kind == "SELECTOR_LIVE"
-            else ReplayEvaluationRunner
-        )
+        runner_type = select_runner(row.execution_kind)
+        if row.execution_kind in LIVE_KINDS:
+            async with _live_semaphore():
+                return await runner_type(session, tenant_id, user_id, owner).execute(run_id)
         return await runner_type(session, tenant_id, user_id, owner).execute(run_id)
     finally:
         await session.close()
@@ -109,4 +112,11 @@ async def main() -> None:
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    from app.core.event_loop import selector_loop_factory
+
+    loop = selector_loop_factory()
+    asyncio.set_event_loop(loop)
+    try:
+        loop.run_until_complete(main())
+    finally:
+        loop.close()

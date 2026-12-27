@@ -129,6 +129,7 @@ class EvaluationHubService:
         replay_of_job_id: int | None = None,
         token_budget: int | None = None,
         cost_budget: float | None = None,
+        experiment_overrides: dict[str, Any] | None = None,
     ) -> EvalJob:
         """创建评测任务。
 
@@ -178,6 +179,7 @@ class EvaluationHubService:
                     "case_keys": case_keys or [],
                     "requested_version": source_dataset_version_id or target.current_version,
                     "replay_of_job_id": replay_of_job_id,
+                    "experiment_overrides": experiment_overrides or {},
                 },
                 "runtime": {},
                 "archived": {},
@@ -189,6 +191,7 @@ class EvaluationHubService:
                 "enable_judge": enable_judge,
                 "case_keys": case_keys or [],
                 "requested_version": source_dataset_version_id or target.current_version,
+                "experiment_overrides": experiment_overrides or {},
             },
         )
         self.session.add(job)
@@ -252,6 +255,7 @@ class EvaluationHubService:
                     "TARGET_UNAVAILABLE" if exc.status_code >= 500 else "ENV_CONFIG_ERROR"
                 )
                 await self.session.commit()
+            await self._sync_experiment(job_id)
             return await self.session.get(EvalJob, job_id) or job
         finally:
             await release_lock(lock_key("eval", job_id), token)
@@ -270,7 +274,14 @@ class EvaluationHubService:
             await self._apply_gate(job)
         await self.session.commit()
         await self.session.refresh(job)
+        await self._sync_experiment(job.id)
         return job
+
+    async def _sync_experiment(self, job_id: int) -> None:
+        from app.services.experiments import ExperimentService
+
+        await ExperimentService(self.session).sync_job(job_id)
+        await self.session.commit()
 
     async def cancel_job(
         self, principal: PlatformPrincipal, job_id: int, tenant_ids: list[int]
@@ -309,6 +320,7 @@ class EvaluationHubService:
         )
         await self.session.commit()
         await self.session.refresh(job)
+        await self._sync_experiment(job.id)
         return job
 
     async def _run_mock(self, job: EvalJob) -> None:
@@ -550,9 +562,42 @@ class EvaluationHubService:
         if not job.source_experiment_id:
             raise AppError("Knowledge 评测需要已有实验", code=40062, status_code=400)
         requested = (job.config_snapshot or {}).get("requested") or {}
+        overrides = requested.get("experiment_overrides") or {}
+        rag = overrides.get("rag") if isinstance(overrides.get("rag"), dict) else {}
+        prompt = overrides.get("prompt") if isinstance(overrides.get("prompt"), dict) else {}
+        model = overrides.get("model") if isinstance(overrides.get("model"), dict) else {}
         body: dict[str, Any] = {"coverage_scope": job.coverage_scope}
-        if job.execution_kind in {"LIVE", "END_TO_END"} or job.coverage_scope == "E2E" or requested.get("enable_judge"):
+        if (
+            requested.get("enable_judge")
+            or job.coverage_scope == "E2E"
+            or prompt.get("prompt_content")
+            or model.get("model")
+        ):
             body["evaluate_generation"] = True
+        for key in (
+            "strategy",
+            "top_k",
+            "candidate_k",
+            "vector_k",
+            "keyword_k",
+            "rrf_k",
+            "similarity_threshold",
+            "rerank",
+            "context_budget_chars",
+            "case_ids",
+        ):
+            if rag.get(key) is not None:
+                body[key] = rag.get(key)
+        if prompt.get("prompt_content"):
+            body["generation_prompt"] = prompt.get("prompt_content")
+            body["prompt_version"] = prompt.get("version") or prompt.get("prompt_version")
+            body["prompt_hash"] = prompt.get("prompt_hash")
+        if model.get("model"):
+            body["chat_model"] = model.get("model")
+        if overrides:
+            body["experiment_override_keys"] = sorted(
+                key for key in body if key not in {"coverage_scope", "evaluate_generation"}
+            )
         row = await knowledge_client.post(
             f"/api/v1/internal/platform/evaluation/experiments/{job.source_experiment_id}/run",
             tenant_id=job.tenant_id,
@@ -601,6 +646,9 @@ class EvaluationHubService:
         version_id = int(picked["id"])
         job.source_dataset_version = version_id
         requested = (job.config_snapshot or {}).get("requested") or {}
+        overrides = requested.get("experiment_overrides") or {}
+        model = overrides.get("model") if isinstance(overrides.get("model"), dict) else {}
+        prompt = overrides.get("prompt") if isinstance(overrides.get("prompt"), dict) else {}
         config: dict[str, Any] = {}
         if requested.get("enable_judge"):
             config["enable_judge"] = True
@@ -609,6 +657,23 @@ class EvaluationHubService:
         if job.coverage_scope:
             config["coverage_scope"] = job.coverage_scope
         config["platform_job_id"] = job.id
+        if overrides.get("experiment_id"):
+            config["experiment_id"] = overrides.get("experiment_id")
+        if overrides.get("variant_id"):
+            config["experiment_variant_id"] = overrides.get("variant_id")
+        if model.get("model"):
+            config["model_name"] = model.get("model")
+        if model.get("provider"):
+            config["model_provider"] = model.get("provider")
+        if model.get("temperature") is not None:
+            config["temperature"] = model.get("temperature")
+        if model.get("max_tokens") is not None:
+            config["max_tokens"] = model.get("max_tokens")
+        if prompt.get("prompt_content"):
+            config["prompt_content"] = prompt.get("prompt_content")
+            config["prompt_version"] = prompt.get("version") or prompt.get("prompt_version")
+            config["prompt_purpose"] = prompt.get("prompt_purpose")
+            config["prompt_hash"] = prompt.get("prompt_hash")
         kind = job.execution_kind or "REPLAY"
         if kind == "LIVE":
             config.setdefault("coverage_scope", job.coverage_scope or "SOURCE")
@@ -742,6 +807,19 @@ class EvaluationHubService:
         snapshot["archived"] = archived
         snapshot["config_snapshot"] = archived["config_snapshot"]
         snapshot["fingerprint"] = detail.get("fingerprint")
+        actual_models = []
+        for item in detail.get("cases") or []:
+            result = item.get("result") or {}
+            if result.get("actual_model"):
+                actual_models.append(
+                    {
+                        "model": result.get("actual_model"),
+                        "provider": result.get("actual_model_provider"),
+                        "case_key": item.get("case_key"),
+                    }
+                )
+        snapshot["actual_model"] = actual_models[0] if actual_models else None
+        snapshot["actual_models"] = actual_models
         usage = {}
         if isinstance(metrics, dict):
             usage = {

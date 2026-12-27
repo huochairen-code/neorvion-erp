@@ -18,6 +18,9 @@ import {
   GovernanceSamplesPage,
 } from '@/pages/data/GovernancePage';
 import { RuntimePage, TraceDetailPage } from '@/pages/data/RuntimePage';
+import { ExperimentCreatePage } from '@/pages/eval/ExperimentCreatePage';
+import { ExperimentDetailPage } from '@/pages/eval/ExperimentDetailPage';
+import { ExperimentsPage } from '@/pages/eval/ExperimentsPage';
 import { EvalJobDetailPage, EvalOverviewPage, EvalTargetsPage } from '@/pages/eval/EvalHubPage';
 import { EvalComparePage } from '@/pages/eval/EvalComparePage';
 import { EvalGatesPage } from '@/pages/eval/EvalGatesPage';
@@ -111,6 +114,9 @@ export function App() {
               <Route path="/data/traces/:source/:tenantId/:traceId" element={<TraceDetailPage />} />
               <Route path="/eval" element={<EvalOverviewPage />} />
               <Route path="/eval/targets" element={<EvalTargetsPage />} />
+              <Route path="/eval/experiments" element={<ExperimentsPage />} />
+              <Route path="/eval/experiments/new" element={<ExperimentCreatePage />} />
+              <Route path="/eval/experiments/:id" element={<ExperimentDetailPage />} />
               <Route path="/eval/plans" element={<EvalPlansPage />} />
               <Route path="/eval/jobs/:id" element={<EvalJobDetailPage />} />
               <Route path="/eval/compare" element={<EvalComparePage />} />

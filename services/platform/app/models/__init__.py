@@ -9,6 +9,7 @@ from app.models.evaluation import (
     EvalRegressionCase,
     EvalTarget,
 )
+from app.models.experiment import Experiment, ExperimentRun, ExperimentVariant, PromptVersion
 from app.models.governance import (
     GovernanceReport,
     QualityGatePolicy,
@@ -47,6 +48,10 @@ __all__ = [
     "EvalPlan",
     "EvalRegressionCase",
     "EvalTarget",
+    "Experiment",
+    "ExperimentRun",
+    "ExperimentVariant",
+    "PromptVersion",
     "GovernanceReport",
     "QualityGatePolicy",
     "QualityGateResult",

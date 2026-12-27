@@ -8,6 +8,10 @@ from app.ai.types import ChatDelta, ModelMessage, ModelToolDefinition
 class MockChatAdapter:
     """本地与测试使用的确定性模型，不访问外部网络。"""
 
+    def __init__(self, *, model: str = "mock", provider: str = "mock") -> None:
+        self.model = model
+        self.provider = provider
+
     async def stream(
         self,
         messages: list[ModelMessage],

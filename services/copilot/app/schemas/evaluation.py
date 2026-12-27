@@ -157,6 +157,16 @@ class EvaluationRunCreate(BaseModel):
             "coverage_scope",
             "evaluation_permission_codes",
             "platform_job_id",
+            "model_name",
+            "model_provider",
+            "temperature",
+            "max_tokens",
+            "prompt_content",
+            "prompt_version",
+            "prompt_purpose",
+            "prompt_hash",
+            "experiment_id",
+            "experiment_variant_id",
         }
         if set(value) - allowed:
             raise ValueError("评测配置包含未知字段")
@@ -180,6 +190,12 @@ class EvaluationRunCreate(BaseModel):
             raise ValueError("enable_judge 必须是布尔值")
         if value.get("allow_write_tools"):
             raise ValueError("LIVE/E2E 评测禁止开启写工具")
+        if value.get("temperature") is not None and not 0 <= float(value["temperature"]) <= 2:
+            raise ValueError("temperature 必须在 0 到 2 之间")
+        if value.get("max_tokens") is not None and not 1 <= int(value["max_tokens"]) <= 8192:
+            raise ValueError("max_tokens 必须在 1 到 8192 之间")
+        if value.get("prompt_purpose") not in {None, "AGENT_ANSWER", "RAG_GENERATION", "INTENT", "JUDGE"}:
+            raise ValueError("prompt_purpose 无效")
         keys = value.get("case_keys")
         if keys is not None and (
             not isinstance(keys, list) or any(not isinstance(item, str) or not item.strip() for item in keys)

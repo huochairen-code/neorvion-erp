@@ -151,8 +151,8 @@ class CopilotWorkflow:
                     "model_call_id": model_call_id,
                     "agent_run_id": runtime.context.agent_run_id,
                     "agent_task_id": runtime.context.agent_task_id,
-                    "model_provider": settings.model_provider,
-                    "model_name": settings.chat_model,
+                    "model_provider": getattr(self.adapter, "provider", None) or settings.model_provider,
+                    "model_name": getattr(self.adapter, "model", None) or settings.chat_model,
                 },
             }
         )

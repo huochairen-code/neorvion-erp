@@ -59,12 +59,13 @@ class MultiAgentWorkflow:
         *,
         registry: AgentRegistry | None = None,
         router: AgentRouter | None = None,
+        system_prompt: str | None = None,
     ) -> None:
         self.adapter = adapter
         self.executor = executor
         self.registry = registry or build_agent_registry()
         self.router = router or AgentRouter()
-        self.single = CopilotWorkflow(adapter, executor)
+        self.single = CopilotWorkflow(adapter, executor, system_prompt=system_prompt)
         builder = StateGraph(MultiAgentState, context_schema=AgentRuntime)
         builder.add_node("route", self._route)
         builder.add_node("single", self._single)
@@ -529,8 +530,8 @@ class MultiAgentWorkflow:
                     "model_call_id": model_call_id,
                     "agent_run_id": self._run_id(runtime),
                     "agent_task_id": "supervisor-synthesis",
-                    "model_provider": settings.model_provider,
-                    "model_name": settings.chat_model,
+                    "model_provider": getattr(self.adapter, "provider", None) or settings.model_provider,
+                    "model_name": getattr(self.adapter, "model", None) or settings.chat_model,
                 },
             }
         )

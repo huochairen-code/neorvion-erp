@@ -26,15 +26,23 @@ def get_embedding_client() -> EmbeddingClient:
     )
 
 
-@lru_cache
-def get_chat_client() -> ChatClient:
+def build_chat_client(*, model: str | None = None) -> ChatClient:
+    """按本次调用创建客户端，不改全局 settings，也不复用缓存实例。"""
+    resolved = (model or settings.chat_model).strip()
     if settings.resolved_provider("chat") == "mock":
-        return MockChatClient()
+        client = MockChatClient()
+        client.model = resolved or "mock"
+        return client
     return OpenAICompatChatClient(
         base_url=settings.resolved_chat_base_url(),
         api_key=settings.resolved_chat_api_key(),
-        model=settings.chat_model,
+        model=resolved,
     )
+
+
+@lru_cache
+def get_chat_client() -> ChatClient:
+    return build_chat_client()
 
 
 @lru_cache

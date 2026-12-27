@@ -33,6 +33,7 @@ function menuItems(isAdmin: boolean): MenuProps['items'] {
       children: [
         { key: '/eval', label: '评测概览' },
         { key: '/eval/targets', label: '对象与任务' },
+        { key: '/eval/experiments', label: '实验管理' },
         { key: '/eval/plans', label: '持续评测计划' },
         { key: '/eval/compare', label: '版本对比' },
         { key: '/eval/regression', label: '回归案例' },

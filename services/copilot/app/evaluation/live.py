@@ -67,9 +67,7 @@ class LiveEvaluationRunner(ReplayEvaluationRunner):
         token, audiences, identity_mode = await issue_eval_access_token(run.tenant_id)
         request_id = f"eval-{run.id}-{case.get('external_key') or uuid4().hex[:8]}"
         client_request_id = f"eval-{run.id}-{uuid4().hex[:12]}"
-        from app.api.deps import get_workflow
-
-        workflow = get_workflow()
+        workflow = self._workflow_for(run)
         conversation = await ConversationService(self.session, context).create(
             f"[EVAL {run.execution_kind} #{run.id}] {str(case.get('external_key') or '')[:80]}"
         )
@@ -333,7 +331,27 @@ class LiveEvaluationRunner(ReplayEvaluationRunner):
             request_id=request_id,
         )
         packed["trace_missing"] = agent_run is None
+        packed["expected_model"] = (run.config_snapshot or {}).get("model_name") or run.model_name
+        packed["expected_prompt_hash"] = (run.config_snapshot or {}).get("prompt_hash")
+        packed["expected_prompt_version"] = (run.config_snapshot or {}).get("prompt_version")
         return packed
+
+    def _workflow_for(self, run: AgentEvaluationRun):
+        from app.api.deps import build_experiment_workflow, get_workflow
+
+        config = run.config_snapshot or {}
+        if any(
+            config.get(key) not in (None, "")
+            for key in ("model_name", "model_provider", "temperature", "max_tokens", "prompt_content")
+        ):
+            return build_experiment_workflow(
+                provider=config.get("model_provider") or run.model_provider,
+                model=config.get("model_name") or run.model_name,
+                temperature=config.get("temperature"),
+                max_tokens=config.get("max_tokens"),
+                system_prompt=config.get("prompt_content"),
+            )
+        return get_workflow()
 
 
 def _evidence_texts(packed: dict[str, Any]) -> list[str]:

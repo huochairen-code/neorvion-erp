@@ -28,6 +28,8 @@ class OpenAICompatChatAdapter:
         timeout_seconds: float,
         max_output_tokens: int,
         transport: httpx.AsyncBaseTransport | None = None,
+        temperature: float | None = None,
+        provider: str = "openai_compat",
     ) -> None:
         self.base_url = base_url.rstrip("/")
         self.api_key = api_key
@@ -35,6 +37,8 @@ class OpenAICompatChatAdapter:
         self.timeout_seconds = timeout_seconds
         self.max_output_tokens = max_output_tokens
         self.transport = transport
+        self.temperature = temperature
+        self.provider = provider
 
     async def stream(
         self,
@@ -54,6 +58,8 @@ class OpenAICompatChatAdapter:
             "stream_options": {"include_usage": True},
             "max_tokens": self.max_output_tokens,
         }
+        if self.temperature is not None:
+            payload["temperature"] = self.temperature
         if tools:
             payload["tools"] = tools
             payload["tool_choice"] = tool_choice or "auto"

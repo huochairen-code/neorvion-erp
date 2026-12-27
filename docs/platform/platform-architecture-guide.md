@@ -1,4 +1,4 @@
-# Neorvion Platform 架构指南（V1～V6）
+# Neorvion Platform 架构指南（V1～V7）
 
 本文说明当前仓库里真实跑起来的 Platform，不是未来规划。
 
@@ -40,6 +40,7 @@ flowchart TD
 | V4 | OpenTelemetry 采集、W3C 跨服务传播、Jaeger 查询、性能百分位 | 默认全量监控集群、把 Span 全量写入业务库 |
 | V5 | 用户反馈、样本清洗标注、审核后写入评测集 | 自动微调模型、复杂会签、语义近重去重 |
 | V6 | LIVE/E2E 真实评测、多维评估器、LLM 裁判、失败分类 | 自动发布门禁、生产写路径 E2E、把裁判当客观真理 |
+| V7 | 模型 / Prompt / RAG 实验编排、配置冻结与方案对比 | 自动发布更好的方案、Chunk/Embedding 请求级切换、完全确定性复现 |
 
 ## 4. 职责边界
 
@@ -108,4 +109,5 @@ flowchart TD
 
 V4 学习文档：[v4-learning-guide.md](v4-learning-guide.md)、[v4-development-summary.md](v4-development-summary.md)。  
 V5 学习文档：[v5-learning-guide.md](v5-learning-guide.md)、[v5-development-summary.md](v5-development-summary.md)。  
-V6 学习文档：[v6-learning-guide.md](v6-learning-guide.md)、[v6-development-summary.md](v6-development-summary.md)。
+V6 学习文档：[v6-learning-guide.md](v6-learning-guide.md)、[v6-development-summary.md](v6-development-summary.md)。  
+V7 学习文档：[v7-learning-guide.md](v7-learning-guide.md)、[v7-development-summary.md](v7-development-summary.md)。

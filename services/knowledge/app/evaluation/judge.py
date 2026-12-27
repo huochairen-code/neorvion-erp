@@ -9,6 +9,7 @@ import json
 import re
 
 from app.ai.factory import get_chat_client
+from app.ai.types import ChatClient
 from app.core.config import settings
 from app.core.exceptions import AppError
 
@@ -83,8 +84,8 @@ def build_judge_messages(
     ]
 
 
-async def collect_chat(messages: list[dict[str, str]]) -> tuple[str, dict | None]:
-    client = get_chat_client()
+async def collect_chat(messages: list[dict[str, str]], *, client: ChatClient | None = None) -> tuple[str, dict | None]:
+    client = client or get_chat_client()
     chunks: list[str] = []
     usage = None
     async for delta in client.stream(messages):

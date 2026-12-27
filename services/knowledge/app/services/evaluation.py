@@ -113,8 +113,22 @@ def freeze_run_config(experiment_config: dict | None, *, knowledge_base_ids: lis
     """冻结本次运行实际使用的模型身份。检索 Top-K 等开关沿用实验配置，缺 key 不补默认值。"""
     config = dict(experiment_config or {})
     runtime = default_experiment_config()
+    override_keys = {
+        str(item)
+        for item in (config.get("experiment_override_keys") or config.get("_experiment_override_keys") or [])
+        if item
+    }
+    if config.get("generation_prompt"):
+        override_keys.add("prompt_version")
+    if config.get("chat_model") and "chat_model" in override_keys:
+        override_keys.add("chat_model")
+    planned = {key: config.get(key) for key in _RUNTIME_IDENTITY_KEYS}
     for key in _RUNTIME_IDENTITY_KEYS:
+        if key in override_keys and config.get(key) not in (None, ""):
+            continue
         config[key] = runtime.get(key)
+    config["runtime_identity"] = {key: runtime.get(key) for key in _RUNTIME_IDENTITY_KEYS}
+    config["planned_identity"] = planned
     if not config.get("knowledge_base_ids"):
         config["knowledge_base_ids"] = list(knowledge_base_ids)
     return config

@@ -5,6 +5,7 @@ ADMIN_PERMISSIONS = (
     "data:read",
     "data:sync",
     "eval:run",
+    "eval:experiment",
     "eval:sensitive:read",
     "trace:io:read",
     "risk:manage",

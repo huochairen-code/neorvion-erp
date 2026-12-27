@@ -254,6 +254,21 @@ async def export_experiments(
 class ExperimentRunOverride(BaseModel):
     evaluate_generation: bool | None = None
     coverage_scope: str | None = None
+    strategy: str | None = None
+    top_k: int | None = None
+    candidate_k: int | None = None
+    vector_k: int | None = None
+    keyword_k: int | None = None
+    rrf_k: int | None = None
+    similarity_threshold: float | None = None
+    rerank: bool | None = None
+    context_budget_chars: int | None = None
+    generation_prompt: str | None = None
+    prompt_version: str | None = None
+    prompt_hash: str | None = None
+    chat_model: str | None = None
+    case_ids: list[int] | None = None
+    experiment_override_keys: list[str] | None = None
 
 
 @router.post("/evaluation/experiments/{experiment_id}/run")
@@ -268,10 +283,10 @@ async def start_experiment_run(
     context = _export_context(tenant_id, actor_user_id)
     overrides = {}
     if payload is not None:
-        if payload.evaluate_generation is not None:
-            overrides["evaluate_generation"] = payload.evaluate_generation
-        if payload.coverage_scope:
-            overrides["coverage_scope"] = payload.coverage_scope
+        data = payload.model_dump(exclude_unset=True)
+        for key, value in data.items():
+            if value is not None:
+                overrides[key] = value
     row = await EvaluationRunService(session, context).start(
         experiment_id, config_overrides=overrides or None
     )

@@ -393,3 +393,38 @@ def test_token_budget_one_million_fits_postgres_integer() -> None:
     assert 1_000_000 <= POSTGRES_INT32_MAX
     with pytest.raises(ValidationError):
         ExperimentConfigIn(token_budget=POSTGRES_INT32_MAX + 1)
+
+
+def test_rag_generation_prompt_override_does_not_leak_gold() -> None:
+    gold = "标准答案不该出现"
+    custom = "你是实验用知识库助手。只能根据摘录回答。"
+    trace = build_rag_messages(
+        "库存策略是什么？",
+        [_hit(64, "安全库存需要结合季节。")],
+        system_prompt=custom,
+        budget=4000,
+    )
+    assert trace.messages[0]["content"] == custom
+    assert gold not in "\n".join(item["content"] for item in trace.messages)
+    assert trace.extra.get("system_prompt_override") is True
+
+
+def test_freeze_keeps_explicit_chat_model_override() -> None:
+    from app.services.evaluation import freeze_run_config
+
+    config = freeze_run_config(
+        {
+            "strategy": "KEYWORD",
+            "top_k": 3,
+            "chat_model": "deepseek-flash",
+            "generation_prompt": "实验 Prompt",
+            "experiment_override_keys": ["chat_model", "prompt_version", "generation_prompt"],
+            "prompt_version": "exp-v1",
+        },
+        knowledge_base_ids=[1],
+    )
+    assert config["chat_model"] == "deepseek-flash"
+    assert config["prompt_version"] == "exp-v1"
+    assert config["generation_prompt"] == "实验 Prompt"
+    assert config["strategy"] == "KEYWORD"
+    assert config["top_k"] == 3

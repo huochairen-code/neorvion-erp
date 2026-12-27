@@ -303,6 +303,86 @@ export function rescoreEvalJob(id: number) {
   return unwrapApi(apiClient.post<ApiResponse<EvalJob>>(`/api/v1/eval/jobs/${id}/rescore`, null, { params: params() }));
 }
 
+export function getExperimentCatalog() {
+  return unwrapApi(apiClient.get<ApiResponse<Record<string, unknown>>>('/api/v1/eval/experiments/catalog'));
+}
+
+export function getExperiments(page = 1, status?: string) {
+  return unwrapApi(
+    apiClient.get<ApiResponse<Page<Experiment>>>(
+      '/api/v1/eval/experiments',
+      { params: params({ page, status }) },
+    ),
+  );
+}
+
+export function getExperiment(id: number) {
+  return unwrapApi(apiClient.get<ApiResponse<ExperimentDetail>>(`/api/v1/eval/experiments/${id}`, { params: params() }));
+}
+
+export function createExperiment(payload: Record<string, unknown>) {
+  return unwrapApi(apiClient.post<ApiResponse<ExperimentDetail>>('/api/v1/eval/experiments', payload, { params: params() }));
+}
+
+export function updateExperiment(id: number, payload: Record<string, unknown>) {
+  return unwrapApi(
+    apiClient.patch<ApiResponse<ExperimentDetail>>(`/api/v1/eval/experiments/${id}`, payload, { params: params() }),
+  );
+}
+
+export function startExperiment(id: number) {
+  return unwrapApi(
+    apiClient.post<ApiResponse<ExperimentDetail>>(`/api/v1/eval/experiments/${id}/start`, null, { params: params() }),
+  );
+}
+
+export function cancelExperiment(id: number) {
+  return unwrapApi(
+    apiClient.post<ApiResponse<ExperimentDetail>>(`/api/v1/eval/experiments/${id}/cancel`, null, { params: params() }),
+  );
+}
+
+export function cloneExperiment(id: number) {
+  return unwrapApi(
+    apiClient.post<ApiResponse<ExperimentDetail>>(`/api/v1/eval/experiments/${id}/clone`, null, { params: params() }),
+  );
+}
+
+export function compareExperiment(id: number) {
+  return unwrapApi(
+    apiClient.get<ApiResponse<Record<string, unknown>>>(`/api/v1/eval/experiments/${id}/compare`, { params: params() }),
+  );
+}
+
+export function getExperimentCase(id: number, caseKey: string) {
+  return unwrapApi(
+    apiClient.get<ApiResponse<Record<string, unknown>>>(
+      `/api/v1/eval/experiments/${id}/cases/${encodeURIComponent(caseKey)}`,
+      { params: params() },
+    ),
+  );
+}
+
+export function getPromptVersions(purpose?: string) {
+  return unwrapApi(
+    apiClient.get<ApiResponse<PromptVersion[]>>('/api/v1/eval/prompts/versions', { params: params({ purpose }) }),
+  );
+}
+
+export function createPromptVersion(payload: Record<string, unknown>) {
+  return unwrapApi(
+    apiClient.post<ApiResponse<PromptVersion>>('/api/v1/eval/prompts/versions', payload, { params: params() }),
+  );
+}
+
+export function diffPromptVersions(leftId: number, rightId: number) {
+  return unwrapApi(
+    apiClient.get<ApiResponse<Record<string, unknown>>>('/api/v1/eval/prompts/diff', {
+      params: params({ left_id: leftId, right_id: rightId }),
+    }),
+  );
+}
+
 export function getEvalCase(jobId: number, caseId: number) {
   return unwrapApi(
     apiClient.get<ApiResponse<Record<string, unknown>>>(`/api/v1/eval/jobs/${jobId}/cases/${caseId}`, {
@@ -497,6 +577,75 @@ export interface RuntimeEvent {
   trace_id: string | null;
   run_id: string | null;
   payload: Record<string, unknown>;
+}
+
+export interface Experiment {
+  id: number;
+  tenant_id: number;
+  target_id: number;
+  name: string;
+  purpose: string;
+  hypothesis: string;
+  source_service: string;
+  experiment_kind: string;
+  execution_kind: string;
+  coverage_scope?: string;
+  status: string;
+  combo_warning?: boolean;
+  combo_warning_text?: string | null;
+  source_dataset_id: number;
+  source_dataset_version?: number | null;
+  repeat_count: number;
+  max_samples?: number | null;
+  error_message?: string | null;
+  comparability_notes?: string[];
+  config_hash?: string | null;
+  frozen_at?: string | null;
+  started_at?: string | null;
+  finished_at?: string | null;
+  created_at: string;
+  progress?: { total: number; done: number; success: number; failed: number; percent: number };
+}
+
+export interface ExperimentVariant {
+  id: number;
+  role: string;
+  name: string;
+  model: Record<string, unknown>;
+  rag: Record<string, unknown>;
+  prompt_version_id?: number | null;
+  config_snapshot?: Record<string, unknown>;
+  config_hash?: string | null;
+}
+
+export interface ExperimentRunRow {
+  id: number;
+  variant_id: number;
+  eval_job_id: number | null;
+  repeat_index: number;
+  status: string;
+  expected_config: Record<string, unknown>;
+  actual_config: Record<string, unknown>;
+  config_match?: boolean | null;
+  mismatch_reason?: string | null;
+  error_message?: string | null;
+}
+
+export interface ExperimentDetail extends Experiment {
+  variants?: ExperimentVariant[];
+  runs?: ExperimentRunRow[];
+}
+
+export interface PromptVersion {
+  id: number;
+  tenant_id: number;
+  purpose: string;
+  name: string;
+  version: string;
+  content?: string;
+  variables?: string[];
+  content_hash: string;
+  created_at?: string;
 }
 
 export interface EvalTarget {

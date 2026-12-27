@@ -110,6 +110,16 @@ def pack_live_evidence(
         "question": question,
         "evidences": [],
         "cited_ids": [],
+        "actual_models": [
+            {
+                "model_name": getattr(item, "model_name", None),
+                "model_provider": getattr(item, "model_provider", None),
+                "status": getattr(item, "status", None),
+            }
+            for item in model_calls
+        ],
+        "actual_model": getattr(model_calls[0], "model_name", None) if model_calls else None,
+        "actual_model_provider": getattr(model_calls[0], "model_provider", None) if model_calls else None,
     }
 
 

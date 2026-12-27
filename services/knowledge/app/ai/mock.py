@@ -33,8 +33,9 @@ class MockEmbeddingClient:
 
 
 class MockChatClient:
-    def __init__(self, *, fail: bool = False) -> None:
+    def __init__(self, *, fail: bool = False, model: str = "mock") -> None:
         self.fail = fail
+        self.model = model
 
     async def stream(self, messages: list[dict[str, str]]) -> AsyncIterator[ChatDelta]:
         if self.fail:

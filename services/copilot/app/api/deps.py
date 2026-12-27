@@ -196,6 +196,27 @@ def get_workflow() -> MultiAgentWorkflow:
     return MultiAgentWorkflow(adapter, executor)
 
 
+def build_experiment_workflow(
+    *,
+    provider: str | None = None,
+    model: str | None = None,
+    temperature: float | None = None,
+    max_tokens: int | None = None,
+    system_prompt: str | None = None,
+) -> MultiAgentWorkflow:
+    """实验级工作流：独立适配器与 Prompt，不替换全局 get_workflow() 缓存。"""
+    from app.ai.factory import build_chat_adapter
+
+    adapter = build_chat_adapter(
+        provider=provider,
+        model=model,
+        max_output_tokens=max_tokens,
+        temperature=temperature,
+    )
+    executor = ToolExecutor(build_tool_registry(), get_erp_client(), get_knowledge_client())
+    return MultiAgentWorkflow(adapter, executor, system_prompt=system_prompt)
+
+
 WorkflowDep = Annotated[MultiAgentWorkflow, Depends(get_workflow)]
 
 _USER_AUTH_HEADER = "X-User-Authorization"

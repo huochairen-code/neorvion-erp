@@ -202,6 +202,7 @@ def build_rag_messages(
     *,
     budget: int | None = None,
     memory_text: str | None = None,
+    system_prompt: str | None = None,
 ) -> PromptTrace:
     """构造生成 Prompt。history 只用于线上多轮；评测传入空列表。"""
     budget_chars = int(budget if budget is not None else settings.chat_max_context_chars)
@@ -210,7 +211,7 @@ def build_rag_messages(
     prompt_ids = packed.prompt_ids
     omitted_ids = packed.omitted_ids
     evidence = [format_evidence_block(index, hit) for index, hit in enumerate(packed.selected, start=1)]
-    messages = [{"role": "system", "content": SYSTEM_PROMPT}]
+    messages = [{"role": "system", "content": system_prompt or SYSTEM_PROMPT}]
     if memory_text:
         messages.append({"role": "system", "content": memory_text})
     if evidence:
@@ -230,6 +231,7 @@ def build_rag_messages(
         budget_chars=budget_chars,
         truncated=packed.context_budget_limited,
         extra={
+            "system_prompt_override": bool(system_prompt),
             "prompt_hit_count": len(packed.selected),
             "retrieved_hit_count": len(hits),
             "omitted_chunk_ids": omitted_ids,

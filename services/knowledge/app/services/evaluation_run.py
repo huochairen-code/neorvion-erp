@@ -495,7 +495,7 @@ class EvaluationRunService:
                 stage=EvalStage.RETRIEVE.value,
                 case_id=int(case["id"]),
             )
-            context_budget = int(settings.chat_max_context_chars)
+            context_budget = int(config.get("context_budget_chars") or settings.chat_max_context_chars)
             row.retrieved = pack_retrieved_hits(search.hits, case, context_budget=context_budget)
             stages = mark_stage(
                 stages,
@@ -569,10 +569,24 @@ class EvaluationRunService:
             else:
                 started_gen = datetime.now(UTC)
                 prompt_hits = _prompt_hit_objects(hits)
-                trace = chat._build_messages(str(case["question"]), prompt_hits, [])
+                from app.evaluation.prompt import build_rag_messages
+                from app.ai.factory import build_chat_client
+
+                trace = build_rag_messages(
+                    str(case["question"]),
+                    prompt_hits,
+                    [],
+                    budget=int(config.get("context_budget_chars") or settings.chat_max_context_chars),
+                    system_prompt=config.get("generation_prompt") or None,
+                )
                 assert_no_answer_leak(trace.messages, case.get("expected_answer"))
+                chat_client = (
+                    build_chat_client(model=str(config["chat_model"]))
+                    if config.get("chat_model")
+                    else None
+                )
                 answer, usage = await call_with_retry(
-                    lambda: collect_chat(trace.messages),
+                    lambda: collect_chat(trace.messages, client=chat_client),
                     what="generate",
                     stage=EvalStage.GENERATE.value,
                     case_id=int(case["id"]),
@@ -603,6 +617,11 @@ class EvaluationRunService:
                         "partially_truncated_chunk_count": side.get("partially_truncated_chunk_count"),
                         "citation": side.get("citation"),
                         "generation_side": side,
+                        "actual_chat_model": getattr(chat_client, "model", None)
+                        or config.get("chat_model")
+                        or settings.chat_model,
+                        "prompt_hash": config.get("prompt_hash"),
+                        "generation_prompt_overridden": bool(config.get("generation_prompt")),
                     },
                 )
             row.stages = stages

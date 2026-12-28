@@ -22,17 +22,23 @@ export function EvalComparePage() {
     },
     onError: (error: Error) => message.error(error.message),
   });
-  if (jobs.isLoading) return <Spin />;
   return (
-    <div className="space-y-4">
+    <section className="nv-page">
+      <header className="nv-page-header">
+        <div>
+          <h1>版本对比</h1>
+          <p>数据集、评测模式、覆盖范围或评估器版本变化时会标记为不可直接比较。</p>
+        </div>
+      </header>
       <Alert
         type="info"
         showIcon
-        message="数据集、评测模式、覆盖范围或评估器版本变化时会标记为不可直接比较。历史证据重评不能证明新代码已改善。实验通过仍需验证待发布候选版本。"
+        message="历史证据重评不能证明新代码已改善。实验通过仍需验证待发布候选版本。"
       />
-      <Card title="选择两次评测运行">
+      <Card title="选择两次评测运行" className="nv-page-section">
         <Form
           layout="inline"
+          className="nv-filter-bar"
           onFinish={(values) =>
             compare.mutate({
               baseline_job_id: values.baseline_job_id,
@@ -46,12 +52,22 @@ export function EvalComparePage() {
           <Form.Item name="candidate_job_id" label="Candidate" rules={[{ required: true }]}>
             <InputNumber min={1} />
           </Form.Item>
+          <Form.Item>
           <Button type="primary" htmlType="submit" loading={compare.isPending}>
             对比
           </Button>
+          </Form.Item>
         </Form>
+      </Card>
+      <Card title="可对比任务" className="nv-page-section">
+        {jobs.isLoading ? (
+          <div className="nv-page-loading">
+            <Spin />
+          </div>
+        ) : (
         <Table
-          className="mt-4"
+          size="middle"
+          scroll={{ x: 860 }}
           rowKey="id"
           dataSource={jobs.data?.items ?? []}
           columns={[
@@ -63,9 +79,12 @@ export function EvalComparePage() {
             { title: '门禁', dataIndex: 'gate_status' },
           ]}
         />
+        )}
       </Card>
-      <Card title="对比结果">
+      <Card title="对比结果" className="nv-page-section">
         <Table
+          size="middle"
+          scroll={{ x: 960 }}
           rowKey="id"
           expandable={{
             expandedRowRender: (row) => {
@@ -74,7 +93,7 @@ export function EvalComparePage() {
               const dims = (summary.dimensions as Record<string, Record<string, unknown>>) || {};
               const latency = (summary.latency_ms as Record<string, unknown>) || {};
               return (
-                <div className="space-y-2 text-sm">
+                <div className="nv-stack">
                   <p>
                     通过率 {rateText(pass.baseline)} → {rateText(pass.candidate)}
                     {typeof pass.delta === 'number' ? `（Δ ${Math.round(Number(pass.delta) * 100)} pt）` : ''}
@@ -129,6 +148,6 @@ export function EvalComparePage() {
           ]}
         />
       </Card>
-    </div>
+    </section>
   );
 }

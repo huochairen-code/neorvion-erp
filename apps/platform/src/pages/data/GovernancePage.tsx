@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { App, Button, Card, Empty, Form, Input, Select, Spin, Statistic, Table, Tag } from 'antd';
+import { Alert, App, Button, Card, Empty, Form, Input, Select, Spin, Statistic, Table, Tag } from 'antd';
 import { useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
@@ -42,29 +42,35 @@ export function GovernanceDashboardPage() {
     },
     onError: (error: Error) => message.error(error.message),
   });
-  if (query.isLoading) return <Spin />;
-  if (query.error) return <Card>加载失败：{(query.error as Error).message}</Card>;
   const data = query.data ?? {};
   const empty = Number(data.feedback_total || 0) === 0 && Number(data.sample_total || 0) === 0;
   return (
-    <div className="space-y-4">
-      <Card
-        title="AI 数据治理"
-        extra={
-          me.data?.platform_role === 'ADMIN' ? (
+    <section className="nv-page">
+      <header className="nv-page-header">
+        <div>
+          <h1>AI 数据治理</h1>
+          <p>统计窗口最近 {String(data.window_days ?? 30)} 天；授权租户 {Array.isArray(data.tenant_ids) ? data.tenant_ids.length : 0} 个。无数据不填充虚构值。</p>
+        </div>
+        {me.data?.platform_role === 'ADMIN' ? (
+          <div className="nv-actions">
             <Button loading={ingest.isPending} onClick={() => ingest.mutate()}>
               从失败运行采集
             </Button>
-          ) : null
-        }
-      >
-        <p className="mb-4 text-sm text-[color:var(--nv-text-secondary)]">
-          统计窗口最近 {String(data.window_days ?? 30)} 天；授权租户 {Array.isArray(data.tenant_ids) ? data.tenant_ids.length : 0} 个。无数据不填充虚构值。
-        </p>
-        {empty ? (
+          </div>
+        ) : null}
+      </header>
+      {query.error ? (
+        <Alert type="error" showIcon title={(query.error as Error).message} />
+      ) : (
+      <Card title="治理指标" className="nv-page-section">
+        {query.isLoading ? (
+          <div className="nv-page-loading">
+            <Spin />
+          </div>
+        ) : empty ? (
           <Empty description="还没有用户反馈或治理样本。可在 Copilot/Knowledge 点踩，或从 Trace 手动采集。" />
         ) : (
-          <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
+          <div className="nv-stat-grid">
             <Statistic title="用户反馈总数" value={Number(data.feedback_total || 0)} />
             <Statistic title="点赞率" value={rateText(data.thumbs_up_rate as number | null)} />
             <Statistic title="点踩率" value={rateText(data.thumbs_down_rate as number | null)} />
@@ -76,7 +82,8 @@ export function GovernanceDashboardPage() {
           </div>
         )}
       </Card>
-      <Card title="错误类型分布">
+      )}
+      <Card title="错误类型分布" className="nv-page-section">
         {Array.isArray(data.reason_distribution) && data.reason_distribution.length ? (
           <Table
             rowKey="reason"
@@ -91,15 +98,15 @@ export function GovernanceDashboardPage() {
           <Empty description="没有点踩原因数据" />
         )}
       </Card>
-      <Card title="快捷入口">
-        <Button className="mr-2" onClick={() => navigate('/data/governance/feedbacks')}>
-          用户反馈
-        </Button>
-        <Button type="primary" onClick={() => navigate('/data/governance/samples')}>
-          样本工作台
-        </Button>
+      <Card title="快捷入口" className="nv-page-section">
+        <div className="nv-actions">
+          <Button onClick={() => navigate('/data/governance/feedbacks')}>用户反馈</Button>
+          <Button type="primary" onClick={() => navigate('/data/governance/samples')}>
+            样本工作台
+          </Button>
+        </div>
       </Card>
-    </div>
+    </section>
   );
 }
 
@@ -110,14 +117,29 @@ export function GovernanceFeedbackPage() {
     queryKey: ['governance-feedbacks', tenantId],
     queryFn: () => getGovernanceFeedbacks(1),
   });
-  if (query.isLoading) return <Spin />;
   const rows = query.data?.items ?? [];
   return (
-    <Card title="用户反馈" extra={<a onClick={() => navigate('/data/governance')}>返回看板</a>}>
-      {rows.length === 0 ? (
+    <section className="nv-page">
+      <header className="nv-page-header">
+        <div>
+          <h1>用户反馈</h1>
+          <p>查看 Copilot / Knowledge 同步后的点赞与点踩记录。</p>
+        </div>
+        <div className="nv-actions">
+          <Button onClick={() => navigate('/data/governance')}>返回看板</Button>
+        </div>
+      </header>
+      <Card title="反馈列表" className="nv-page-section">
+      {query.isLoading ? (
+        <div className="nv-page-loading">
+          <Spin />
+        </div>
+      ) : rows.length === 0 ? (
         <Empty description="还没有同步到用户反馈。请先在 Copilot 或 Knowledge 提交评价，再同步数据源。" />
       ) : (
         <Table
+          size="middle"
+          scroll={{ x: 960 }}
           rowKey="id"
           dataSource={rows}
           columns={[
@@ -146,7 +168,8 @@ export function GovernanceFeedbackPage() {
           ]}
         />
       )}
-    </Card>
+      </Card>
+    </section>
   );
 }
 
@@ -169,14 +192,20 @@ export function GovernanceSamplesPage() {
     },
     onError: (error: Error) => message.error(error.message),
   });
-  if (query.isLoading) return <Spin />;
   const rows = query.data?.items ?? [];
   return (
-    <div className="space-y-4">
+    <section className="nv-page">
+      <header className="nv-page-header">
+        <div>
+          <h1>样本工作台</h1>
+          <p>采集、筛选与标注治理样本，发布前需人工确认。</p>
+        </div>
+      </header>
       {me.data?.platform_role === 'ADMIN' ? (
-        <Card title="手工导入样本">
+        <Card title="手工导入样本" className="nv-page-section">
           <Form
             layout="vertical"
+            className="nv-form-stack"
             onFinish={(values) =>
               create.mutate({
                 tenant_id: Number(values.tenant_id),
@@ -209,8 +238,8 @@ export function GovernanceSamplesPage() {
           </Form>
         </Card>
       ) : null}
-      <Card title="待治理样本">
-        <Form layout="inline" className="mb-4" onValuesChange={(_, values) => setFilters(values)}>
+      <Card title="筛选条件" size="small" className="nv-page-section">
+        <Form layout="inline" className="nv-filter-bar" onValuesChange={(_, values) => setFilters(values)}>
           <Form.Item name="status">
             <Select
               allowClear
@@ -232,10 +261,18 @@ export function GovernanceSamplesPage() {
             <Input placeholder="来源类型" allowClear />
           </Form.Item>
         </Form>
-        {rows.length === 0 ? (
+      </Card>
+      <Card title="待治理样本" className="nv-page-section">
+        {query.isLoading ? (
+          <div className="nv-page-loading">
+            <Spin />
+          </div>
+        ) : rows.length === 0 ? (
           <Empty description="样本池为空。可从反馈、失败运行或 Trace 采集。" />
         ) : (
           <Table
+            size="middle"
+            scroll={{ x: 1100 }}
             rowKey="id"
             dataSource={rows}
             columns={[
@@ -257,7 +294,7 @@ export function GovernanceSamplesPage() {
           />
         )}
       </Card>
-    </div>
+    </section>
   );
 }
 
@@ -285,14 +322,31 @@ export function GovernanceSampleDetailPage() {
       })
       .catch((error: Error) => message.error(error.message));
 
-  if (query.isLoading) return <Spin />;
-  if (query.error) return <Card>加载失败：{(query.error as Error).message}</Card>;
   const annotations = (query.data?.annotations as Array<Record<string, unknown>>) ?? [];
   const latestHuman = annotations.find((item) => item.origin === 'HUMAN' && item.confirmed);
   const latestSuggest = annotations.find((item) => item.origin === 'RULE_ASSIST');
   return (
-    <div className="space-y-4">
-      <Card title={`样本 #${sampleId}`} extra={<a onClick={() => navigate('/data/governance/samples')}>返回列表</a>}>
+    <section className="nv-page">
+      <header className="nv-page-header">
+        <div>
+          <h1>样本 #{sampleId}</h1>
+          <p>清洗、标注、审核与发布同一份治理样本。</p>
+        </div>
+        <div className="nv-actions">
+          <Button onClick={() => navigate('/data/governance/samples')}>返回列表</Button>
+        </div>
+      </header>
+      {query.error ? (
+        <Alert type="error" showIcon title={(query.error as Error).message} />
+      ) : query.isLoading ? (
+        <Card className="nv-page-section">
+          <div className="nv-page-loading">
+            <Spin />
+          </div>
+        </Card>
+      ) : (
+        <>
+      <Card title="样本详情" className="nv-page-section">
         <p>状态 {String(sample.status)}，来源 {String(sample.source_kind)}，版本 {version}</p>
         <p>问题：{String(sample.user_question || '-')}</p>
         <p>实际回答：{String(sample.actual_answer || '-')}</p>
@@ -318,19 +372,22 @@ export function GovernanceSampleDetailPage() {
         ) : null}
       </Card>
       {isAdmin ? (
-        <Card title="处理">
-          <Button className="mr-2" onClick={() => void run(() => cleanGovernanceSample(sampleId), '已排队清洗')}>
+        <Card title="处理" className="nv-page-section">
+          <div className="nv-actions">
+          <Button onClick={() => void run(() => cleanGovernanceSample(sampleId), '已排队清洗')}>
             执行清洗
           </Button>
-          <Button className="mr-2" onClick={() => void run(() => suggestGovernanceSample(sampleId), '已生成建议')}>
+          <Button onClick={() => void run(() => suggestGovernanceSample(sampleId), '已生成建议')}>
             规则预标注
           </Button>
+          </div>
         </Card>
       ) : null}
-      <Card title="结构化标注">
+      <Card title="结构化标注" className="nv-page-section">
         {latestSuggest ? <p className="text-xs">规则建议仅供参考，未人工确认不能进入评测集。</p> : null}
         <Form
           layout="vertical"
+          className="nv-form-stack"
           initialValues={(() => {
             const raw = {
               ...((latestSuggest?.payload as Record<string, unknown>) || {}),
@@ -410,11 +467,13 @@ export function GovernanceSampleDetailPage() {
           )}
         </Form>
       </Card>
-      <Card title="标注历史">
+      <Card title="标注历史" className="nv-page-section">
         {annotations.length === 0 ? (
           <Empty description="还没有标注记录" />
         ) : (
           <Table
+            size="middle"
+            scroll={{ x: 720 }}
             rowKey="id"
             pagination={false}
             dataSource={annotations}
@@ -428,28 +487,28 @@ export function GovernanceSampleDetailPage() {
         )}
       </Card>
       {isAdmin ? (
-        <Card title="审核与发布">
+        <Card title="审核与发布" className="nv-page-section">
+          <div className="nv-stack">
+          <div className="nv-actions">
           <Button
-            className="mr-2"
             onClick={() => void run(() => reviewGovernanceSample(sampleId, 'APPROVE', '人工确认', version), '已通过')}
           >
             审核通过
           </Button>
           <Button
-            className="mr-2"
             onClick={() => void run(() => reviewGovernanceSample(sampleId, 'REJECT', '驳回', version), '已驳回')}
           >
             审核驳回
           </Button>
           <Button
-            className="mr-2"
             onClick={() => void run(() => reviewGovernanceSample(sampleId, 'RELABEL', '重新标注', version), '已退回标注')}
           >
             重新标注
           </Button>
+          </div>
           <Form
             layout="inline"
-            className="mt-4"
+            className="nv-filter-bar"
             onFinish={(values) =>
               void run(
                 () => publishGovernanceSample(sampleId, Number(values.target_id), true, version),
@@ -466,13 +525,18 @@ export function GovernanceSampleDetailPage() {
                 }))}
               />
             </Form.Item>
+            <Form.Item>
             <Button type="primary" htmlType="submit">
               发布并冻结新版本
             </Button>
+            </Form.Item>
           </Form>
+          </div>
         </Card>
       ) : null}
-    </div>
+        </>
+      )}
+    </section>
   );
 }
 

@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Alert, App, Button, Card, Descriptions, Drawer, Progress, Space, Spin, Table, Tag } from 'antd';
+import { Alert, App, Button, Card, Descriptions, Drawer, Progress, Spin, Table, Tag } from 'antd';
 import { useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
@@ -73,17 +73,32 @@ export function ExperimentDetailPage() {
     onSuccess: (row) => navigate(`/eval/experiments/${row.id}`),
     onError: (error: Error) => message.error(error.message),
   });
-  if (query.isLoading) return <Spin />;
-  if (query.error) return <Card>加载失败：{(query.error as Error).message}</Card>;
   const row = query.data;
-  if (!row) return <Card>实验不存在</Card>;
   const admin = me.data?.platform_role === 'ADMIN';
-  const variants = row.variants ?? [];
-  const runs = row.runs ?? [];
+  const variants = row?.variants ?? [];
+  const runs = row?.runs ?? [];
   const items = ((compare.data?.items as Array<Record<string, unknown>>) ?? []) as Array<Record<string, unknown>>;
   const caseDiff = (items[0]?.case_diff as Record<string, string[]> | undefined) || {};
   return (
-    <div className="space-y-4">
+    <section className="nv-page">
+      <header className="nv-page-header">
+        <div>
+          <h1>{row ? `实验 #${row.id} ${row.name}` : `实验 #${experimentId}`}</h1>
+          <p>同一数据集、同一评分规则下比较 Baseline 与 Variant。大模型实验不能保证完全确定性复现。</p>
+        </div>
+      </header>
+      {query.error ? (
+        <Alert type="error" showIcon title={(query.error as Error).message} />
+      ) : query.isLoading ? (
+        <Card className="nv-page-section">
+          <div className="nv-page-loading">
+            <Spin />
+          </div>
+        </Card>
+      ) : !row ? (
+        <Card className="nv-page-section">实验不存在</Card>
+      ) : (
+        <>
       {row.combo_warning ? (
         <Alert type="warning" showIcon message={row.combo_warning_text || '组合变量实验无法直接证明某一项配置独立产生了改善。'} />
       ) : (
@@ -93,9 +108,10 @@ export function ExperimentDetailPage() {
         <Alert type="warning" showIcon message={(row.comparability_notes ?? []).join(' ')} />
       ) : null}
       <Card
-        title={`实验 #${row.id} ${row.name}`}
+        title="实验摘要"
+        className="nv-page-section"
         extra={
-          <Space>
+          <div className="nv-actions">
             {admin && row.status === 'DRAFT' ? (
               <Button type="primary" loading={start.isPending} onClick={() => start.mutate()}>
                 确认预算并启动
@@ -111,7 +127,7 @@ export function ExperimentDetailPage() {
                 按配置创建新实验
               </Button>
             ) : null}
-          </Space>
+          </div>
         }
       >
         <Descriptions column={2}>
@@ -143,8 +159,10 @@ export function ExperimentDetailPage() {
           安全硬失败不允许被高分抵消。效果更好也不能自动发布模型或替换生产 Prompt。
         </p>
       </Card>
-      <Card title="方案">
+      <Card title="方案" className="nv-page-section">
         <Table
+          size="middle"
+          scroll={{ x: 720 }}
           rowKey="id"
           dataSource={variants}
           pagination={false}
@@ -164,8 +182,10 @@ export function ExperimentDetailPage() {
           ]}
         />
       </Card>
-      <Card title="运行">
+      <Card title="运行" className="nv-page-section">
         <Table
+          size="middle"
+          scroll={{ x: 960 }}
           rowKey="id"
           dataSource={runs}
           columns={[
@@ -203,9 +223,15 @@ export function ExperimentDetailPage() {
           ]}
         />
       </Card>
-      <Card title="方案对比">
-        {compare.isLoading ? <Spin /> : null}
+      <Card title="方案对比" className="nv-page-section">
+        {compare.isLoading ? (
+          <div className="nv-page-loading">
+            <Spin />
+          </div>
+        ) : (
         <Table
+          size="middle"
+          scroll={{ x: 860 }}
           rowKey={(item) => String(item.variant_id)}
           dataSource={items}
           columns={[
@@ -237,19 +263,22 @@ export function ExperimentDetailPage() {
             { title: '原因', dataIndex: 'incompatibility_reason', render: (v: string | null) => v || '-' },
           ]}
         />
+        )}
         <p className="mt-2 text-xs text-[color:var(--nv-text-secondary)]">
           对比耗时和成本时需考虑测量环境差异，避免过度结论。
         </p>
       </Card>
-      <Card title="样本差异">
-        <Space wrap className="mb-3">
+      <Card title="样本差异" className="nv-page-section">
+        <div className="nv-toolbar" style={{ marginBottom: 16 }}>
           {(['fixed', 'new_failures', 'still_failing', 'still_passing'] as const).map((key) => (
             <span key={key}>
               {key}：{(caseDiff[key] || []).length}
             </span>
           ))}
-        </Space>
+        </div>
         <Table
+          size="middle"
+          scroll={{ x: 640 }}
           rowKey="key"
           dataSource={[
             ...((caseDiff.fixed || []).map((key) => ({ key, kind: '修复' })) as Array<{ key: string; kind: string }>),
@@ -271,9 +300,10 @@ export function ExperimentDetailPage() {
         />
       </Card>
       <Drawer title={`样本 ${caseKey}`} open={Boolean(caseKey)} width={720} onClose={() => setCaseKey(undefined)}>
+        <div className="nv-dialog-stack">
         {caseQuery.isLoading ? <Spin /> : null}
         {caseQuery.data ? (
-          <div className="space-y-3">
+          <div className="nv-stack">
             <p>覆盖率 {String(caseQuery.data.coverage)}</p>
             <p className="text-xs">{String(caseQuery.data.hard_fail_note || '')}</p>
             {((caseQuery.data.sides as Array<Record<string, unknown>>) || []).map((side) => (
@@ -299,7 +329,10 @@ export function ExperimentDetailPage() {
             ))}
           </div>
         ) : null}
+        </div>
       </Drawer>
-    </div>
+        </>
+      )}
+    </section>
   );
 }

@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Alert, Button, Card, Empty, Form, Input, Modal, Select, Space, Switch, Table, Tag, Typography, message } from 'antd';
+import { Alert, Button, Card, Empty, Form, Input, Modal, Select, Switch, Table, Tag, Typography, message } from 'antd';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -20,7 +20,7 @@ import {
 import { getCurrentIdentity } from '@/api/proposals';
 import { useCopilotStore } from '@/store';
 
-const { Text, Title } = Typography;
+const { Text } = Typography;
 
 const TYPE_LABEL: Record<string, string> = {
   USER_PREFERENCE: '用户偏好',
@@ -136,32 +136,31 @@ export default function MemorySettingsPage() {
   };
 
   return (
-    <div className="space-y-4 p-5">
-      <div>
-        <Title level={3} className="!mb-1">
-          记忆管理
-        </Title>
-        <Text type="secondary">
-          长期偏好只属于当前租户下的你自己。关闭自动提取或跨服务共享都不会删除已有记忆。
-        </Text>
-      </div>
+    <div className="nv-page-body copilot-scroll">
+      <section className="nv-page">
+      <header className="nv-page-header">
+        <div>
+          <h1>记忆管理</h1>
+          <p>长期偏好只属于当前租户下的你自己。关闭自动提取或跨服务共享都不会删除已有记忆。</p>
+        </div>
+      </header>
       <Alert
         type="info"
         showIcon
         message="自动提取、跨服务共享和删除是三件不同的事"
         description="关闭自动提取后，新对话不再创建提取任务。关闭共享后，Knowledge 等其他服务不能再读取个人共享记忆，但 Copilot 本地私有记忆仍可用。删除才会留下墓碑。"
       />
-      <Card>
-        <Space direction="vertical">
-          <Space>
+      <Card title="提取与共享" className="nv-page-section">
+        <div className="nv-stack">
+          <div className="nv-actions">
             <Text>自动记忆提取</Text>
             <Switch
               checked={settings.data?.auto_extract_enabled ?? true}
               loading={toggle.isPending}
               onChange={(checked) => toggle.mutate(checked)}
             />
-          </Space>
-          <Space>
+          </div>
+          <div className="nv-actions">
             <Text>跨服务共享记忆</Text>
             <Switch
               checked={settings.data?.cross_service_share_enabled ?? false}
@@ -178,22 +177,26 @@ export default function MemorySettingsPage() {
             <Button size="small" onClick={() => grantKnowledge.mutate(false)} loading={grantKnowledge.isPending}>
               撤销 Knowledge
             </Button>
-          </Space>
-        </Space>
+          </div>
+        </div>
       </Card>
-      <Space wrap>
+      <Card title="筛选条件" size="small" className="nv-page-section">
+      <Form layout="inline" className="nv-filter-bar">
+        <Form.Item>
         <Select
           allowClear
           placeholder="记忆类型"
-          className="min-w-40"
+          style={{ width: 160 }}
           value={memoryType}
           onChange={setMemoryType}
           options={Object.entries(TYPE_LABEL).map(([value, label]) => ({ value, label }))}
         />
+        </Form.Item>
+        <Form.Item>
         <Select
           allowClear
           placeholder="状态"
-          className="min-w-32"
+          style={{ width: 128 }}
           value={status}
           onChange={setStatus}
           options={[
@@ -203,9 +206,14 @@ export default function MemorySettingsPage() {
             { value: 'DELETED', label: '已删除' },
           ]}
         />
-      </Space>
+        </Form.Item>
+      </Form>
+      </Card>
+      <Card title="记忆列表" className="nv-page-section">
       {(memories.data?.items.length ?? 0) ? (
         <Table<UserMemory>
+          size="middle"
+          scroll={{ x: 1400 }}
           rowKey="id"
           dataSource={memories.data?.items}
           pagination={{ pageSize: 10 }}
@@ -251,7 +259,7 @@ export default function MemorySettingsPage() {
             {
               title: '操作',
               render: (_, row) => (
-                <Space>
+                <div className="nv-actions">
                   {row.status === 'CANDIDATE' ? (
                     <>
                       <Button size="small" type="primary" onClick={() => confirm.mutate(row.id)}>
@@ -287,7 +295,7 @@ export default function MemorySettingsPage() {
                       </Button>
                     </>
                   ) : null}
-                </Space>
+                </div>
               ),
             },
           ]}
@@ -295,9 +303,12 @@ export default function MemorySettingsPage() {
       ) : (
         <Empty description="还没有长期记忆" />
       )}
+      </Card>
       {canViewJobs ? (
-        <Card title="提取任务记录">
+        <Card title="提取任务记录" className="nv-page-section">
           <Table<MemoryExtractionJob>
+            size="middle"
+            scroll={{ x: 960 }}
             rowKey="id"
             dataSource={jobs.data?.items ?? []}
             pagination={{ pageSize: 8 }}
@@ -320,12 +331,13 @@ export default function MemorySettingsPage() {
         onOk={() => form.validateFields().then((values) => save.mutate({ id: editing!.id, content: values.content }))}
         confirmLoading={save.isPending}
       >
-        <Form form={form} layout="vertical">
+        <Form form={form} layout="vertical" className="nv-form-stack">
           <Form.Item name="content" label="内容" rules={[{ required: true, max: 500 }]}>
             <Input.TextArea rows={4} />
           </Form.Item>
         </Form>
       </Modal>
+      </section>
     </div>
   );
 }

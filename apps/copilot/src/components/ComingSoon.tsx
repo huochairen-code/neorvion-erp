@@ -20,31 +20,56 @@ export function ComingSoon({ kind }: { kind: keyof typeof COPY }) {
   const item = COPY[kind];
   const Icon = item.icon;
   return (
-    <div className="flex h-full min-h-0 items-center justify-center bg-[#F8FAFC] px-6">
-      <div className="copilot-fade w-full max-w-xl rounded-[20px] border border-[#E2E8F0] bg-white p-10 text-center shadow-[0_16px_40px_rgba(15,23,42,0.06)]">
-        <div className="mx-auto mb-5 flex h-14 w-14 items-center justify-center rounded-2xl bg-[#EEF2FF] text-[#6366F1]">
-          <Icon size={26} />
-        </div>
-        <div className="mb-2 flex items-center justify-center gap-2">
-          <BrandMark size={28} />
-          <h1 className="text-[22px] font-semibold tracking-tight text-[#0F172A]">{item.title}</h1>
-        </div>
-        <p className="text-sm leading-6 text-[#64748B]">{item.subtitle}</p>
-        <div className="mt-6 space-y-2 text-left">
+    <div className="nv-page-body" style={{ display: 'grid', placeItems: 'center' }}>
+      <section className="nv-page" style={{ width: '100%', maxWidth: 560 }}>
+        <header className="nv-page-header" style={{ justifyContent: 'center', textAlign: 'center' }}>
+          <div>
+            <div
+              style={{
+                display: 'grid',
+                placeItems: 'center',
+                width: 48,
+                height: 48,
+                margin: '0 auto 12px',
+                borderRadius: 'var(--nv-radius-card)',
+                background: 'var(--nv-bg-selected)',
+                color: 'var(--nv-primary)',
+              }}
+            >
+              <Icon size={22} />
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
+              <BrandMark size={28} />
+              <h1>{item.title}</h1>
+            </div>
+            <p>{item.subtitle}</p>
+          </div>
+        </header>
+        <div className="nv-stack">
           {item.items.map((line) => (
             <div
               key={line}
-              className="flex items-center gap-3 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-4 py-3 text-sm text-[#334155]"
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 12,
+                padding: '12px 16px',
+                border: '1px solid var(--nv-border)',
+                borderRadius: 'var(--nv-radius-card)',
+                background: 'var(--nv-bg-container)',
+                color: 'var(--nv-text-primary)',
+                fontSize: 13,
+              }}
             >
-              <PenLine size={16} className="shrink-0 text-[#6366F1]" />
+              <PenLine size={16} className="shrink-0" style={{ color: 'var(--nv-primary)' }} />
               {line}
             </div>
           ))}
         </div>
-        <div className="mt-8 inline-flex rounded-full bg-[#EEF2FF] px-4 py-1.5 text-xs font-medium text-[#6366F1]">
+        <p style={{ textAlign: 'center', color: 'var(--nv-text-secondary)', fontSize: 12, margin: 0 }}>
           功能正在建设中
-        </div>
-      </div>
+        </p>
+      </section>
     </div>
   );
 }

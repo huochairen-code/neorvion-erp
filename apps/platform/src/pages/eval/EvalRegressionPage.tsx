@@ -55,12 +55,18 @@ export function EvalRegressionPage() {
     },
     onError: (error: Error) => message.error(error.message),
   });
-  if (query.isLoading) return <Spin />;
   return (
-    <div className="space-y-4">
-      <Card title="从失败样本创建回归候选">
+    <section className="nv-page">
+      <header className="nv-page-header">
+        <div>
+          <h1>回归案例</h1>
+          <p>从失败样本创建候选，需人工确认后才能进入回归集。</p>
+        </div>
+      </header>
+      <Card title="从失败样本创建回归候选" className="nv-page-section">
         <Form
           layout="vertical"
+          className="nv-form-stack"
           onFinish={(values) =>
             create.mutate({
               job_id: values.job_id ? Number(values.job_id) : undefined,
@@ -92,14 +98,23 @@ export function EvalRegressionPage() {
         </Form>
       </Card>
       {me.data?.platform_role === 'ADMIN' ? (
-        <Card>
+        <Card title="扫描候选" size="small" className="nv-page-section">
+          <div className="nv-actions">
           <Button type="primary" loading={scan.isPending} onClick={() => scan.mutate()}>
             从运行记录扫描候选案例
           </Button>
+          </div>
         </Card>
       ) : null}
-      <Card title="回归案例">
+      <Card title="回归案例" className="nv-page-section">
+        {query.isLoading ? (
+          <div className="nv-page-loading">
+            <Spin />
+          </div>
+        ) : (
         <Table
+          size="middle"
+          scroll={{ x: 1200 }}
           rowKey="id"
           dataSource={query.data?.items ?? []}
           columns={[
@@ -119,7 +134,7 @@ export function EvalRegressionPage() {
               title: '确认',
               render: (_, row) =>
                 row.confirmation_status === 'DRAFT' ? (
-                  <>
+                  <div className="nv-actions">
                     <Button
                       type="link"
                       onClick={() =>
@@ -146,7 +161,7 @@ export function EvalRegressionPage() {
                     >
                       转样本
                     </Button>
-                  </>
+                  </div>
                 ) : (
                   <Button
                     type="link"
@@ -165,7 +180,8 @@ export function EvalRegressionPage() {
             },
           ]}
         />
+        )}
       </Card>
-    </div>
+    </section>
   );
 }

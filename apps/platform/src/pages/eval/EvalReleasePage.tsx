@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { App, Button, Card, Form, Input, InputNumber, Space, Spin, Table, Tag } from 'antd';
+import { Alert, App, Button, Card, Form, Input, InputNumber, Space, Spin, Table, Tag } from 'antd';
 import { createRelease, decideRelease, evaluateRelease, getEvalJobs, getMe, getReleases } from '@/api/platform';
 import { useFilterStore } from '@/stores/filter-store';
 
@@ -35,15 +35,21 @@ export function EvalReleasePage() {
     },
     onError: (error: Error) => message.error(error.message),
   });
-  if (releases.isLoading) return <Spin />;
-  if (releases.error) return <Card>加载失败：{(releases.error as Error).message}</Card>;
   const admin = me.data?.platform_role === 'ADMIN';
   return (
-    <div className="space-y-4">
+    <section className="nv-page">
+      <header className="nv-page-header">
+        <div>
+          <h1>发布评估</h1>
+          <p>把门禁结果绑定到候选版本。实验通过不等于允许发布。</p>
+        </div>
+      </header>
+      {releases.error ? <Alert type="error" showIcon title={(releases.error as Error).message} /> : null}
       {admin ? (
-        <Card title="创建发布评估">
+        <Card title="创建发布评估" className="nv-page-section">
           <Form
             layout="vertical"
+            className="nv-form-stack"
             onFinish={(values) =>
               create.mutate({
                 name: values.name,
@@ -71,8 +77,15 @@ export function EvalReleasePage() {
           </Form>
         </Card>
       ) : null}
-      <Card title="发布评估记录">
+      <Card title="发布评估记录" className="nv-page-section">
+        {releases.isLoading ? (
+          <div className="nv-page-loading">
+            <Spin />
+          </div>
+        ) : (
         <Table
+          size="middle"
+          scroll={{ x: 1100 }}
           rowKey="id"
           dataSource={releases.data?.items ?? []}
           columns={[
@@ -127,9 +140,12 @@ export function EvalReleasePage() {
             },
           ]}
         />
+        )}
       </Card>
-      <Card title="可关联的评测任务">
+      <Card title="可关联的评测任务" className="nv-page-section">
         <Table
+          size="middle"
+          scroll={{ x: 640 }}
           rowKey="id"
           dataSource={jobs.data?.items ?? []}
           columns={[
@@ -140,6 +156,6 @@ export function EvalReleasePage() {
           ]}
         />
       </Card>
-    </div>
+    </section>
   );
 }

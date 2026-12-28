@@ -57,16 +57,23 @@ export function ExperimentCreatePage() {
   );
 
   return (
-    <div className="space-y-4">
+    <section className="nv-page">
+      <header className="nv-page-header">
+        <div>
+          <h1>创建实验</h1>
+          <p>模型 / Prompt 实验必须 LIVE 或 E2E。REPLAY 只重评历史证据，不能证明新配置真实生效。</p>
+        </div>
+      </header>
       <Alert
         type="warning"
         showIcon
         message="模型 / Prompt 实验必须 LIVE 或 E2E。REPLAY 只重评历史证据，不能证明新配置真实生效。实验结果不会自动变更生产配置。"
       />
-      <Card title="创建实验">
+      <Card title="实验配置" className="nv-page-section">
         <Form
           form={form}
           layout="vertical"
+          className="nv-form-stack"
           initialValues={{
             execution_kind: 'LIVE',
             coverage_scope: 'SOURCE',
@@ -264,7 +271,7 @@ export function ExperimentCreatePage() {
               </div>
             )}
           </Form.List>
-          <Space className="mt-4">
+          <div className="nv-actions">
             <Button type="primary" htmlType="submit" loading={create.isPending}>
               保存为草稿
             </Button>
@@ -292,12 +299,13 @@ export function ExperimentCreatePage() {
             >
               检查变量
             </Button>
-          </Space>
+          </div>
         </Form>
       </Card>
-      <Card title="新建 Prompt 版本（不会发布到生产）">
+      <Card title="新建 Prompt 版本（不会发布到生产）" className="nv-page-section">
         <Form
           layout="inline"
+          className="nv-filter-bar"
           onFinish={(values) =>
             createPrompt.mutate({
               purpose: selected?.source_service === 'knowledge' ? 'RAG_GENERATION' : 'AGENT_ANSWER',
@@ -316,11 +324,13 @@ export function ExperimentCreatePage() {
           <Form.Item name="content" rules={[{ required: true }]}>
             <Input.TextArea placeholder="Prompt 正文" style={{ width: 360 }} />
           </Form.Item>
+          <Form.Item>
           <Button htmlType="submit" loading={createPrompt.isPending}>
             保存版本
           </Button>
+          </Form.Item>
         </Form>
       </Card>
-    </div>
+    </section>
   );
 }

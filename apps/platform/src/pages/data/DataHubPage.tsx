@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { App, Button, Card, Empty, Input, Spin, Table, Tag } from 'antd';
+import { Alert, App, Button, Card, Empty, Form, Input, Spin, Table, Tag } from 'antd';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -18,8 +18,6 @@ import { useFilterStore } from '@/stores/filter-store';
 export function DataOverviewPage() {
   const tenantId = useFilterStore((s) => s.tenantId);
   const query = useQuery({ queryKey: ['data-overview', tenantId], queryFn: getDataOverview });
-  if (query.isLoading) return <Spin />;
-  if (query.error) return <Card>加载失败：{(query.error as Error).message}</Card>;
   const metrics = (query.data?.metrics ?? {}) as Record<string, Record<string, { value: number | null; availability: string; unavailable_reason?: string }>>;
   const rows = Object.entries(metrics).flatMap(([service, items]) =>
     Object.entries(items || {}).map(([key, item]) => ({
@@ -32,11 +30,26 @@ export function DataOverviewPage() {
     })),
   );
   return (
-    <Card title="数据概览">
-      {rows.length === 0 ? (
+    <section className="nv-page">
+      <header className="nv-page-header">
+        <div>
+          <h1>数据概览</h1>
+          <p>查看 Copilot、Knowledge、ERP 同步后的业务与 AI 指标。</p>
+        </div>
+      </header>
+      <Card title="同步指标" className="nv-page-section">
+        {query.error ? (
+          <Alert type="error" showIcon title={(query.error as Error).message} />
+        ) : query.isLoading ? (
+          <div className="nv-page-loading">
+            <Spin />
+          </div>
+        ) : rows.length === 0 ? (
         <Empty description="还没有同步数据。可手工同步，或等待 Platform 调度器按小时拉取 Copilot/Knowledge/ERP。" />
       ) : (
         <Table
+          size="middle"
+          scroll={{ x: 720 }}
           rowKey="key"
           dataSource={rows}
           columns={[
@@ -52,7 +65,8 @@ export function DataOverviewPage() {
           ]}
         />
       )}
-    </Card>
+      </Card>
+    </section>
   );
 }
 
@@ -74,11 +88,23 @@ export function DataSourcesPage() {
     },
     onError: (error: Error) => message.error(error.message),
   });
-  if (sources.isLoading) return <Spin />;
   return (
-    <div className="space-y-4">
-      <Card title="数据源管理">
+    <section className="nv-page">
+      <header className="nv-page-header">
+        <div>
+          <h1>数据源与同步</h1>
+          <p>管理源服务、查看同步健康状态与同步记录。</p>
+        </div>
+      </header>
+      <Card title="数据源管理" className="nv-page-section">
+        {sources.isLoading ? (
+          <div className="nv-page-loading">
+            <Spin />
+          </div>
+        ) : (
         <Table
+          size="middle"
+          scroll={{ x: 960 }}
           rowKey="service_code"
           dataSource={sources.data ?? []}
           pagination={false}
@@ -106,9 +132,12 @@ export function DataSourcesPage() {
             },
           ]}
         />
+        )}
       </Card>
-      <Card title="同步健康状态">
+      <Card title="同步健康状态" className="nv-page-section">
         <Table
+          size="middle"
+          scroll={{ x: 860 }}
           rowKey={(row) => `${row.source_service}-${row.tenant_id}-${row.stream_name}`}
           dataSource={((health.data?.cursors as Array<Record<string, unknown>>) ?? []) as Array<{
             source_service: string;
@@ -134,8 +163,10 @@ export function DataSourcesPage() {
           ]}
         />
       </Card>
-      <Card title="同步记录">
+      <Card title="同步记录" className="nv-page-section">
         <Table
+          size="middle"
+          scroll={{ x: 960 }}
           rowKey="id"
           dataSource={jobs.data?.items ?? []}
           pagination={{ total: jobs.data?.total, pageSize: jobs.data?.page_size }}
@@ -173,7 +204,7 @@ export function DataSourcesPage() {
           ]}
         />
       </Card>
-    </div>
+    </section>
   );
 }
 
@@ -186,11 +217,23 @@ export function MetricsPage() {
     queryFn: () => getEvents(runId ? { run_id: runId } : undefined),
   });
   const navigate = useNavigate();
-  if (metrics.isLoading) return <Spin />;
   return (
-    <div className="space-y-4">
-      <Card title="业务及 AI 指标">
+    <section className="nv-page">
+      <header className="nv-page-header">
+        <div>
+          <h1>业务及 AI 指标</h1>
+          <p>查看同步后的指标与运行事件，可按 Run ID 过滤。</p>
+        </div>
+      </header>
+      <Card title="业务及 AI 指标" className="nv-page-section">
+        {metrics.isLoading ? (
+          <div className="nv-page-loading">
+            <Spin />
+          </div>
+        ) : (
         <Table
+          size="middle"
+          scroll={{ x: 860 }}
           rowKey="id"
           dataSource={metrics.data ?? []}
           columns={[
@@ -207,19 +250,24 @@ export function MetricsPage() {
             { title: '采集时间', dataIndex: 'captured_at' },
           ]}
         />
+        )}
       </Card>
-      <Card
-        title="运行事件"
-        extra={
-          <Input.Search
-            placeholder="按 Run ID 过滤"
-            allowClear
-            onSearch={setRunId}
-            style={{ width: 240 }}
-          />
-        }
-      >
+      <Card title="筛选条件" size="small" className="nv-page-section">
+        <Form layout="inline" className="nv-filter-bar">
+          <Form.Item>
+            <Input.Search
+              placeholder="按 Run ID 过滤"
+              allowClear
+              onSearch={setRunId}
+              style={{ width: 240 }}
+            />
+          </Form.Item>
+        </Form>
+      </Card>
+      <Card title="运行事件" className="nv-page-section">
         <Table
+          size="middle"
+          scroll={{ x: 960 }}
           rowKey="id"
           dataSource={events.data?.items ?? []}
           pagination={{ total: events.data?.total }}
@@ -241,6 +289,6 @@ export function MetricsPage() {
           ]}
         />
       </Card>
-    </div>
+    </section>
   );
 }

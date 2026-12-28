@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Alert, Button, Card, Descriptions, Empty, Form, Input, Modal, Progress, Select, Space, Table, Tabs, Tag, Tree, Typography } from 'antd';
+import { Alert, Button, Card, Descriptions, Empty, Form, Input, Modal, Progress, Select, Space, Table, Tabs, Tag, Tree } from 'antd';
 import { useState } from 'react';
 import {
   createEvaluationDataset,
@@ -30,8 +30,6 @@ import {
   cancelEvaluationRun,
 } from '@/api/evaluations';
 import { useCopilotStore } from '@/store';
-
-const { Text, Title } = Typography;
 
 function DatasetPanel() {
   const tenantId = useCopilotStore((state) => state.tenantId);
@@ -109,6 +107,8 @@ function DatasetPanel() {
     >
       {rows.length ? (
         <Table<EvaluationDataset>
+          size="middle"
+          scroll={{ x: 1400 }}
           rowKey="id"
           pagination={false}
           dataSource={rows}
@@ -275,7 +275,7 @@ function RunDetail({ detail }: { detail: EvaluationRunDetail }) {
         { key: 'mode', label: '模式', children: detail.mode },
         { key: 'progress', label: '进度', children: `${detail.completed_cases}/${detail.total_cases}` },
       ]} />
-      {Object.keys(metrics).length ? <pre className="max-h-48 overflow-auto rounded-xl bg-slate-950 p-3 text-xs text-slate-100">{JSON.stringify(metrics, null, 2)}</pre> : <Empty description="尚无聚合指标" />}
+      {Object.keys(metrics).length ? <pre className="nv-code">{JSON.stringify(metrics, null, 2)}</pre> : <Empty description="尚无聚合指标" />}
       <Table
         rowKey="id"
         size="small"
@@ -335,7 +335,7 @@ function ComparisonPanel() {
     {gate.data ? <Alert className="mt-3" type={(gate.data as { status?: string }).status === 'PASS' ? 'success' : (gate.data as { status?: string }).status === 'FAIL' ? 'error' : 'warning'} showIcon message={`门禁 ${(gate.data as { status?: string }).status}`} description={(gate.data as { reason?: string }).reason} /> : null}
     {result ? <div className="mt-4">
       {result.comparable ? <Alert type="success" showIcon message="冻结版本与环境严格可比" /> : <Alert type="warning" showIcon message="非严格可比" description={result.incomparable_reason} />}
-      <pre className="mt-3 max-h-[480px] overflow-auto rounded-xl bg-slate-950 p-3 text-xs text-slate-100">{JSON.stringify(result.report, null, 2)}</pre>
+      <pre className="nv-code">{JSON.stringify(result.report, null, 2)}</pre>
     </div> : <Empty className="mt-8" description="选择两个已完成 Run 查看真实差异" />}
   </Card>;
 }
@@ -353,25 +353,27 @@ function TracePanel() {
   ] })) }] : [];
   return <Card title="Agent Trace Viewer">
     <Space><Input value={input} onChange={(event) => setInput(event.target.value)} placeholder="AgentRun ID" /><Button type="primary" onClick={() => setRunId(Number(input))} disabled={!Number(input)}>加载 Trace</Button></Space>
-    {data?.correlation ? <pre className="mt-3 max-h-32 overflow-auto rounded bg-slate-50 p-2 text-xs">{JSON.stringify(data.correlation, null, 2)}</pre> : null}
+    {data?.correlation ? <pre className="nv-code-plain">{JSON.stringify(data.correlation, null, 2)}</pre> : null}
     {tree.length ? <Tree className="mt-4" defaultExpandAll treeData={tree} /> : <Empty className="mt-8" description="输入可访问的 AgentRun ID" />}
-    {data?.spans?.length ? <pre className="mt-3 max-h-64 overflow-auto rounded-xl bg-slate-950 p-3 text-xs text-slate-100">{JSON.stringify(data.spans, null, 2)}</pre> : null}
+    {data?.spans?.length ? <pre className="nv-code">{JSON.stringify(data.spans, null, 2)}</pre> : null}
   </Card>;
 }
 
 export default function EvaluationCenterPage() {
   return (
-    <div className="copilot-scroll h-full overflow-y-auto p-4 md:p-6">
-      <div className="mx-auto max-w-7xl">
-        <Title level={3}>Agent Evaluation Center</Title>
-        <Text type="secondary">冻结数据集、异步 Run、真实 Trace、意图识别指标与 Single/Multi 对照</Text>
-        <Tabs className="mt-4" items={[
+    <section className="nv-page">
+        <header className="nv-page-header">
+          <div>
+            <h1>Agent Evaluation Center</h1>
+            <p>冻结数据集、异步 Run、真实 Trace、意图识别指标与 Single/Multi 对照</p>
+          </div>
+        </header>
+        <Tabs items={[
           { key: 'datasets', label: '数据集', children: <DatasetPanel /> },
           { key: 'runs', label: '运行与指标', children: <RunPanel /> },
           { key: 'comparison', label: 'Single / Multi 对比', children: <ComparisonPanel /> },
           { key: 'trace', label: 'Trace', children: <TracePanel /> },
         ]} />
-      </div>
-    </div>
+    </section>
   );
 }

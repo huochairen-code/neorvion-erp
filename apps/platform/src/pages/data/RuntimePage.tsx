@@ -203,12 +203,14 @@ function Waterfall({ spans }: { spans: Array<Record<string, unknown>> }) {
   );
   return (
     <Table
+      size="middle"
+      scroll={{ x: 960 }}
       rowKey={(row) => String(row.span_id)}
       dataSource={spans}
       pagination={false}
       expandable={{
         expandedRowRender: (row) => (
-          <pre className="max-h-64 overflow-auto text-xs">
+          <pre className="nv-code-plain">
             {JSON.stringify(row.attributes || {}, null, 2)}
           </pre>
         ),
@@ -273,28 +275,38 @@ export function TraceDetailPage() {
     },
     onError: (error: Error) => message.error(error.message),
   });
-  if (query.isLoading) return <Spin />;
-  if (query.error) return <Card>加载失败：{(query.error as Error).message}</Card>;
   const data = query.data ?? {};
   const trace = (data.trace as Record<string, unknown> | undefined) ?? {};
   const spans = (data.spans as Array<Record<string, unknown>>) ?? [];
   const collected = (data.collected_spans as Array<Record<string, unknown>>) ?? [];
   const security = (data.related_security_events as Array<Record<string, unknown>>) ?? [];
   return (
-    <div className="space-y-4">
-      <Card
-        title="Trace 执行详情"
-        extra={
-          <span>
+    <section className="nv-page">
+      <header className="nv-page-header">
+        <div>
+          <h1>Trace 执行详情</h1>
+          <p>查看业务重建调用链、OpenTelemetry Span 与关联安全事件。</p>
+        </div>
+        <div className="nv-actions">
             {me.data?.platform_role === 'ADMIN' ? (
-              <Button className="mr-3" loading={collect.isPending} onClick={() => collect.mutate()}>
+              <Button loading={collect.isPending} onClick={() => collect.mutate()}>
                 加入治理样本
               </Button>
             ) : null}
-            <a onClick={() => navigate('/data/runtime')}>返回运行记录</a>
-          </span>
-        }
-      >
+            <Button onClick={() => navigate('/data/runtime')}>返回运行记录</Button>
+        </div>
+      </header>
+      {query.error ? (
+        <Alert type="error" showIcon title={(query.error as Error).message} />
+      ) : query.isLoading ? (
+        <Card className="nv-page-section">
+          <div className="nv-page-loading">
+            <Spin />
+          </div>
+        </Card>
+      ) : (
+        <>
+      <Card title="执行摘要" className="nv-page-section">
         <p>{String(data.note ?? '')}</p>
         <p>
           业务 Trace {String(trace.trace_id ?? '-')}，OTel {String(trace.otel_trace_id ?? '未采集')}
@@ -306,8 +318,8 @@ export function TraceDetailPage() {
           {String(data.view_kind ?? trace.view_kind ?? '-')}
         </p>
       </Card>
-      <Card title="业务重建调用链">{<Waterfall spans={spans} />}</Card>
-      <Card title="OpenTelemetry 采集调用链">
+      <Card title="业务重建调用链" className="nv-page-section">{<Waterfall spans={spans} />}</Card>
+      <Card title="OpenTelemetry 采集调用链" className="nv-page-section">
         {collected.length === 0 ? (
           <Empty description="没有采集到的 OTel Span。Collector/Jaeger 未启用，或该请求未被采样。" />
         ) : (
@@ -322,8 +334,10 @@ export function TraceDetailPage() {
         )}
       </Card>
       {security.length > 0 ? (
-        <Card title="关联安全事件">
+        <Card title="关联安全事件" className="nv-page-section">
           <Table
+            size="middle"
+            scroll={{ x: 640 }}
             rowKey="id"
             dataSource={security}
             pagination={false}
@@ -341,6 +355,8 @@ export function TraceDetailPage() {
           />
         </Card>
       ) : null}
-    </div>
+        </>
+      )}
+    </section>
   );
 }

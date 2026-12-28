@@ -1,4 +1,4 @@
-import { Button, Descriptions, Skeleton, message } from 'antd';
+import { Button, Card, Descriptions, Skeleton, message } from 'antd';
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
@@ -32,19 +32,41 @@ export function WorkflowDetailPage() {
   };
   if (q.isPending)
     return (
-      <div className="p-6">
-        <Skeleton active />
+      <div className="nv-page-body copilot-scroll">
+        <section className="nv-page">
+          <Card className="nv-page-section">
+            <Skeleton active />
+          </Card>
+        </section>
       </div>
     );
-  if (!x) return <div className="p-6">工作流不存在</div>;
+  if (!x)
+    return (
+      <div className="nv-page-body copilot-scroll">
+        <section className="nv-page">
+          <header className="nv-page-header">
+            <div>
+              <h1>工作流详情</h1>
+              <p>工作流不存在。</p>
+            </div>
+          </header>
+        </section>
+      </div>
+    );
   return (
-    <div className="copilot-scroll h-full overflow-auto p-6">
-      <div className="mx-auto max-w-[960px]">
-        <Button onClick={() => nav('/tasks?tab=workflows')}>返回我的任务</Button>
-        <div className="my-4 flex items-center gap-3">
-          <h1 className="text-xl font-semibold">Workflow #{x.id}</h1>
-          <WorkflowStatus value={x.status} />
-        </div>
+    <div className="nv-page-body copilot-scroll">
+      <section className="nv-page">
+        <header className="nv-page-header">
+          <div>
+            <h1>Workflow #{x.id}</h1>
+            <p>确定性步骤、人工等待和 V6 受控执行。</p>
+          </div>
+          <div className="nv-actions">
+            <WorkflowStatus value={x.status} />
+            <Button onClick={() => nav('/tasks?tab=workflows')}>返回我的任务</Button>
+          </div>
+        </header>
+        <Card className="nv-page-section">
         <Descriptions
           bordered
           column={1}
@@ -57,14 +79,15 @@ export function WorkflowDetailPage() {
               key: 'result',
               label: '安全结果摘要',
               children: (
-                <pre className="whitespace-pre-wrap text-xs">
+                <pre className="nv-code-plain">
                   {JSON.stringify(x.result_summary, null, 2)}
                 </pre>
               ),
             },
           ]}
         />
-        <div className="mt-5">
+        </Card>
+        <Card title="恢复与人工输入" className="nv-page-section">
           <WorkflowRecoveryPanel
             value={x}
             busy={busy}
@@ -72,16 +95,18 @@ export function WorkflowDetailPage() {
             onRetry={() => void run(() => retryWorkflow(id))}
             onCancel={() => void run(() => cancelWorkflow(id))}
           />
-        </div>
-        <h2 className="mb-3 mt-6 font-semibold">步骤</h2>
-        <div className="grid gap-3 md:grid-cols-2">
+        </Card>
+        <Card title="步骤" className="nv-page-section">
+        <div className="nv-stat-grid">
           {x.steps.map((s) => (
             <WorkflowStepCard key={s.id} value={s} />
           ))}
         </div>
-        <h2 className="mb-3 mt-6 font-semibold">事件</h2>
+        </Card>
+        <Card title="事件" className="nv-page-section">
         <WorkflowTimeline items={x.events} />
-      </div>
+        </Card>
+      </section>
     </div>
   );
 }

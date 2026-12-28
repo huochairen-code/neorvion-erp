@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { App, Button, Card, Descriptions, Input, Select, Space, Spin, Switch, Table, Tag } from 'antd';
+import { App, Button, Card, Descriptions, Form, Input, Select, Spin, Switch, Table, Tag } from 'antd';
 import { useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
@@ -31,24 +31,34 @@ export function SecurityOverviewPage() {
     },
     onError: (error: Error) => message.error(error.message),
   });
-  if (query.isLoading) return <Spin />;
   const events = (query.data?.recent_events as Array<Record<string, string>>) ?? [];
   return (
-    <Card
-      title="安全概览"
-      extra={
-        me.data?.platform_role === 'ADMIN' ? (
-          <Button type="primary" loading={scan.isPending} onClick={() => scan.mutate()}>
-            扫描源事件
-          </Button>
-        ) : null
-      }
-    >
-      <p>
-        事件 {String(query.data?.event_count ?? 0)}，已实现规则 {String(query.data?.implemented_rules ?? 0)}，
-        预留 {String(query.data?.reserved_rules ?? 0)}
-      </p>
+    <section className="nv-page">
+      <header className="nv-page-header">
+        <div>
+          <h1>安全概览</h1>
+          <p>
+            事件 {String(query.data?.event_count ?? 0)}，已实现规则 {String(query.data?.implemented_rules ?? 0)}，预留{' '}
+            {String(query.data?.reserved_rules ?? 0)}
+          </p>
+        </div>
+        {me.data?.platform_role === 'ADMIN' ? (
+          <div className="nv-actions">
+            <Button type="primary" loading={scan.isPending} onClick={() => scan.mutate()}>
+              扫描源事件
+            </Button>
+          </div>
+        ) : null}
+      </header>
+      <Card title="最近事件" className="nv-page-section">
+      {query.isLoading ? (
+        <div className="nv-page-loading">
+          <Spin />
+        </div>
+      ) : (
       <Table
+        size="middle"
+        scroll={{ x: 720 }}
         rowKey="id"
         dataSource={events}
         columns={[
@@ -58,7 +68,9 @@ export function SecurityOverviewPage() {
           { title: '时间', dataIndex: 'occurred_at' },
         ]}
       />
-    </Card>
+      )}
+      </Card>
+    </section>
   );
 }
 
@@ -71,9 +83,16 @@ export function SecurityEventsPage() {
     queryFn: () => getSecurityEvents(1, status ? { status } : undefined),
   });
   return (
-    <Card
-      title="安全事件"
-      extra={
+    <section className="nv-page">
+      <header className="nv-page-header">
+        <div>
+          <h1>风险事件</h1>
+          <p>查看并筛选安全事件，点击行进入处置详情。</p>
+        </div>
+      </header>
+      <Card title="筛选条件" size="small" className="nv-page-section">
+        <Form layout="inline" className="nv-filter-bar">
+          <Form.Item>
         <Select
           allowClear
           placeholder="状态"
@@ -82,9 +101,13 @@ export function SecurityEventsPage() {
           onChange={setStatus}
           options={['OPEN', 'IN_PROGRESS', 'RESOLVED', 'FALSE_POSITIVE'].map((v) => ({ value: v, label: v }))}
         />
-      }
-    >
+          </Form.Item>
+        </Form>
+      </Card>
+      <Card title="事件列表" className="nv-page-section">
       <Table
+        size="middle"
+        scroll={{ x: 960 }}
         rowKey="id"
         loading={query.isLoading}
         dataSource={query.data?.items ?? []}
@@ -99,7 +122,8 @@ export function SecurityEventsPage() {
           { title: '时间', dataIndex: 'occurred_at' },
         ]}
       />
-    </Card>
+      </Card>
+    </section>
   );
 }
 
@@ -131,7 +155,6 @@ export function SecurityEventDetailPage() {
     },
     onError: (error: Error) => message.error(error.message),
   });
-  if (query.isLoading) return <Spin />;
   const detail = query.data as unknown as {
     event?: Record<string, unknown>;
     actions?: Array<Record<string, unknown>>;
@@ -152,8 +175,21 @@ export function SecurityEventDetailPage() {
       }
     | undefined;
   return (
-    <Card title={`安全事件 #${row?.id}`}>
-      <Descriptions column={2}>
+    <section className="nv-page">
+      <header className="nv-page-header">
+        <div>
+          <h1>安全事件 #{row?.id ?? id}</h1>
+          <p>查看检测依据、处置记录与关联 Trace。</p>
+        </div>
+      </header>
+      <Card title="事件详情" className="nv-page-section">
+      {query.isLoading ? (
+        <div className="nv-page-loading">
+          <Spin />
+        </div>
+      ) : (
+        <div className="nv-stack">
+      <Descriptions column={2} size="small">
         <Descriptions.Item label="风险">{row?.risk_type}</Descriptions.Item>
         <Descriptions.Item label="状态">{row?.status}</Descriptions.Item>
         <Descriptions.Item label="服务">{row?.source_service || '-'}</Descriptions.Item>
@@ -178,9 +214,10 @@ export function SecurityEventDetailPage() {
           {row?.detection_basis}
         </Descriptions.Item>
       </Descriptions>
-      <pre className="mt-3 text-xs">{JSON.stringify(row?.payload, null, 2)}</pre>
+      <pre className="nv-code-plain">{JSON.stringify(row?.payload, null, 2)}</pre>
       <Table
-        className="mt-4"
+        size="middle"
+        scroll={{ x: 640 }}
         rowKey="id"
         pagination={false}
         dataSource={detail?.actions ?? []}
@@ -192,9 +229,9 @@ export function SecurityEventDetailPage() {
         ]}
       />
       {me.data?.platform_role === 'ADMIN' ? (
-        <Space className="mt-4" direction="vertical" style={{ width: '100%' }}>
+        <div className="nv-stack">
           <Input.TextArea value={comment} onChange={(e) => setComment(e.target.value)} placeholder="处置说明" />
-          <Space>
+          <div className="nv-actions">
             <Button onClick={() => handle.mutate('IN_PROGRESS')}>处理中</Button>
             <Button type="primary" onClick={() => handle.mutate('RESOLVE')}>
               已解决
@@ -203,10 +240,13 @@ export function SecurityEventDetailPage() {
             <Button loading={evalCase.isPending} onClick={() => evalCase.mutate()}>
               创建安全评测案例
             </Button>
-          </Space>
-        </Space>
+          </div>
+        </div>
       ) : null}
-    </Card>
+        </div>
+      )}
+      </Card>
+    </section>
   );
 }
 
@@ -224,8 +264,17 @@ export function RiskRulesPage() {
     onError: (error: Error) => message.error(error.message),
   });
   return (
-    <Card title="风险规则">
+    <section className="nv-page">
+      <header className="nv-page-header">
+        <div>
+          <h1>风险规则</h1>
+          <p>查看已实现与预留规则。预留规则不能启用。</p>
+        </div>
+      </header>
+      <Card title="规则列表" className="nv-page-section">
       <Table
+        size="middle"
+        scroll={{ x: 1100 }}
         rowKey="id"
         loading={query.isLoading}
         dataSource={query.data ?? []}
@@ -252,7 +301,8 @@ export function RiskRulesPage() {
           },
         ]}
       />
-    </Card>
+      </Card>
+    </section>
   );
 }
 
@@ -260,8 +310,17 @@ export function AlertsPage() {
   const tenantId = useFilterStore((s) => s.tenantId);
   const query = useQuery({ queryKey: ['alerts', tenantId], queryFn: () => getAlerts() });
   return (
-    <Card title="告警记录">
+    <section className="nv-page">
+      <header className="nv-page-header">
+        <div>
+          <h1>告警记录</h1>
+          <p>查看规则触发后的告警，不把未实现规则的空记录当成已防护。</p>
+        </div>
+      </header>
+      <Card title="告警列表" className="nv-page-section">
       <Table
+        size="middle"
+        scroll={{ x: 960 }}
         rowKey="id"
         loading={query.isLoading}
         dataSource={query.data?.items ?? []}
@@ -275,15 +334,25 @@ export function AlertsPage() {
           { title: '时间', dataIndex: 'created_at' },
         ]}
       />
-    </Card>
+      </Card>
+    </section>
   );
 }
 
 export function AuditPage() {
   const query = useQuery({ queryKey: ['audit'], queryFn: () => getAuditLogs() });
   return (
-    <Card title="审计记录">
+    <section className="nv-page">
+      <header className="nv-page-header">
+        <div>
+          <h1>审计记录</h1>
+          <p>只读查看平台操作审计，不改写业务数据。</p>
+        </div>
+      </header>
+      <Card title="审计列表" className="nv-page-section">
       <Table
+        size="middle"
+        scroll={{ x: 720 }}
         rowKey="id"
         loading={query.isLoading}
         dataSource={query.data?.items ?? []}
@@ -295,6 +364,7 @@ export function AuditPage() {
           { title: '对象 ID', dataIndex: 'target_id' },
         ]}
       />
-    </Card>
+      </Card>
+    </section>
   );
 }

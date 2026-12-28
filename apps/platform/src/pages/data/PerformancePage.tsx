@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { Card, Descriptions, Empty, Select, Spin, Table } from 'antd';
+import { Alert, Card, Descriptions, Empty, Form, Select, Spin, Table } from 'antd';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { getPerformance } from '@/api/platform';
@@ -18,24 +18,20 @@ export function PerformancePage() {
     queryKey: ['performance', tenantId, hours, sourceService],
     queryFn: () => getPerformance(hours, { source_service: sourceService }),
   });
-  if (query.isLoading) return <Spin />;
-  if (query.error) return <Card>加载失败：{(query.error as Error).message}</Card>;
   const data = query.data ?? {};
-  if (!data.sample_size) {
-    return (
-      <Card title="性能分析">
-        <Empty description={String(data.note || '选定范围内没有重建后的 Trace')} />
-      </Card>
-    );
-  }
   const services = (data.by_service as Array<Record<string, unknown>>) ?? [];
   const slow = (data.slow_requests as Array<Record<string, unknown>>) ?? [];
   return (
-    <div className="space-y-4">
-      <Card
-        title="性能分析"
-        extra={
-          <span className="inline-flex gap-2">
+    <section className="nv-page">
+      <header className="nv-page-header">
+        <div>
+          <h1>性能分析</h1>
+          <p>基于重建后的 Trace 统计耗时、吞吐与慢请求，无数据不填充虚构值。</p>
+        </div>
+      </header>
+      <Card title="筛选条件" size="small" className="nv-page-section">
+        <Form layout="inline" className="nv-filter-bar">
+          <Form.Item>
             <Select
               allowClear
               placeholder="全部服务"
@@ -48,6 +44,8 @@ export function PerformancePage() {
                 { value: 'erp', label: 'erp' },
               ]}
             />
+          </Form.Item>
+          <Form.Item>
             <Select
               value={hours}
               onChange={setHours}
@@ -57,11 +55,22 @@ export function PerformancePage() {
                 { value: 168, label: '近 7 天' },
               ]}
             />
-          </span>
-        }
-      >
-        <p>{String(data.note ?? '')}</p>
-        <Descriptions bordered column={2}>
+          </Form.Item>
+        </Form>
+      </Card>
+      <Card title="性能分析" className="nv-page-section">
+        {query.error ? (
+          <Alert type="error" showIcon title={(query.error as Error).message} />
+        ) : query.isLoading ? (
+          <div className="nv-page-loading">
+            <Spin />
+          </div>
+        ) : !data.sample_size ? (
+          <Empty description={String(data.note || '选定范围内没有重建后的 Trace')} />
+        ) : (
+          <>
+        <p style={{ margin: '0 0 16px', color: 'var(--nv-text-secondary)', fontSize: 13 }}>{String(data.note ?? '')}</p>
+        <Descriptions bordered column={2} size="small">
           <Descriptions.Item label="样本数">{display(data.sample_size)}</Descriptions.Item>
           <Descriptions.Item label="窗口(小时)">{display(data.window_hours)}</Descriptions.Item>
           <Descriptions.Item label="请求量">{display(data.request_count)}</Descriptions.Item>
@@ -83,9 +92,15 @@ export function PerformancePage() {
           <Descriptions.Item label="Token">{display(data.token_usage)}</Descriptions.Item>
           <Descriptions.Item label="估算成本">{display(data.estimated_cost)}</Descriptions.Item>
         </Descriptions>
+          </>
+        )}
       </Card>
-      <Card title="服务耗时排行">
+      {query.isLoading || query.error || !data.sample_size ? null : (
+      <>
+      <Card title="服务耗时排行" className="nv-page-section">
         <Table
+          size="middle"
+          scroll={{ x: 720 }}
           rowKey="source_service"
           dataSource={services}
           pagination={false}
@@ -99,8 +114,10 @@ export function PerformancePage() {
           ]}
         />
       </Card>
-      <Card title="慢请求排行">
+      <Card title="慢请求排行" className="nv-page-section">
         <Table
+          size="middle"
+          scroll={{ x: 640 }}
           rowKey={(row) => `${row.source_service}-${row.trace_id}`}
           dataSource={slow}
           pagination={false}
@@ -125,6 +142,8 @@ export function PerformancePage() {
           ]}
         />
       </Card>
-    </div>
+      </>
+      )}
+    </section>
   );
 }

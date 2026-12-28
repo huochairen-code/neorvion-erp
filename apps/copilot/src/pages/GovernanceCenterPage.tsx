@@ -53,10 +53,11 @@ export default function GovernanceCenterPage({ canManage }: { canManage: boolean
   const operationItems = Object.entries(operations.data ?? {}).map(([key, value]) => ({ key, value }));
 
   return (
+    <section className="nv-page">
     <Tabs items={[
       { key: 'operations', label: '运行态势', children: <Space direction="vertical" className="w-full" size="middle">
         <Alert type="info" showIcon message="30 秒自动刷新；这里只展示安全聚合指标，不展示 Prompt、密钥或思维过程。" />
-        <div className="grid gap-3 md:grid-cols-3">{operationItems.map((item) => <Card key={item.key}><Text type="secondary">{item.key}</Text><Title level={3}>{item.value}</Title></Card>)}</div>
+        <div className="nv-stat-grid">{operationItems.map((item) => <Card key={item.key} className="nv-page-section"><Text type="secondary">{item.key}</Text><Title level={3}>{item.value}</Title></Card>)}</div>
       </Space> },
       { key: 'models', label: '模型与 Provider', children: <Space direction="vertical" className="w-full" size="middle">
         <Table rowKey="id" loading={providers.isPending} dataSource={providers.data ?? []} pagination={false} columns={[
@@ -73,7 +74,7 @@ export default function GovernanceCenterPage({ canManage }: { canManage: boolean
       </Space> },
       { key: 'budget', label: '用量与预算', children: <Space direction="vertical" className="w-full">
         <Descriptions bordered column={2} items={quota.data ? Object.entries(quota.data).filter(([key]) => key !== 'id').map(([key, value]) => ({ key, label: key, children: String(value ?? '未知') })) : []} />
-        <Card title="本月真实 ModelCall 汇总"><pre className="overflow-auto text-xs">{JSON.stringify(usage.data ?? {}, null, 2)}</pre></Card>
+        <Card title="本月真实 ModelCall 汇总"><pre className="nv-code-plain">{JSON.stringify(usage.data ?? {}, null, 2)}</pre></Card>
         <Text type="secondary">Provider 未返回 Token 或未配置价格时明确显示未知，不按字符数伪造账单。</Text>
       </Space> },
       { key: 'policy', label: '策略与安全', children: <Space direction="vertical" className="w-full">
@@ -82,11 +83,12 @@ export default function GovernanceCenterPage({ canManage }: { canManage: boolean
       </Space> },
       { key: 'audit', label: '审计与数据', children: <Space direction="vertical" className="w-full">
         <Button disabled={!canManage} loading={retention.isPending} onClick={() => retention.mutate()}>运行保留策略 Dry Run</Button>
-        {retention.data && <Card><pre className="overflow-auto text-xs">{JSON.stringify(retention.data, null, 2)}</pre></Card>}
+        {retention.data && <Card><pre className="nv-code-plain">{JSON.stringify(retention.data, null, 2)}</pre></Card>}
         <Table rowKey={(row) => String(row.id)} loading={audits.isPending} dataSource={audits.data ?? []} columns={[
           { title: '时间', dataIndex: 'created_at' }, { title: '操作', dataIndex: 'action' }, { title: '对象', dataIndex: 'target_type' }, { title: '结果', dataIndex: 'outcome' },
         ]} />
       </Space> },
     ]} />
+    </section>
   );
 }

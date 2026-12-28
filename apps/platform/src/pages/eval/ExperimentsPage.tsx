@@ -27,27 +27,38 @@ export function ExperimentsPage() {
     },
     onError: (error: Error) => message.error(error.message),
   });
-  if (query.isLoading) return <Spin />;
-  if (query.error) return <Card>加载失败：{(query.error as Error).message}</Card>;
   const admin = me.data?.platform_role === 'ADMIN';
   return (
-    <div className="space-y-4">
-      <Alert
-        type="info"
-        showIcon
-        message="实验管理编排 Baseline 与 Variant，真正执行仍走评测引擎。LIVE 才会调用新模型或新 Prompt；历史重评不能证明新配置生效。"
-      />
-      <Card
-        title="实验列表"
-        extra={
-          admin ? (
+    <section className="nv-page">
+      <header className="nv-page-header">
+        <div>
+          <h1>实验管理</h1>
+          <p>编排 Baseline 与 Variant，真正执行仍走评测引擎。LIVE 才会调用新模型或新 Prompt。</p>
+        </div>
+        {admin ? (
+          <div className="nv-actions">
             <Button type="primary" onClick={() => navigate('/eval/experiments/new')}>
               创建实验
             </Button>
-          ) : null
-        }
-      >
+          </div>
+        ) : null}
+      </header>
+      <Alert
+        type="info"
+        showIcon
+        message="历史重评不能证明新配置生效。组合变量实验结果无法直接单因子归因。"
+      />
+      <Card title="实验列表" className="nv-page-section">
+        {query.error ? (
+          <Alert type="error" showIcon title={(query.error as Error).message} />
+        ) : query.isLoading ? (
+          <div className="nv-page-loading">
+            <Spin />
+          </div>
+        ) : (
         <Table
+          size="middle"
+          scroll={{ x: 1100 }}
           rowKey="id"
           dataSource={query.data?.items ?? []}
           onRow={(row) => ({ onClick: () => navigate(`/eval/experiments/${row.id}`) })}
@@ -97,7 +108,8 @@ export function ExperimentsPage() {
             },
           ]}
         />
+        )}
       </Card>
-    </div>
+    </section>
   );
 }

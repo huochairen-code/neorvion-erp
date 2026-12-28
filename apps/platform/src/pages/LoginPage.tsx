@@ -38,7 +38,7 @@ export function LoginPage() {
         <Typography.Paragraph type="secondary">
           使用 IAM 平台身份登录。普通租户管理员无法进入。
         </Typography.Paragraph>
-        <Form layout="vertical" onFinish={onFinish}>
+        <Form layout="vertical" className="nv-form-stack" onFinish={onFinish}>
           <Form.Item label="邮箱" name="email" rules={[{ required: true, type: 'email' }]}>
             <Input size="large" autoComplete="email" />
           </Form.Item>

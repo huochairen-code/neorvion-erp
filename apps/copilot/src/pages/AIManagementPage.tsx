@@ -72,7 +72,7 @@ export default function AIManagementPage() {
             children: (
               <Card>
                 <Space direction="vertical" size="middle">
-                  <DatabaseZap size={28} className="text-indigo-600" />
+                  <DatabaseZap size={28} style={{ color: 'var(--nv-primary)' }} />
                   <Title level={4} className="!mb-0">
                     Knowledge 检索评测
                   </Title>
@@ -95,7 +95,7 @@ export default function AIManagementPage() {
       children: (
         <Card>
           <Space direction="vertical">
-            <Route size={28} className="text-indigo-600" />
+            <Route size={28} style={{ color: 'var(--nv-primary)' }} />
             <Title level={4} className="!mb-0">
               Agent 运行追踪
             </Title>
@@ -114,7 +114,7 @@ export default function AIManagementPage() {
       children: (
         <Card>
           <Space direction="vertical">
-            <ShieldCheck size={28} className="text-emerald-600" />
+            <ShieldCheck size={28} style={{ color: 'var(--nv-success)' }} />
             <Text>所有管理接口继续由服务端 IAM 权限和租户隔离保护；隐藏菜单不是授权边界。</Text>
           </Space>
         </Card>
@@ -122,16 +122,15 @@ export default function AIManagementPage() {
     },
   ];
   return (
-    <div className="copilot-scroll h-full overflow-y-auto p-4 md:p-6">
-      <div className="mx-auto max-w-7xl">
-        <div className="mb-4">
-          <Title level={3} className="!mb-1">
-            AI 管理中心
-          </Title>
-          <Text type="secondary">面向授权管理员和开发测试人员的评测、运行追踪与安全治理入口。</Text>
-        </div>
+    <div className="nv-page-body copilot-scroll">
+      <section className="nv-page">
+        <header className="nv-page-header">
+          <div>
+            <h1>AI 管理中心</h1>
+            <p>面向授权管理员和开发测试人员的评测、运行追踪与安全治理入口。</p>
+          </div>
+        </header>
         <Alert
-          className="mb-4"
           type="info"
           showIcon
           message="两套评测保持独立"
@@ -142,7 +141,7 @@ export default function AIManagementPage() {
           onChange={(value) => setParams({ tab: value })}
           items={items}
         />
-      </div>
+      </section>
     </div>
   );
 }

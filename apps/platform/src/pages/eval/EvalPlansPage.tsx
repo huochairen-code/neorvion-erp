@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { App, Button, Card, Form, Input, InputNumber, Select, Space, Spin, Table, Tag } from 'antd';
+import { Alert, App, Button, Card, Form, Input, InputNumber, Select, Space, Spin, Table, Tag } from 'antd';
 import {
   createEvalPlan,
   getEvalPlans,
@@ -38,15 +38,21 @@ export function EvalPlansPage() {
     },
     onError: (error: Error) => message.error(error.message),
   });
-  if (plans.isLoading) return <Spin />;
-  if (plans.error) return <Card>加载失败：{(plans.error as Error).message}</Card>;
   const admin = me.data?.platform_role === 'ADMIN';
   return (
-    <div className="space-y-4">
+    <section className="nv-page">
+      <header className="nv-page-header">
+        <div>
+          <h1>持续评测计划</h1>
+          <p>按间隔或版本事件触发评测。默认 REPLAY，不会擅自改成 LIVE。</p>
+        </div>
+      </header>
+      {plans.error ? <Alert type="error" showIcon title={(plans.error as Error).message} /> : null}
       {admin ? (
-        <Card title="创建持续评测计划">
+        <Card title="创建持续评测计划" className="nv-page-section">
           <Form
             layout="vertical"
+            className="nv-form-stack"
             onFinish={(values) =>
               create.mutate({
                 name: values.name,
@@ -96,11 +102,17 @@ export function EvalPlansPage() {
           </Form>
         </Card>
       ) : null}
-      <Card title="持续评测计划">
-        {(plans.data ?? []).length === 0 ? (
+      <Card title="持续评测计划" className="nv-page-section">
+        {plans.isLoading ? (
+          <div className="nv-page-loading">
+            <Spin />
+          </div>
+        ) : (plans.data ?? []).length === 0 ? (
           <p>还没有评测计划</p>
         ) : (
           <Table
+            size="middle"
+            scroll={{ x: 860 }}
             rowKey="id"
             dataSource={plans.data ?? []}
             columns={[
@@ -142,6 +154,6 @@ export function EvalPlansPage() {
           />
         )}
       </Card>
-    </div>
+    </section>
   );
 }

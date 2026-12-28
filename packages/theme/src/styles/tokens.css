@@ -258,3 +258,102 @@ body {
 .nv-page-section {
   min-width: 0;
 }
+
+/* Copilot workbench pages do not inherit Platform content padding. */
+.nv-page-body {
+  box-sizing: border-box;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  padding: var(--nv-space-page);
+}
+
+.nv-stat-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: var(--nv-space-card);
+  min-width: 0;
+}
+
+.nv-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--nv-space-inline);
+}
+
+.nv-page-header .nv-actions {
+  flex-shrink: 0;
+}
+
+.nv-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--nv-space-component);
+  min-width: 0;
+}
+
+.nv-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--nv-space-inline) var(--nv-space-component);
+}
+
+.nv-filter-bar:not(.ant-form-inline) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--nv-space-inline) var(--nv-space-component);
+}
+
+.nv-page .ant-tabs-top > .ant-tabs-nav {
+  margin-bottom: var(--nv-space-component);
+}
+
+.nv-form-stack.ant-form-vertical .ant-form-item {
+  margin-bottom: var(--nv-space-component);
+}
+
+.nv-form-stack.ant-form-vertical .ant-form-item:last-child {
+  margin-bottom: 0;
+}
+
+.nv-dialog-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--nv-space-component);
+  min-width: 0;
+}
+
+.nv-page-loading {
+  min-height: 160px;
+  display: grid;
+  place-items: center;
+}
+
+.nv-code {
+  margin: 0;
+  max-height: 16rem;
+  overflow: auto;
+  padding: var(--nv-space-inline);
+  border-radius: var(--nv-radius-control);
+  background: var(--nv-code-bg);
+  color: var(--nv-code-text);
+  font-size: 12px;
+  white-space: pre-wrap;
+}
+
+.nv-code-plain {
+  margin: 0;
+  max-height: 16rem;
+  overflow: auto;
+  padding: var(--nv-space-inline);
+  border-radius: var(--nv-radius-control);
+  background: var(--nv-bg-layout);
+  color: var(--nv-text-primary);
+  border: 1px solid var(--nv-border);
+  font-size: 12px;
+  white-space: pre-wrap;
+}

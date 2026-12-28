@@ -1,16 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import {
-  Alert,
-  Button,
-  Card,
-  Empty,
-  Segmented,
-  Space,
-  Statistic,
-  Table,
-  Tag,
-  Typography,
-} from 'antd';
+import { Alert, Button, Card, Empty, Segmented, Statistic, Table, Tag } from 'antd';
 import { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { listExecutions } from '@/api/executions';
@@ -24,7 +13,6 @@ import { WorkflowListPage } from '@/pages/WorkflowListPage';
 import { useCopilotStore } from '@/store';
 import type { ActionExecution } from '@/types';
 
-const { Text, Title } = Typography;
 type TabKey = 'all' | 'pending' | 'drafts' | 'approvals' | 'executions' | 'workflows';
 
 const TAB_KEYS = new Set<TabKey>([
@@ -96,16 +84,14 @@ export default function TaskCenterPage() {
   const switchTab = (value: string | number) =>
     setParams(value === 'all' ? {} : { tab: String(value) });
   return (
-    <div className="copilot-scroll h-full overflow-y-auto p-4 md:p-6">
-      <div className="mx-auto max-w-7xl">
-        <div className="mb-4">
-          <Title level={3} className="!mb-1">
-            我的任务
-          </Title>
-          <Text type="secondary">
-            在一个工作区查看草稿、审批执行与业务流程；底层仍使用原 V5–V7 状态机。
-          </Text>
-        </div>
+    <div className="nv-page-body copilot-scroll">
+      <section className="nv-page">
+        <header className="nv-page-header">
+          <div>
+            <h1>我的任务</h1>
+            <p>在一个工作区查看草稿、审批执行与业务流程；底层仍使用原 V5–V7 状态机。</p>
+          </div>
+        </header>
         <Segmented
           block
           value={tab}
@@ -119,29 +105,30 @@ export default function TaskCenterPage() {
             { label: '流程进度', value: 'workflows' },
           ]}
         />
-        <div className="mt-4">
           {tab === 'all' ? (
             <>
-              <div className="mb-4 grid gap-3 sm:grid-cols-3">
-                <Card>
+              <div className="nv-stat-grid">
+                <Card className="nv-page-section">
                   <Statistic title="业务草稿" value={proposals.data?.total ?? 0} />
                 </Card>
-                <Card>
+                <Card className="nv-page-section">
                   <Statistic title="审批与执行" value={executions.data?.total ?? 0} />
                 </Card>
-                <Card>
+                <Card className="nv-page-section">
                   <Statistic title="业务流程" value={workflows.data?.total ?? 0} />
                 </Card>
               </div>
               <Alert
-                className="mb-3"
                 type="info"
                 showIcon
                 message="跨模块汇总说明"
                 description="列表聚合各来源当前已加载结果，用于工作概览；各模块保持独立分页与状态，不宣称全局精确分页。"
               />
               {rows.length ? (
+                <Card className="nv-page-section">
                 <Table
+                  size="middle"
+                  scroll={{ x: 960 }}
                   rowKey="key"
                   dataSource={rows}
                   pagination={{ pageSize: 12 }}
@@ -172,6 +159,7 @@ export default function TaskCenterPage() {
                     },
                   ]}
                 />
+                </Card>
               ) : (
                 <Empty description="暂无任务" />
               )}
@@ -185,11 +173,10 @@ export default function TaskCenterPage() {
           ) : (
             <WorkflowListPage />
           )}
-        </div>
         {executionId ? (
           <ExecutionDetail id={executionId} open onClose={() => setExecutionId(undefined)} />
         ) : null}
-      </div>
+      </section>
     </div>
   );
 }
@@ -202,9 +189,11 @@ function ExecutionListPanel({
   onOpen: (id: number) => void;
 }) {
   return (
-    <Card title="执行记录">
+    <Card title="执行记录" className="nv-page-section">
       {rows.length ? (
         <Table
+          size="middle"
+          scroll={{ x: 720 }}
           rowKey="id"
           dataSource={rows}
           pagination={{ pageSize: 12 }}
@@ -216,11 +205,11 @@ function ExecutionListPanel({
             {
               title: '操作',
               render: (_, x) => (
-                <Space>
+                <div className="nv-actions">
                   <Button size="small" onClick={() => onOpen(x.id)}>
                     结果与审计
                   </Button>
-                </Space>
+                </div>
               ),
             },
           ]}

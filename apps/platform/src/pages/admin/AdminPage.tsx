@@ -16,9 +16,17 @@ export function AdminPage() {
     onError: (error: Error) => message.error(error.message),
   });
   return (
-    <div className="space-y-4">
-      <Card title="平台权限">
+    <section className="nv-page">
+      <header className="nv-page-header">
+        <div>
+          <h1>平台管理</h1>
+          <p>管理平台角色与授权租户，不改变 IAM 租户内权限模型。</p>
+        </div>
+      </header>
+      <Card title="平台权限" className="nv-page-section">
         <Table
+          size="middle"
+          scroll={{ x: 720 }}
           rowKey="id"
           loading={users.isLoading}
           dataSource={users.data ?? []}
@@ -44,8 +52,10 @@ export function AdminPage() {
           ]}
         />
       </Card>
-      <Card title="租户查看">
+      <Card title="租户查看" className="nv-page-section">
         <Table
+          size="middle"
+          scroll={{ x: 640 }}
           rowKey="id"
           loading={tenants.isLoading}
           dataSource={tenants.data ?? []}
@@ -57,6 +67,6 @@ export function AdminPage() {
           ]}
         />
       </Card>
-    </div>
+    </section>
   );
 }

@@ -9,7 +9,6 @@ import {
   Drawer,
   Empty,
   Select,
-  Space,
   Spin,
   Table,
   Tag,
@@ -78,16 +77,28 @@ function statusColor(status?: string) {
 export function EvalOverviewPage() {
   const tenantId = useFilterStore((s) => s.tenantId);
   const query = useQuery({ queryKey: ['eval-overview', tenantId], queryFn: getEvalOverview });
-  if (query.isLoading) return <Spin />;
-  if (query.error) return <Card>加载失败：{(query.error as Error).message}</Card>;
   const jobs = (query.data?.recent_jobs as Array<Record<string, string>>) ?? [];
   return (
-    <Card title="评测概览">
-      <p>对象 {String(query.data?.target_count ?? 0)}，任务 {String(query.data?.job_count ?? 0)}</p>
-      {jobs.length === 0 ? (
+    <section className="nv-page">
+      <header className="nv-page-header">
+        <div>
+          <h1>评测概览</h1>
+          <p>对象 {String(query.data?.target_count ?? 0)}，任务 {String(query.data?.job_count ?? 0)}</p>
+        </div>
+      </header>
+      <Card title="最近任务" className="nv-page-section">
+      {query.error ? (
+        <Alert type="error" showIcon title={(query.error as Error).message} />
+      ) : query.isLoading ? (
+        <div className="nv-page-loading">
+          <Spin />
+        </div>
+      ) : jobs.length === 0 ? (
         <Empty description="还没有评测任务" />
       ) : (
         <Table
+          size="middle"
+          scroll={{ x: 640 }}
           rowKey="id"
           dataSource={jobs}
           columns={[
@@ -98,7 +109,8 @@ export function EvalOverviewPage() {
           ]}
         />
       )}
-    </Card>
+      </Card>
+    </section>
   );
 }
 
@@ -142,21 +154,24 @@ export function EvalTargetsPage() {
     },
     onError: (error: Error) => message.error(error.message),
   });
-  if (targets.isLoading) return <Spin />;
   return (
-    <div className="space-y-4">
+    <section className="nv-page">
+      <header className="nv-page-header">
+        <div>
+          <h1>对象与任务</h1>
+          <p>LIVE 表示真实运行，E2E 表示覆盖范围，二者不是互斥。REPLAY 只重新打分，不会重跑 Agent。</p>
+        </div>
+      </header>
       <Alert
         type="info"
         showIcon
-        message="LIVE 表示真实运行，E2E 表示覆盖范围，二者不是互斥。REPLAY 只重新打分，不会重跑 Agent。写操作默认禁止。"
+        message="写操作默认禁止。创建任务时请先选择运行模式、覆盖范围与是否启用 LLM 裁判。"
       />
-      <Card
-        title="评测对象及数据集"
-        extra={
-          <Space wrap>
-            <Select className="w-56" value={executionKind} options={MODE_OPTIONS} onChange={setExecutionKind} />
+      <Card title="执行选项" size="small" className="nv-page-section">
+        <div className="nv-toolbar">
+            <Select style={{ width: 224 }} value={executionKind} options={MODE_OPTIONS} onChange={setExecutionKind} />
             <Select
-              className="w-40"
+              style={{ width: 160 }}
               value={executionKind === 'END_TO_END' ? 'E2E' : coverageScope}
               disabled={executionKind === 'END_TO_END'}
               options={[
@@ -173,10 +188,17 @@ export function EvalTargetsPage() {
                 从源服务同步
               </Button>
             ) : null}
-          </Space>
-        }
-      >
+        </div>
+      </Card>
+      <Card title="评测对象及数据集" className="nv-page-section">
+        {targets.isLoading ? (
+          <div className="nv-page-loading">
+            <Spin />
+          </div>
+        ) : (
         <Table
+          size="middle"
+          scroll={{ x: 860 }}
           rowKey="id"
           dataSource={targets.data ?? []}
           columns={[
@@ -198,9 +220,12 @@ export function EvalTargetsPage() {
             },
           ]}
         />
+        )}
       </Card>
-      <Card title="评测任务列表">
+      <Card title="评测任务列表" className="nv-page-section">
         <Table
+          size="middle"
+          scroll={{ x: 1100 }}
           rowKey="id"
           dataSource={jobs.data?.items ?? []}
           onRow={(row) => ({ onClick: () => navigate(`/eval/jobs/${row.id}`) })}
@@ -224,7 +249,7 @@ export function EvalTargetsPage() {
           ]}
         />
       </Card>
-    </div>
+    </section>
   );
 }
 
@@ -262,8 +287,6 @@ export function EvalJobDetailPage() {
     },
     onError: (error: Error) => message.error(error.message),
   });
-  if (query.isLoading) return <Spin />;
-  if (query.error) return <Card>加载失败：{(query.error as Error).message}</Card>;
   const job = query.data?.job;
   const failed = query.data?.failed_cases ?? [];
   const cases = query.data?.cases ?? [];
@@ -273,7 +296,23 @@ export function EvalJobDetailPage() {
   const evaluators = query.data?.evaluators ?? [];
   const mock = job?.execution_kind === 'MOCK';
   return (
-    <div className="space-y-4">
+    <section className="nv-page">
+      <header className="nv-page-header">
+        <div>
+          <h1>评测任务 #{job?.id ?? id}</h1>
+          <p>查看维度通过率、失败样本与评估器明细。MOCK 结果不得作为真实模型能力报告。</p>
+        </div>
+      </header>
+      {query.error ? (
+        <Alert type="error" showIcon title={(query.error as Error).message} />
+      ) : query.isLoading ? (
+        <Card className="nv-page-section">
+          <div className="nv-page-loading">
+            <Spin />
+          </div>
+        </Card>
+      ) : (
+        <>
       {mock ? (
         <Alert type="warning" showIcon message="MOCK 结果不得作为真实模型能力报告。" />
       ) : job?.execution_kind === 'REPLAY' || job?.replay_of_job_id ? (
@@ -282,9 +321,10 @@ export function EvalJobDetailPage() {
         <Alert type="success" showIcon message="LIVE 表示源服务真实执行。E2E 表示覆盖完整业务链路。写工具默认禁止。" />
       )}
       <Card
-        title={`评测任务 #${job?.id}`}
+        title="任务摘要"
+        className="nv-page-section"
         extra={
-          <Space>
+          <div className="nv-actions">
             {me.data?.platform_role === 'ADMIN' && job?.status && ['SUCCESS', 'FAILED', 'PARTIAL'].includes(job.status) ? (
               <Button loading={rescore.isPending} onClick={() => rescore.mutate()}>
                 重评（不重跑 Agent）
@@ -295,7 +335,7 @@ export function EvalJobDetailPage() {
                 取消任务
               </Button>
             ) : null}
-          </Space>
+          </div>
         }
       >
         <Descriptions column={2}>
@@ -343,7 +383,7 @@ export function EvalJobDetailPage() {
           SKIPPED/ERROR 不计入通过率。安全硬失败一票否决。估算消耗不得当作账单。
         </p>
       </Card>
-      <Card title="各评测维度">
+      <Card title="各评测维度" className="nv-page-section">
         {Object.keys(dimensions).length === 0 ? (
           <Empty description="任务完成后才会汇总维度通过率" />
         ) : (
@@ -375,7 +415,7 @@ export function EvalJobDetailPage() {
           有效样本 {String(latency.sample_size ?? 0)}
         </p>
       </Card>
-      <Card title="失败样本">
+      <Card title="失败样本" className="nv-page-section">
         {failed.length === 0 ? (
           <Empty description="没有失败样本，或任务仍在运行" />
         ) : (
@@ -398,7 +438,7 @@ export function EvalJobDetailPage() {
           />
         )}
       </Card>
-      <Card title="样本级结果">
+      <Card title="样本级结果" className="nv-page-section">
         <Table
           rowKey="id"
           dataSource={cases}
@@ -429,7 +469,7 @@ export function EvalJobDetailPage() {
         />
       </Card>
       {evaluators.length > 0 ? (
-        <Card title="评估器明细">
+        <Card title="评估器明细" className="nv-page-section">
           <Table
             rowKey={(row) => `${row.case_result_id}-${row.evaluator_key}`}
             dataSource={evaluators}
@@ -450,6 +490,7 @@ export function EvalJobDetailPage() {
         </Card>
       ) : null}
       <Drawer width={720} title={`样本 #${caseId ?? ''}`} open={caseId != null} onClose={() => setCaseId(undefined)}>
+        <div className="nv-dialog-stack">
         {caseQuery.isLoading ? (
           <Spin />
         ) : caseQuery.error ? (
@@ -459,8 +500,11 @@ export function EvalJobDetailPage() {
         ) : (
           <Empty />
         )}
+        </div>
       </Drawer>
-    </div>
+        </>
+      )}
+    </section>
   );
 }
 
@@ -479,7 +523,7 @@ function CaseDetailView({
   const evaluators = (data.evaluators as Array<Record<string, unknown>>) || [];
   const traceId = data.trace_id ? String(data.trace_id) : '';
   return (
-    <div className="space-y-3">
+    <div className="nv-stack">
       <Descriptions column={1} size="small">
         <Descriptions.Item label="用户问题">{String(data.question || actual.question || '-')}</Descriptions.Item>
         <Descriptions.Item label="期望">{JSON.stringify(expected)}</Descriptions.Item>

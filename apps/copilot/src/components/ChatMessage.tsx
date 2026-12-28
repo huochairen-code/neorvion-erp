@@ -73,9 +73,9 @@ export const ChatMessage = memo(function ChatMessage({
   const showViewRun = (abnormal || connectionFailed) && showDetails && onViewRun;
   return (
     <div className={`copilot-fade flex ${isUser ? 'justify-end' : 'justify-start'}`}>
-      <div className={`max-w-[min(100%,720px)] ${isUser ? '' : 'w-full'}`}>
+      <div className={`min-w-0 ${isUser ? 'max-w-[85%]' : 'w-full max-w-full'}`}>
         {isUser ? (
-          <div className="rounded-[20px] bg-[var(--nv-bg-selected)] px-4 py-3 text-[15px] leading-7 text-[color:var(--nv-text-primary)] shadow-[0_6px_16px_color-mix(in_srgb,var(--nv-primary)_12%,transparent)]">
+          <div className="rounded-[var(--nv-radius-composer)] bg-[var(--nv-bg-selected)] px-4 py-3 text-[15px] leading-7 text-[color:var(--nv-text-primary)]">
             <div className="whitespace-pre-wrap break-words">{message.content}</div>
           </div>
         ) : (

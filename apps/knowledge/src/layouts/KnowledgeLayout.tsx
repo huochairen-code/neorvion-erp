@@ -14,7 +14,7 @@ import {
 } from '@ant-design/icons';
 import { ThemeSettingsTrigger } from '@neorvion/theme';
 import { Layout, Menu, Space, Tag } from 'antd';
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { isEmbeddedInWujie } from '@/lib/runtime';
 
@@ -25,31 +25,37 @@ interface KnowledgeLayoutProps {
 }
 
 export function KnowledgeLayout({ children }: KnowledgeLayoutProps) {
+  const [collapsed, setCollapsed] = useState(false);
   const embedded = isEmbeddedInWujie();
   const navigate = useNavigate();
   const location = useLocation();
-  const selectedKey = (
-    [
-      '/search',
-      '/chat',
-      '/retrieval-test',
-      '/datasets',
-      '/experiments/compare',
-      '/experiments',
-      '/stats',
-      '/recycle',
-      '/api-keys',
-      '/audit',
-      '/models',
-      '/tasks',
-      '/bases',
-    ] as const
-  ).find((path) => location.pathname === path || location.pathname.startsWith(`${path}/`)) ?? '/workbench';
+  const selectedKey =
+    (
+      [
+        '/search',
+        '/chat',
+        '/retrieval-test',
+        '/datasets',
+        '/experiments/compare',
+        '/experiments',
+        '/stats',
+        '/recycle',
+        '/api-keys',
+        '/audit',
+        '/models',
+        '/tasks',
+        '/bases',
+      ] as const
+    ).find((path) => location.pathname === path || location.pathname.startsWith(`${path}/`)) ??
+    '/workbench';
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden bg-[var(--nv-bg-layout)]">
       {embedded ? null : (
-        <header className="flex shrink-0 items-center justify-between px-4 py-3" style={{ background: 'var(--nv-bg-header)' }}>
+        <header
+          className="flex shrink-0 items-center justify-between px-4 py-3"
+          style={{ background: 'var(--nv-bg-header)' }}
+        >
           <span className="text-sm font-semibold" style={{ color: 'var(--nv-text-header)' }}>
             Neorvion Knowledge · 独立运行
           </span>
@@ -60,11 +66,17 @@ export function KnowledgeLayout({ children }: KnowledgeLayoutProps) {
         </header>
       )}
       <Layout className="min-h-0 flex-1 overflow-hidden">
-        <Sider width={200} className="border-r border-[color:var(--nv-border)]">
+        <Sider
+          width={208}
+          collapsible
+          collapsed={collapsed}
+          onCollapse={setCollapsed}
+          className="border-r border-[color:var(--nv-border)]"
+        >
           <Menu
             mode="inline"
             selectedKeys={[selectedKey]}
-            className="h-full border-none pt-3"
+            className="h-full overflow-y-auto border-none pt-3"
             items={[
               { key: '/workbench', icon: <HomeOutlined />, label: '工作台' },
               {

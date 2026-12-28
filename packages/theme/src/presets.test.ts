@@ -13,9 +13,9 @@ describe('THEME_PRESETS', () => {
 
   it('种子色与产品规范一致', () => {
     const expectSeed = {
-      'classic-light': ['#F5F7FA', '#FFFFFF', '#303846', '#1677FF', 'light'],
+      'classic-light': ['#F4F6F7', '#FFFFFF', '#303846', '#237867', 'light'],
       'soft-light': ['#EAEDEB', '#F5F5F0', '#3D4642', '#568575', 'light'],
-      'soft-dark': ['#181A1F', '#22252B', '#D5D9E0', '#779DEC', 'dark'],
+      'soft-dark': ['#181C21', '#22272D', '#D5D9E0', '#7CBEA9', 'dark'],
       graphite: ['#141414', '#202020', '#D9D9D9', '#8B9FC8', 'dark'],
       ocean: ['#111827', '#1E293B', '#D7E0ED', '#60A5FA', 'dark'],
       'warm-gray': ['#E8E3D9', '#F3EFE6', '#514B42', '#9B7955', 'light'],

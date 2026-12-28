@@ -85,15 +85,15 @@ body {
   background: transparent;
 }
 
-/* Wujie Shadow DOM 里 Tailwind v4 渐变变量不生效，主色按钮用普通 linear-gradient。 */
+/* Solid primary action, inherited from the shared theme. */
 .copilot-accent-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 0.5rem;
   color: var(--nv-primary-text);
-  background: linear-gradient(135deg, var(--nv-primary) 0%, var(--nv-primary-hover) 100%);
-  box-shadow: 0 8px 18px color-mix(in srgb, var(--nv-primary) 28%, transparent);
+  background: var(--nv-primary);
+
   border: 0;
   cursor: pointer;
 }
@@ -117,7 +117,7 @@ body {
   color: var(--nv-error);
   background: color-mix(in srgb, var(--nv-error) 12%, var(--nv-bg-container));
   border: 1px solid color-mix(in srgb, var(--nv-error) 35%, var(--nv-bg-container));
-  border-radius: 999px;
+  border-radius: var(--nv-radius-control);
   cursor: pointer;
 }
 
@@ -126,12 +126,7 @@ body {
 }
 
 .copilot-composer-fade {
-  background: linear-gradient(
-    to top,
-    var(--nv-bg-layout) 0%,
-    color-mix(in srgb, var(--nv-bg-layout) 92%, transparent) 55%,
-    transparent 100%
-  );
+  background: var(--nv-bg-layout);
 }
 
 .copilot-prompt-icon {
@@ -141,5 +136,60 @@ body {
 
 .group:hover .copilot-prompt-icon {
   color: var(--nv-primary-text);
-  background: linear-gradient(135deg, var(--nv-primary) 0%, var(--nv-primary-hover) 100%);
+  background: var(--nv-primary);
+}
+
+.copilot-sidebar {
+  background: var(--nv-bg-sidebar);
+}
+.copilot-module-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 0 8px;
+  overflow-y: auto;
+  flex-shrink: 1;
+}
+.copilot-module-items {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.copilot-menu-item {
+  min-height: var(--nv-menu-height);
+  font-size: var(--nv-menu-font-size);
+}
+.copilot-composer {
+  border-radius: var(--nv-radius-composer);
+}
+.copilot-composer:focus-within {
+  border-color: var(--nv-focus);
+}
+.copilot-composer-fade {
+  padding-top: 12px;
+}
+.copilot-error {
+  width: calc(100% - 32px);
+}
+.copilot-menu-item > svg {
+  flex-shrink: 0;
+  width: var(--nv-menu-icon-size);
+  height: var(--nv-menu-icon-size);
+}
+@media (max-height: 720px) {
+  .copilot-module-nav {
+    max-height: 40vh;
+  }
+}
+.copilot-popup-shadow {
+  box-shadow: 0 4px 14px color-mix(in srgb, var(--nv-text-primary) 12%, transparent);
+}
+.copilot-agent-panel {
+  margin-bottom: 12px;
+  border-radius: var(--nv-radius-card);
+}
+.copilot-agent-details {
+  display: flex;
+  flex-direction: column;
+  gap: var(--nv-space-inline);
 }

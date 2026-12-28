@@ -75,7 +75,7 @@ export function AgentExecutionPanel({ runs, toolRuns = [] }: { runs: AgentRun[];
   if (!visible.length) return null;
   return (
     <Collapse
-      className="mb-3!"
+      className="copilot-agent-panel"
       size="small"
       defaultActiveKey={visible.map((run) => String(run.id))}
       items={visible.map((run) => {
@@ -90,42 +90,42 @@ export function AgentExecutionPanel({ runs, toolRuns = [] }: { runs: AgentRun[];
             </span>
           ),
           children: (
-            <div className="space-y-2">
-              {run.route_reason ? <div className="text-xs text-slate-500">{run.route_reason}</div> : null}
+            <div className="copilot-agent-details">
+              {run.route_reason ? <div className="text-xs text-[color:var(--nv-text-secondary)]">{run.route_reason}</div> : null}
               {(() => {
                 const stats = usageLine(run)
-                return stats.length ? <div className="text-xs text-slate-500">{stats.join(' · ')}</div> : null
+                return stats.length ? <div className="text-xs text-[color:var(--nv-text-secondary)]">{stats.join(' · ')}</div> : null
               })()}
-              {run.request_id ? <div className="text-xs text-slate-400">Trace {run.request_id}</div> : null}
+              {run.request_id ? <div className="text-xs text-[color:var(--nv-text-secondary)]">Trace {run.request_id}</div> : null}
               {run.stop_reason || run.error_code ? (
-                <div className="text-xs text-red-600">{policyStopReason(run.error_code ?? 0, run.stop_reason)}</div>
+                <div className="text-xs text-[color:var(--nv-error)]">{policyStopReason(run.error_code ?? 0, run.stop_reason)}</div>
               ) : null}
-              {run.loop_kind ? <div className="text-xs text-amber-700">循环类型：{run.loop_kind}</div> : null}
+              {run.loop_kind ? <div className="text-xs text-[color:var(--nv-warning)]">循环类型：{run.loop_kind}</div> : null}
               {run.interrupt_reason === 'cancel_requested' ? (
-                <div className="text-xs text-slate-500">取消请求已接收，正在停止后续调度</div>
+                <div className="text-xs text-[color:var(--nv-text-secondary)]">取消请求已接收，正在停止后续调度</div>
               ) : null}
               {run.tasks.length ? (
                 run.tasks.map((task) => {
                   const tools = toolRuns.filter((item) => item.agent_task_id === task.task_id);
                   return (
-                    <div key={task.task_id} className="rounded-lg border border-slate-100 p-2 text-xs">
+                    <div key={task.task_id} className="rounded-[var(--nv-radius-control)] border border-[color:var(--nv-border)] p-2 text-xs">
                       <div className="flex items-center justify-between">
                         <b>{LABELS[task.agent_name] ?? task.agent_name}</b>
                         <Tag color={taskColor(task.status)}>{agentTaskStatusLabel(task.status) || task.status}</Tag>
                       </div>
-                      <div className="mt-1 text-slate-500">
+                      <div className="mt-1 text-[color:var(--nv-text-secondary)]">
                         工具 {task.tool_calls} · 证据 {task.evidence_count} · 模型 {task.model_calls} ·{' '}
                         {task.duration_ms ?? '-'} ms
                       </div>
                       {tools.length ? (
-                        <div className="mt-1 text-slate-500">{tools.map((item) => item.tool_name).join('、')}</div>
+                        <div className="mt-1 text-[color:var(--nv-text-secondary)]">{tools.map((item) => item.tool_name).join('、')}</div>
                       ) : null}
-                      {task.error_code ? <div className="mt-1 text-red-600">错误码：{task.error_code}</div> : null}
+                      {task.error_code ? <div className="mt-1 text-[color:var(--nv-error)]">错误码：{task.error_code}</div> : null}
                     </div>
                   );
                 })
               ) : (
-                <div className="text-xs text-slate-500">暂无已完成的 Agent 子任务。</div>
+                <div className="text-xs text-[color:var(--nv-text-secondary)]">暂无已完成的 Agent 子任务。</div>
               )}
             </div>
           ),

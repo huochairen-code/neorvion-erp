@@ -18,15 +18,15 @@ export const WCAG_AA_NORMAL = 4.5;
 export const WCAG_AA_LARGE = 3;
 
 export const RECOMMENDED_BACKGROUNDS = {
-  light: ['#F5F7FA', '#EAEDEB', '#E8E3D9', '#F8FAFC', '#FFFFFF', '#F3F5F8'],
-  dark: ['#181A1F', '#141414', '#111827', '#0F172A', '#1E1E1E', '#22252B'],
+  light: ['#F4F6F7', '#EAEDEB', '#E8E3D9', '#F8FAFC', '#FFFFFF', '#F3F5F8'],
+  dark: ['#181C21', '#141414', '#111827', '#0F172A', '#1E1E1E', '#22272D'],
 } as const;
 
 export const RECOMMENDED_PRIMARIES = [
-  '#1677FF',
+  '#237867',
   '#0F4C81',
   '#568575',
-  '#779DEC',
+  '#7CBEA9',
   '#8B9FC8',
   '#60A5FA',
   '#9B7955',

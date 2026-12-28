@@ -27,3 +27,70 @@ body {
   color: var(--nv-text-primary);
   font-family: 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
 }
+
+.platform-brand strong {
+  font-size: 15px;
+  white-space: nowrap;
+}
+.platform-brand > span {
+  padding-left: 12px;
+  border-left: 1px solid var(--nv-border);
+  color: var(--nv-text-secondary);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.platform-user {
+  color: var(--nv-text-secondary);
+  font-size: 13px;
+  white-space: nowrap;
+}
+.platform-secondary {
+  border-right: 1px solid var(--nv-border);
+  min-height: 0;
+}
+.platform-secondary .ant-layout-sider-children {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.platform-secondary-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 48px;
+  padding: 0 12px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--nv-text-secondary);
+}
+.platform-secondary .ant-menu {
+  flex: 1;
+  overflow: auto;
+  border-inline-end: 0;
+}
+.platform-content {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  padding: var(--nv-space-page);
+}
+.platform-runtime-table .ant-table-thead > tr > th {
+  font-size: 12px;
+  font-weight: 600;
+}
+.platform-runtime-table .ant-table-tbody > tr > td {
+  font-size: 13px;
+}
+@media (max-width: 1200px) {
+  .platform-user,
+  .platform-brand > span {
+    display: none;
+  }
+}
+
+.platform-runtime-loading {
+  min-height: 160px;
+  display: grid;
+  place-items: center;
+}

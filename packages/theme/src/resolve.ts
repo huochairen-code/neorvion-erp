@@ -32,7 +32,10 @@ export function readSystemColorScheme(
   }
 }
 
-function seedFromPreference(preference: ThemePreference, systemScheme: ColorScheme): {
+function seedFromPreference(
+  preference: ThemePreference,
+  systemScheme: ColorScheme,
+): {
   seed: ThemeSeed;
   presetId: ThemePresetId;
   source: ResolvedTheme['source'];
@@ -47,14 +50,15 @@ function seedFromPreference(preference: ThemePreference, systemScheme: ColorSche
       primary: preference.custom.primary,
       container:
         preference.custom.container ??
-        (preference.custom.colorScheme === 'dark' ? '#22252B' : '#FFFFFF'),
-      text: preference.custom.text ?? (preference.custom.colorScheme === 'dark' ? '#D5D9E0' : '#303846'),
+        (preference.custom.colorScheme === 'dark' ? '#22272D' : '#FFFFFF'),
+      text:
+        preference.custom.text ??
+        (preference.custom.colorScheme === 'dark' ? '#D5D9E0' : '#303846'),
       colorScheme: preference.custom.colorScheme,
     });
     return { seed: derived.seed, presetId: 'custom', source: 'standalone' };
   }
-  const presetId =
-    preference.presetId === 'custom' ? DEFAULT_PRESET_ID : preference.presetId;
+  const presetId = preference.presetId === 'custom' ? DEFAULT_PRESET_ID : preference.presetId;
   return { seed: getPresetSeed(presetId), presetId, source: 'standalone' };
 }
 
@@ -69,7 +73,8 @@ export function resolveTheme(input: ResolveThemeInput): ResolvedTheme {
     tokens: derived.tokens,
     revision: input.revision,
     originId: input.originId,
-    source: input.source === 'snapshot' ? 'snapshot' : source === 'system' ? 'system' : input.source,
+    source:
+      input.source === 'snapshot' ? 'snapshot' : source === 'system' ? 'system' : input.source,
   };
 }
 

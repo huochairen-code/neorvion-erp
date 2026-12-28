@@ -2,28 +2,28 @@
 :root,
 :host {
   color-scheme: light;
-  --nv-bg-layout: #f5f7fa;
+  --nv-bg-layout: #f4f6f7;
   --nv-bg-container: #ffffff;
   --nv-bg-elevated: #ffffff;
   --nv-bg-sidebar: #ffffff;
-  --nv-bg-header: #0d3f8f;
+  --nv-bg-header: #20262d;
   --nv-text-primary: #303846;
   --nv-text-secondary: #667085;
   --nv-text-disabled: #98a2b3;
   --nv-text-header: #ffffff;
   --nv-border: #e4e7ec;
-  --nv-primary: #1677ff;
-  --nv-primary-hover: #4096ff;
-  --nv-primary-active: #0958d9;
+  --nv-primary: #237867;
+  --nv-primary-hover: #328776;
+  --nv-primary-active: #1c6959;
   --nv-primary-text: #ffffff;
-  --nv-bg-hover: #e6f4ff;
-  --nv-bg-active: #bae0ff;
-  --nv-bg-selected: #e6f4ff;
-  --nv-focus: #1677ff;
+  --nv-bg-hover: #e5f1ed;
+  --nv-bg-active: #d4e7df;
+  --nv-bg-selected: #e5f1ed;
+  --nv-focus: #237867;
   --nv-success: #389e0d;
   --nv-warning: #d48806;
   --nv-error: #cf1322;
-  --nv-info: #1677ff;
+  --nv-info: #237867;
   --nv-skeleton: #f0f2f5;
   --nv-overlay: rgba(0, 0, 0, 0.45);
   --nv-code-bg: #0f172a;
@@ -63,4 +63,198 @@ body {
 
 *::-webkit-scrollbar-track {
   background: transparent;
+}
+
+/* Shared workbench geometry (also available inside Wujie shadow roots). */
+:root,
+:host {
+  --nv-rail-width: 80px;
+  --nv-rail-item-size: 68px;
+  --nv-rail-icon-size: 25px;
+  --nv-rail-font-size: 11px;
+  --nv-rail-item-gap: 5px;
+  --nv-rail-label-gap: 6px;
+  --nv-rail-radius: 5px;
+  --nv-rail-bg: #20262d;
+  --nv-rail-text: #bdc7cc;
+  --nv-rail-hover: #303940;
+  --nv-rail-active: color-mix(in srgb, var(--nv-primary) 32%, var(--nv-rail-bg));
+  --nv-rail-active-text: color-mix(in srgb, var(--nv-primary) 26%, white);
+  --nv-sidebar-width: 208px;
+  --nv-menu-height: 38px;
+  --nv-menu-icon-size: 16px;
+  --nv-menu-font-size: 13px;
+  --nv-radius-control: 4px;
+  --nv-radius-card: 6px;
+  --nv-radius-composer: 8px;
+  --nv-space-inline: 8px;
+  --nv-space-component: 16px;
+  --nv-space-card: 20px;
+  --nv-space-page: 24px;
+  --nv-chat-max-width: 1040px;
+  /* Tailwind v4 spacing utility fallback at the shadow boundary. */
+  --spacing: 0.25rem;
+}
+
+.nv-workbench {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--nv-bg-layout);
+}
+.nv-app-rail {
+  box-sizing: border-box;
+  flex: 0 0 var(--nv-rail-width);
+  width: var(--nv-rail-width);
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--nv-rail-bg);
+  color: var(--nv-rail-text);
+  border-right: 1px solid color-mix(in srgb, var(--nv-rail-bg) 80%, white);
+}
+.nv-rail-brand {
+  display: grid;
+  place-items: center;
+  flex: 0 0 64px;
+}
+.nv-rail-mark {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border: 1px solid color-mix(in srgb, var(--nv-primary) 60%, white);
+  border-radius: var(--nv-radius-card);
+  color: var(--nv-rail-active-text);
+  font-weight: 700;
+  font-size: 19px;
+}
+.nv-rail-nav {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--nv-rail-item-gap);
+  padding: 4px 0 12px;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
+}
+.nv-rail-item {
+  position: relative;
+  display: flex;
+  flex: 0 0 var(--nv-rail-item-size);
+  width: var(--nv-rail-item-size);
+  height: var(--nv-rail-item-size);
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--nv-rail-label-gap);
+  border: 0;
+  border-radius: var(--nv-rail-radius);
+  background: transparent;
+  color: inherit;
+  font-size: var(--nv-rail-font-size);
+  line-height: 1.2;
+  cursor: pointer;
+  transition:
+    background-color 140ms,
+    color 140ms;
+}
+.nv-rail-item .anticon,
+.nv-rail-item svg {
+  font-size: var(--nv-rail-icon-size);
+  width: var(--nv-rail-icon-size);
+  height: var(--nv-rail-icon-size);
+}
+.nv-rail-item:hover {
+  background: var(--nv-rail-hover);
+  color: white;
+}
+.nv-rail-item[aria-current='page'] {
+  background: var(--nv-rail-active);
+  color: var(--nv-rail-active-text);
+}
+.nv-rail-item[aria-current='page']::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 18px;
+  bottom: 18px;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--nv-rail-active-text);
+}
+.nv-rail-item:focus-visible {
+  outline: 2px solid var(--nv-rail-active-text);
+  outline-offset: -3px;
+}
+.nv-workbench-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+.nv-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--nv-space-component);
+  flex: 0 0 var(--nv-header-height);
+  min-width: 0;
+  padding: 0 var(--nv-space-page);
+  color: var(--nv-text-primary);
+  background: var(--nv-bg-container);
+  border-bottom: 1px solid var(--nv-border);
+}
+.nv-topbar-group {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.nv-workbench-content {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+.nv-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--nv-space-card);
+  min-width: 0;
+}
+.nv-page-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--nv-space-component);
+}
+.nv-page-header h1 {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 650;
+  line-height: 1.4;
+}
+.nv-page-header p {
+  margin: 4px 0 0;
+  color: var(--nv-text-secondary);
+  font-size: 13px;
+}
+.nv-filter-bar.ant-form-inline {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--nv-space-inline) var(--nv-space-component);
+}
+.nv-filter-bar.ant-form-inline .ant-form-item {
+  margin: 0;
+}
+.nv-page-section {
+  min-width: 0;
 }

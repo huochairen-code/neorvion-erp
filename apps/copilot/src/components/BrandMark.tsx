@@ -9,13 +9,12 @@ export function BrandMark({ size = 36 }: { size?: number }) {
       style={{
         width: size,
         height: size,
-        borderRadius: Math.round(size * 0.32),
+        borderRadius: 'var(--nv-radius-card)',
         color: 'var(--nv-primary-text)',
-        background: 'linear-gradient(135deg, var(--nv-primary) 0%, var(--nv-primary-hover) 100%)',
-        boxShadow: '0 8px 20px color-mix(in srgb, var(--nv-primary) 28%, transparent)',
+        background: 'var(--nv-primary)',
       }}
     >
-      <Sparkles size={icon} strokeWidth={2.2} color="#fff" fill="none" />
+      <Sparkles size={icon} strokeWidth={2.2} fill="none" />
     </span>
   );
 }

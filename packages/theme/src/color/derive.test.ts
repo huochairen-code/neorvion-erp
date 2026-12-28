@@ -61,6 +61,6 @@ describe('deriveTokens', () => {
       colorScheme: 'light',
     });
     assert.ok(result.errors.length > 0);
-    assert.equal(result.seed.background, '#F5F7FA');
+    assert.equal(result.seed.background, '#F4F6F7');
   });
 });

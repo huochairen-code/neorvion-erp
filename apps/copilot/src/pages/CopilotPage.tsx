@@ -714,16 +714,16 @@ export function CopilotPage() {
   return (
     <div className="relative flex h-full min-h-0 flex-col">
       {selected && detail.data?.title && visible.length > 0 ? (
-        <header className="flex h-12 shrink-0 items-center justify-center gap-3 border-b border-[color:var(--nv-border)] bg-[color-mix(in_srgb,var(--nv-bg-container)_70%,transparent)] px-16 text-sm font-medium text-[color:var(--nv-text-primary)] backdrop-blur">
+        <header className="flex h-12 shrink-0 items-center justify-center gap-3 border-b border-[color:var(--nv-border)] bg-[var(--nv-bg-container)] px-16 text-sm font-medium text-[color:var(--nv-text-primary)]">
           <span className="truncate">{detail.data.title}</span>
           {activeTask ? (
-            <span className="max-w-[40%] truncate rounded-full bg-[var(--nv-bg-selected)] px-2 py-0.5 text-[11px] font-normal text-[color:var(--nv-text-secondary)]">
+            <span className="max-w-[40%] truncate rounded-[var(--nv-radius-control)] bg-[var(--nv-bg-selected)] px-2 py-0.5 text-[11px] font-normal text-[color:var(--nv-text-secondary)]">
               {activeTask.status === 'WAITING_INPUT' ? '等待补充' : '当前任务'} · {activeTask.goal.slice(0, 24) || activeTask.task_type}
             </span>
           ) : null}
           {(detail.data.tasks ?? []).length > 1 ? (
             <select
-              className="max-w-[180px] rounded-lg border border-[color:var(--nv-border)] bg-transparent px-2 py-1 text-[11px] font-normal"
+              className="max-w-[180px] rounded-[var(--nv-radius-control)] border border-[color:var(--nv-border)] bg-transparent px-2 py-1 text-[11px] font-normal"
               value={activeTask?.id ?? ''}
               onChange={(event) => {
                 const taskId = Number(event.target.value);
@@ -744,7 +744,7 @@ export function CopilotPage() {
           {activeTask && (activeTask.status === 'WAITING_INPUT' || activeTask.status === 'ACTIVE') ? (
             <button
               type="button"
-              className="text-[11px] font-normal text-rose-500 hover:underline"
+              className="text-[11px] font-normal text-[color:var(--nv-error)] hover:underline"
               onClick={() => {
                 if (!selected) return;
                 void cancelConversationTask(selected, activeTask.id, activeTask.version).then((task) => {
@@ -769,16 +769,16 @@ export function CopilotPage() {
           const el = event.currentTarget;
           autoScroll.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
         }}
-        className="copilot-scroll min-h-0 flex-1 overflow-auto px-4 pb-36 pt-6"
+        className="copilot-scroll min-h-0 flex-1 overflow-auto px-4 pb-4 pt-6"
       >
         {empty ? (
           <ChatEmptyState disabled={running || create.isPending} onPrompt={(text) => void send(text)} />
         ) : showSkeleton ? (
-          <div className="mx-auto max-w-[900px] pt-10">
+          <div className="mx-auto max-w-[var(--nv-chat-max-width)] pt-10">
             <Skeleton active paragraph={{ rows: 8 }} />
           </div>
         ) : (
-          <div className="mx-auto flex max-w-[900px] flex-col gap-6">
+          <div className="mx-auto flex max-w-[var(--nv-chat-max-width)] flex-col gap-6">
             {visible.map((message, index) => (
               <ChatMessage
                 key={visibleMessageKey(message, index)}
@@ -847,14 +847,14 @@ export function CopilotPage() {
         )}
       </section>
       {error ? (
-        <div className="absolute inset-x-0 bottom-28 z-10 mx-auto flex w-[min(100%-2rem,900px)] items-start gap-3 rounded-2xl border border-rose-100 bg-white px-4 py-3 text-sm text-rose-600 shadow-[0_10px_30px_rgba(15,23,42,0.08)]">
+        <div className="copilot-error mx-auto flex w-full max-w-[var(--nv-chat-max-width)] shrink-0 items-start gap-3 rounded-[var(--nv-radius-card)] border border-[color:var(--nv-error)] bg-[var(--nv-bg-container)] px-4 py-3 text-sm text-[color:var(--nv-error)] ">
           <AlertCircle size={16} className="mt-0.5 shrink-0" />
           <div className="min-w-0 flex-1">{error}</div>
           <button
             type="button"
             disabled={!lastMessage || running}
             onClick={() => void send(lastMessage)}
-            className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-[color:var(--nv-primary)] hover:bg-[var(--nv-bg-selected)] disabled:opacity-40"
+            className="inline-flex items-center gap-1 rounded-[var(--nv-radius-control)] px-2 py-1 text-xs font-medium text-[color:var(--nv-primary)] hover:bg-[var(--nv-bg-selected)] disabled:opacity-40"
           >
             <RotateCcw size={12} />
             重试

@@ -18,7 +18,7 @@ export function createAntdThemeConfig(
   options: AntdThemeAdapterOptions = {},
 ): ThemeConfig {
   const prefix = options.cssVarPrefix ?? 'nv';
-  const borderRadius = options.borderRadius ?? 6;
+  const borderRadius = options.borderRadius ?? 4;
   return {
     cssVar: { prefix, key: 'nv-theme' },
     algorithm: colorScheme === 'dark' ? antdTheme.darkAlgorithm : antdTheme.defaultAlgorithm,
@@ -60,6 +60,11 @@ export function createAntdThemeConfig(
         triggerColor: tokens.textPrimary,
       },
       Menu: {
+        itemHeight: 38,
+        itemBorderRadius: 4,
+        itemMarginBlock: 2,
+        itemMarginInline: 8,
+        iconSize: 16,
         itemBg: tokens.bgSidebar,
         subMenuItemBg: tokens.bgSidebar,
         itemColor: tokens.textPrimary,
@@ -100,6 +105,7 @@ export function createAntdThemeConfig(
       },
       Card: {
         colorBgContainer: tokens.bgContainer,
+        borderRadiusLG: 6,
       },
     },
   };

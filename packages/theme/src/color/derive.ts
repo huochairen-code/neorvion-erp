@@ -42,8 +42,8 @@ function defaultText(scheme: ColorScheme): string {
 
 export function buildSeedFromCustom(draft: CustomThemeDraft): DeriveResult {
   const errors: string[] = [];
-  const bg = mustHex(draft.background, '#F5F7FA');
-  const primary = mustHex(draft.primary, '#1677FF');
+  const bg = mustHex(draft.background, '#F4F6F7');
+  const primary = mustHex(draft.primary, '#237867');
   if (bg.error) {
     errors.push(bg.error);
   }
@@ -90,10 +90,10 @@ export function deriveTokens(seed: ThemeSeed): DeriveResult {
   if (!background || !container || !text || !primary) {
     errors.push('主题种子包含非法颜色，已回退经典浅色');
     return deriveTokens({
-      background: '#F5F7FA',
+      background: '#F4F6F7',
       container: '#FFFFFF',
       text: '#303846',
-      primary: '#1677FF',
+      primary: '#237867',
       colorScheme: 'light',
     });
   }

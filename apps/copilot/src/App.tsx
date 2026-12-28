@@ -91,7 +91,6 @@ export function App() {
       <NeorvionThemeRoot
         appName="copilot"
         getPopupContainer={getPopupContainer}
-        borderRadius={14}
         className="h-full min-h-0 flex-1"
       >
         <BrowserRouter>

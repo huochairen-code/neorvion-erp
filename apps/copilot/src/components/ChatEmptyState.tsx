@@ -16,7 +16,7 @@ export function ChatEmptyState({
   onPrompt: (text: string) => void;
 }) {
   return (
-    <div className="copilot-fade mx-auto flex min-h-full w-full max-w-[900px] flex-col items-center justify-center px-6 py-10">
+    <div className="copilot-fade mx-auto flex min-h-full w-full max-w-[var(--nv-chat-max-width)] flex-col items-center justify-center px-6 py-10">
       <BrandMark size={56} />
       <h1 className="mt-6 text-center text-[28px] font-semibold tracking-tight text-[color:var(--nv-text-primary)]">
         今天有什么可以帮你？
@@ -31,12 +31,14 @@ export function ChatEmptyState({
             type="button"
             disabled={disabled}
             onClick={() => onPrompt(item.text)}
-            className="group flex items-start gap-3 rounded-[16px] border border-[color:var(--nv-border)] bg-[var(--nv-bg-container)] px-4 py-4 text-left shadow-[0_6px_18px_color-mix(in_srgb,var(--nv-text-primary)_4%,transparent)] transition hover:-translate-y-0.5 hover:border-[color:var(--nv-primary)] hover:shadow-[0_10px_24px_color-mix(in_srgb,var(--nv-primary)_12%,transparent)] disabled:cursor-not-allowed disabled:opacity-50"
+            className="group flex items-start gap-3 rounded-[var(--nv-radius-card)] border border-[color:var(--nv-border)] bg-[var(--nv-bg-container)] px-4 py-4 text-left  transition  hover:border-[color:var(--nv-primary)]  disabled:cursor-not-allowed disabled:opacity-50"
           >
-            <span className="copilot-prompt-icon mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl">
+            <span className="copilot-prompt-icon mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-[var(--nv-radius-control)]">
               <item.icon size={18} />
             </span>
-            <span className="text-sm font-medium leading-6 text-[color:var(--nv-text-primary)]">{item.text}</span>
+            <span className="text-sm font-medium leading-6 text-[color:var(--nv-text-primary)]">
+              {item.text}
+            </span>
           </button>
         ))}
       </div>

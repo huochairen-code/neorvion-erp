@@ -65,7 +65,7 @@ export function WorkbenchLayout() {
           {narrow ? (
             <button
               type="button"
-              className="absolute inset-0 z-20 bg-slate-900/20"
+              className="absolute inset-0 z-20 bg-[var(--nv-overlay)]"
               aria-label="关闭导航"
               onClick={() => setMobileOpen(false)}
             />
@@ -86,7 +86,7 @@ export function WorkbenchLayout() {
           <button
             type="button"
             onClick={() => setMobileOpen(true)}
-            className="absolute left-4 top-4 z-10 flex h-10 w-10 items-center justify-center rounded-xl border border-[color:var(--nv-border)] bg-[var(--nv-bg-container)] text-[color:var(--nv-text-secondary)] shadow-sm"
+            className="absolute left-4 top-4 z-10 flex h-10 w-10 items-center justify-center rounded-[var(--nv-radius-control)] border border-[color:var(--nv-border)] bg-[var(--nv-bg-container)] text-[color:var(--nv-text-secondary)] "
             aria-label="打开导航"
           >
             <PanelLeftOpen size={18} />

@@ -10,7 +10,10 @@ ALLOWED_EXECUTION_KINDS = frozenset({"REPLAY"})
 MANUAL_EXECUTION_KINDS = frozenset(
     {"REPLAY", "SELECTOR_LIVE", "INTENT_LIVE", "LIVE", "END_TO_END", "MOCK"}
 )
-# 持续评测仍只允许 REPLAY，避免定时任务消耗真实模型与写路径。
+VERSION_TRIGGERS = frozenset(
+    {"VERSION_CHANGE", "COMMIT", "PROMPT_CHANGE", "MODEL_CHANGE", "RAG_CHANGE"}
+)
+# 定时持续评测仍只允许 REPLAY。受信任发布候选可在预算约束下跑 LIVE。
 # 手动 LIVE/E2E 由 EvaluationHubService 另行放行，且强制禁止写工具。
 
 
@@ -36,8 +39,8 @@ def trigger_key_for(kind: str, *, slot: datetime | None = None, event_key: str |
         if slot is None:
             raise ValueError("INTERVAL 触发需要窗口起点")
         return f"interval:{slot.isoformat()}"
-    if kind == "VERSION_CHANGE":
-        return f"version:{event_key or 'unspecified'}"
+    if kind in VERSION_TRIGGERS:
+        return f"{kind.lower()}:{event_key or 'unspecified'}"
     if kind == "CANDIDATE":
         return f"candidate:{event_key or slot.isoformat() if slot else 'manual'}"
     return f"manual:{event_key or datetime.now(UTC).isoformat()}"
@@ -63,12 +66,22 @@ def estimated_usage(max_samples: int | None, token_budget: int | None) -> dict[s
     }
 
 
-def reject_live_kind(execution_kind: str) -> str | None:
+def reject_live_kind(
+    execution_kind: str,
+    *,
+    allow_trusted_live: bool = False,
+    trigger_kind: str = "INTERVAL",
+) -> str | None:
     kind = (execution_kind or "REPLAY").upper()
+    trigger = (trigger_kind or "INTERVAL").upper()
     if kind == "END_TO_END":
         return "END_TO_END 未通过写操作安全验收，禁止自动评测"
-    if kind not in {"REPLAY", "SELECTOR_LIVE", "INTENT_LIVE"}:
+    if trigger == "INTERVAL" and kind != "REPLAY":
+        return "定时持续评测仅允许 REPLAY，避免消耗真实模型和写路径"
+    if allow_trusted_live and kind == "LIVE" and trigger in {"MANUAL", "COMMIT", *VERSION_TRIGGERS}:
+        return None
+    if kind not in {"REPLAY", "SELECTOR_LIVE", "INTENT_LIVE", "LIVE", "MOCK"}:
         return f"不支持的评测模式 {kind}"
-    if kind != "REPLAY":
+    if kind in {"SELECTOR_LIVE", "INTENT_LIVE", "LIVE", "MOCK"} and not allow_trusted_live:
         return "持续评测仅允许 REPLAY，避免消耗真实写路径或未验收 LIVE"
     return None

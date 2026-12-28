@@ -14,7 +14,9 @@ from app.core.exceptions import AppError
 from app.models.evaluation import EvalJob, EvalPlan, EvalTarget
 from app.schemas.auth import PlatformPrincipal
 from app.services.audit import AuditService
+from app.services.fix_lifecycle import verification_class_for
 from app.services.schedule import (
+    VERSION_TRIGGERS,
     advance_next_run,
     concurrency_blocked,
     estimated_usage,
@@ -56,13 +58,19 @@ class EvalPlanService:
         target = await self.session.get(EvalTarget, int(payload["target_id"]))
         if target is None or target.tenant_id not in tenant_ids:
             raise AppError("评测对象不存在或不可访问", code=40461, status_code=404)
+        trigger_kind = str(payload.get("trigger_kind") or "MANUAL").upper()
+        if trigger_kind not in {"MANUAL", "INTERVAL", "VERSION_CHANGE", "CANDIDATE", *VERSION_TRIGGERS}:
+            raise AppError("不支持的触发方式", code=40081, status_code=400)
+        allow_live = bool(payload.get("allow_live_candidate") or payload.get("trusted_live"))
         kind = str(payload.get("execution_kind") or "REPLAY").upper()
-        live_error = reject_live_kind(kind)
+        if trigger_kind == "INTERVAL":
+            kind = "REPLAY"
+            allow_live = False
+        live_error = reject_live_kind(
+            kind, allow_trusted_live=allow_live, trigger_kind=trigger_kind
+        )
         if live_error:
             raise AppError(live_error, code=40080, status_code=400)
-        trigger_kind = str(payload.get("trigger_kind") or "MANUAL").upper()
-        if trigger_kind not in {"MANUAL", "INTERVAL", "VERSION_CHANGE", "CANDIDATE"}:
-            raise AppError("不支持的触发方式", code=40081, status_code=400)
         now = datetime.now(UTC)
         interval = max(int(payload.get("interval_minutes") or 1440), 5)
         plan = EvalPlan(
@@ -71,7 +79,7 @@ class EvalPlanService:
             tenant_id=target.tenant_id,
             source_service=target.source_service,
             dataset_version_id=payload.get("dataset_version_id") or target.current_version,
-            execution_kind="REPLAY",
+            execution_kind=kind if allow_live and kind == "LIVE" else "REPLAY",
             eval_config=payload.get("eval_config") or {},
             scoring=payload.get("scoring") or {},
             baseline_job_id=payload.get("baseline_job_id"),
@@ -89,6 +97,11 @@ class EvalPlanService:
             paused=False,
             next_run_at=now + timedelta(minutes=interval) if trigger_kind == "INTERVAL" else None,
             created_by=principal.user_id,
+            allow_live_candidate=allow_live,
+            trusted_live=allow_live,
+            verification_class=verification_class_for(
+                execution_kind=kind if allow_live else "REPLAY", replay_of_job_id=None
+            ),
         )
         self.session.add(plan)
         await AuditService(self.session).write(
@@ -127,6 +140,8 @@ class EvalPlanService:
             "cost_budget",
             "min_interval_seconds",
             "enabled",
+            "allow_live_candidate",
+            "trusted_live",
         }
         for key, value in payload.items():
             if key in allowed and value is not None:
@@ -212,16 +227,23 @@ class EvalPlanService:
         now = datetime.now(UTC)
         if not plan.enabled or plan.paused:
             raise AppError("计划已暂停或停用", code=40980, status_code=409)
-        if trigger_kind == "VERSION_CHANGE" and not event_key:
-            raise AppError("版本变更触发必须提供显式 event_key，不伪造自动检测", code=40089, status_code=400)
+        if trigger_kind in VERSION_TRIGGERS and not event_key:
+            raise AppError("版本或配置变更触发必须提供显式 event_key，不伪造自动检测", code=40089, status_code=400)
         if frequency_blocked(plan.last_triggered_at, now, plan.min_interval_seconds) and not skip_frequency:
             raise AppError("超过最大执行频率", code=42980, status_code=429)
         running = await self.running_count(plan.id)
         if concurrency_blocked(running, plan.max_concurrency):
             raise AppError("计划并发已满", code=42981, status_code=429)
-        live_error = reject_live_kind(plan.execution_kind)
+        live_error = reject_live_kind(
+            plan.execution_kind,
+            allow_trusted_live=bool(plan.allow_live_candidate or plan.trusted_live),
+            trigger_kind=trigger_kind,
+        )
         if live_error:
             raise AppError(live_error, code=40080, status_code=400)
+        run_kind = "REPLAY"
+        if trigger_kind != "INTERVAL" and (plan.allow_live_candidate or plan.trusted_live) and plan.execution_kind == "LIVE":
+            run_kind = "LIVE"
         key = trigger_key_for(trigger_kind, slot=slot, event_key=event_key)
         existing = await self.session.scalar(
             select(EvalJob).where(EvalJob.plan_id == plan.id, EvalJob.trigger_key == key)
@@ -239,7 +261,7 @@ class EvalPlanService:
             source_dataset_id=target.source_dataset_id,
             source_experiment_id=target.source_experiment_id,
             source_dataset_version=plan.dataset_version_id or target.current_version,
-            execution_kind="REPLAY",
+            execution_kind=run_kind,
             status="QUEUED",
             triggered_by=principal.user_id or plan.created_by,
             idempotency_key=idempotency,
@@ -247,11 +269,12 @@ class EvalPlanService:
                 "requested": {
                     "plan_id": plan.id,
                     "dataset_version_id": plan.dataset_version_id,
-                    "execution_kind": "REPLAY",
+                    "execution_kind": run_kind,
                     "eval_config": plan.eval_config,
                     "max_samples": plan.max_samples,
                     "token_budget": plan.token_budget,
                     "cost_budget": float(plan.cost_budget) if plan.cost_budget is not None else None,
+                    "git_commit_sha": event_key if trigger_kind == "COMMIT" else None,
                 },
                 "runtime": {},
                 "archived": {},
@@ -260,6 +283,8 @@ class EvalPlanService:
             plan_id=plan.id,
             trigger_kind=trigger_kind,
             trigger_key=key,
+            git_commit_sha=event_key if trigger_kind == "COMMIT" else None,
+            verification_class=verification_class_for(execution_kind=run_kind, replay_of_job_id=None),
             max_attempts=plan.max_retries + 1,
             token_budget=plan.token_budget,
             cost_budget=plan.cost_budget,

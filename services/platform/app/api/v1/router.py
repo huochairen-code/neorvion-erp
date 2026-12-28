@@ -1,6 +1,7 @@
 from fastapi import APIRouter
 
 from app.api.v1.admin import router as admin_router
+from app.api.v1.ci import router as ci_router
 from app.api.v1.data import router as data_router
 from app.api.v1.evaluation import router as eval_router
 from app.api.v1.experiments import prompt_router, router as experiment_router
@@ -23,5 +24,6 @@ api_router.include_router(eval_router, tags=["evaluation"])
 api_router.include_router(experiment_router, tags=["experiments"])
 api_router.include_router(prompt_router, tags=["experiments"])
 api_router.include_router(governance_router, tags=["governance"])
+api_router.include_router(ci_router, tags=["ci"])
 api_router.include_router(security_router, tags=["security"])
 api_router.include_router(admin_router, tags=["admin"])

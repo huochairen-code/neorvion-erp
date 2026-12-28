@@ -2,9 +2,11 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { App, Button, Card, Form, Input, Spin, Table, Tag } from 'antd';
 import {
   confirmRegressionCase,
+  convertRegressionToSample,
   createRegressionCase,
   getMe,
   getRegressionCases,
+  patchRegressionCase,
   scanCandidates,
 } from '@/api/platform';
 import { useFilterStore } from '@/stores/filter-store';
@@ -111,6 +113,8 @@ export function EvalRegressionPage() {
             { title: '来源', dataIndex: 'source_kind' },
             { title: '归因', dataIndex: 'attribution_code' },
             { title: '次数', dataIndex: 'occurrence_count' },
+            { title: '失败分类', dataIndex: 'failure_class' },
+            { title: '修复状态', dataIndex: 'fix_status', render: (v: string) => <Tag>{v || '-'}</Tag> },
             {
               title: '确认',
               render: (_, row) =>
@@ -131,9 +135,32 @@ export function EvalRegressionPage() {
                     <Button type="link" onClick={() => confirm.mutate({ id: Number(row.id), status: 'REJECTED' })}>
                       拒绝
                     </Button>
+                    <Button
+                      type="link"
+                      onClick={() =>
+                        convertRegressionToSample(Number(row.id)).then(() => {
+                          message.success('已转入治理样本');
+                          void client.invalidateQueries({ queryKey: ['regression'] });
+                        }).catch((error: Error) => message.error(error.message))
+                      }
+                    >
+                      转样本
+                    </Button>
                   </>
                 ) : (
-                  '-'
+                  <Button
+                    type="link"
+                    onClick={() =>
+                      patchRegressionCase(Number(row.id), { fix_status: 'FIXING' })
+                        .then(() => {
+                          message.success('已标记修复中');
+                          void client.invalidateQueries({ queryKey: ['regression'] });
+                        })
+                        .catch((error: Error) => message.error(error.message))
+                    }
+                  >
+                    修复中
+                  </Button>
                 ),
             },
           ]}

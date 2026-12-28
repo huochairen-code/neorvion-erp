@@ -243,6 +243,9 @@ export function GovernanceSamplesPage() {
               { title: '状态', dataIndex: 'status', render: (v: string) => <Tag>{v}</Tag> },
               { title: '来源', dataIndex: 'source_kind' },
               { title: '问题', dataIndex: 'user_question', ellipsis: true },
+              { title: '出现次数', dataIndex: 'occurrence_count', width: 90 },
+              { title: '严重程度', dataIndex: 'severity', width: 90 },
+              { title: '回归样本', dataIndex: 'dataset_kind', width: 100 },
               { title: '动态数据', dataIndex: 'contains_dynamic_facts', render: (v: boolean) => (v ? '是' : '否') },
               {
                 title: '打开',

@@ -7,6 +7,8 @@ ADMIN_PERMISSIONS = (
     "eval:run",
     "eval:experiment",
     "eval:sensitive:read",
+    "eval:ci:read",
+    "eval:ci:gate",
     "trace:io:read",
     "risk:manage",
     "audit:read",

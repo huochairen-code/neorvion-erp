@@ -41,11 +41,13 @@ def test_replay_only_for_continuous_eval() -> None:
     assert reject_live_kind("END_TO_END")
     assert reject_live_kind("SELECTOR_LIVE")
     assert reject_live_kind("REPLAY") is None
+    assert reject_live_kind("LIVE", allow_trusted_live=True, trigger_kind="COMMIT") is None
+    assert reject_live_kind("LIVE", trigger_kind="INTERVAL")
 
 
-def test_gate_incomplete_is_inconclusive() -> None:
+def test_gate_incomplete_is_pending() -> None:
     result = evaluate_gate(job_status="RUNNING", source_service="copilot", metrics={"pass_rate": 1, "case_count": 10})
-    assert result["status"] == "INCONCLUSIVE"
+    assert result["status"] == "PENDING"
 
 
 def test_gate_missing_sample_inconclusive() -> None:

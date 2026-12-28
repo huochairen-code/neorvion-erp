@@ -32,6 +32,7 @@ function menuItems(isAdmin: boolean): MenuProps['items'] {
       label: '评测中台',
       children: [
         { key: '/eval', label: '评测概览' },
+        { key: '/eval/optimization', label: '持续优化' },
         { key: '/eval/targets', label: '对象与任务' },
         { key: '/eval/experiments', label: '实验管理' },
         { key: '/eval/plans', label: '持续评测计划' },

@@ -77,6 +77,10 @@ export function EvalPlansPage() {
                   { value: 'INTERVAL', label: '定时' },
                   { value: 'VERSION_CHANGE', label: '显式版本事件' },
                   { value: 'CANDIDATE', label: '受控候选' },
+                  { value: 'COMMIT', label: 'Git Commit' },
+                  { value: 'PROMPT_CHANGE', label: 'Prompt 变更' },
+                  { value: 'MODEL_CHANGE', label: '模型变更' },
+                  { value: 'RAG_CHANGE', label: 'RAG 策略变更' },
                 ]}
               />
             </Form.Item>

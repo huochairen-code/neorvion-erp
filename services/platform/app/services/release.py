@@ -126,6 +126,13 @@ class ReleaseAssessmentService:
         principal: PlatformPrincipal,
         tenant_ids: list[int],
         assessment_id: int,
+        *,
+        artifact_match: bool = True,
+        artifact_mismatch_reason: str | None = None,
+        required_release_proof: bool = False,
+        comparison_summary: dict[str, Any] | None = None,
+        coverage: dict[str, Any] | None = None,
+        evaluator_error_ratio: float | None = None,
     ) -> ReleaseAssessment:
         row = await self.get(assessment_id, tenant_ids)
         if row.candidate_job_id is None:
@@ -137,6 +144,7 @@ class ReleaseAssessmentService:
         if row.baseline_job_id:
             baseline = await self.session.get(EvalJob, row.baseline_job_id)
         comparable, reason = (True, None)
+        comparison = None
         if baseline is not None:
             comparable, reason = _compatibility(baseline, candidate)
             comparison = await EvalGovernanceService(self.session).compare(
@@ -171,6 +179,13 @@ class ReleaseAssessmentService:
             security_eval_passed=security_flag if rules.get("security_must_pass") else True,
             comparable=comparable,
             incompatibility_reason=reason,
+            comparison_summary=comparison_summary
+            or (comparison.summary if comparison is not None else None),
+            coverage=coverage,
+            evaluator_error_ratio=evaluator_error_ratio,
+            artifact_match=artifact_match,
+            artifact_mismatch_reason=artifact_mismatch_reason,
+            required_release_proof=required_release_proof,
         )
         gate = QualityGateResult(
             policy_id=policy_row.id if policy_row else None,
@@ -198,7 +213,10 @@ class ReleaseAssessmentService:
         self.session.add(gate)
         await self.session.flush()
         row.gate_result_id = gate.id
-        row.status = result["status"]
+        row.status = "RUNNING" if result["status"] == "PENDING" else result["status"]
+        row.gate_policy_version = policy_row.version if policy_row else 1
+        if candidate.git_commit_sha and not row.git_commit_sha:
+            row.git_commit_sha = candidate.git_commit_sha
         row.security_blocking = bool(rules.get("security_must_pass")) and security_passed is False
         row.updated_at = datetime.now(UTC)
         await AuditService(self.session).write(
@@ -244,7 +262,19 @@ class ReleaseAssessmentService:
                 raise AppError("当前策略不允许人工豁免", code=40382, status_code=403)
             if not reason.strip():
                 raise AppError("豁免必须填写原因", code=40086, status_code=400)
+            from datetime import timedelta
+
             row.status = "WAIVED"
+            extra = dict(row.extra or {})
+            extra["waiver"] = {
+                "reviewer": principal.user_id,
+                "reason": reason,
+                "candidate_job_id": row.candidate_job_id,
+                "git_commit_sha": row.git_commit_sha,
+            }
+            row.extra = extra
+            if row.waiver_expires_at is None:
+                row.waiver_expires_at = datetime.now(UTC) + timedelta(days=7)
         row.decision_reason = reason
         row.decided_by = principal.user_id
         row.decided_at = datetime.now(UTC)

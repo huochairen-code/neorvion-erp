@@ -135,6 +135,12 @@ class EvalJob(Base):
     )
     traffic_mark: Mapped[str] = mapped_column(String(32), nullable=False, server_default="")
     replay_of_job_id: Mapped[int | None] = mapped_column(BigInteger)
+    git_commit_sha: Mapped[str | None] = mapped_column(String(64))
+    image_digest: Mapped[str | None] = mapped_column(String(128))
+    verification_class: Mapped[str] = mapped_column(String(32), nullable=False, server_default="DETERMINISTIC")
+    artifact_identity: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, server_default=text("'{}'::jsonb")
+    )
 
 
 class EvalCaseResult(Base):
@@ -289,6 +295,29 @@ class EvalRegressionCase(Base):
     source_run_id: Mapped[str | None] = mapped_column(String(64))
     security_event_id: Mapped[int | None] = mapped_column(BigInteger)
     promoted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    failure_class: Mapped[str] = mapped_column(String(32), nullable=False, server_default="AI_CAPABILITY")
+    first_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    actual_answer: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    evidence: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
+    runtime_versions: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, server_default=text("'{}'::jsonb")
+    )
+    request_id: Mapped[str | None] = mapped_column(String(128))
+    severity: Mapped[str] = mapped_column(String(16), nullable=False, server_default="MEDIUM")
+    root_cause: Mapped[str | None] = mapped_column(Text)
+    is_critical: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    dataset_kind: Mapped[str] = mapped_column(String(24), nullable=False, server_default="REGULAR")
+    fix_status: Mapped[str] = mapped_column(String(24), nullable=False, server_default="DISCOVERED")
+    sample_id: Mapped[int | None] = mapped_column(BigInteger)
+    experiment_id: Mapped[int | None] = mapped_column(BigInteger)
+    verified_job_id: Mapped[int | None] = mapped_column(BigInteger)
+    verified_commit_sha: Mapped[str | None] = mapped_column(String(64))
+    expected_behavior: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, server_default=text("'{}'::jsonb")
+    )
+    business_tags: Mapped[list[Any]] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
+    fix_task_ref: Mapped[str | None] = mapped_column(String(160))
 
 
 class EvalPlan(Base):
@@ -299,11 +328,11 @@ class EvalPlan(Base):
         Index("ix_platform_eval_plans_due", "enabled", "paused", "next_run_at"),
         Index("ix_platform_eval_plans_tenant", "tenant_id", "enabled"),
         CheckConstraint(
-            "trigger_kind IN ('MANUAL','INTERVAL','VERSION_CHANGE','CANDIDATE')",
+            "trigger_kind IN ('MANUAL','INTERVAL','VERSION_CHANGE','CANDIDATE','COMMIT','PROMPT_CHANGE','MODEL_CHANGE','RAG_CHANGE')",
             name="ck_platform_eval_plan_trigger",
         ),
         CheckConstraint(
-            "execution_kind IN ('REPLAY','SELECTOR_LIVE','INTENT_LIVE')",
+            "execution_kind IN ('REPLAY','SELECTOR_LIVE','INTENT_LIVE','LIVE','MOCK')",
             name="ck_platform_eval_plan_kind",
         ),
     )
@@ -343,3 +372,6 @@ class EvalPlan(Base):
     created_by: Mapped[int] = mapped_column(BigInteger, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"))
+    allow_live_candidate: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    trusted_live: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    verification_class: Mapped[str] = mapped_column(String(32), nullable=False, server_default="DETERMINISTIC")

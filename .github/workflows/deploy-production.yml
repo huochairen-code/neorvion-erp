@@ -77,6 +77,19 @@ jobs:
           source: "deploy-artifacts/frontend"
           target: "/opt/neorvion/staging/${{ github.sha }}"
 
+      - name: AI quality gate
+        env:
+          PLATFORM_QUALITY_GATE_ENABLED: ${{ vars.PLATFORM_QUALITY_GATE_ENABLED }}
+          PLATFORM_BASE_URL: ${{ vars.PLATFORM_BASE_URL }}
+          IAM_BASE_URL: ${{ vars.IAM_BASE_URL }}
+          CI_SERVICE_ID: ${{ secrets.PLATFORM_CI_SERVICE_ID }}
+          CI_SERVICE_SECRET: ${{ secrets.PLATFORM_CI_SERVICE_SECRET }}
+          PLATFORM_TENANT_ID: ${{ vars.PLATFORM_TENANT_ID }}
+          GIT_SHA: ${{ github.sha }}
+          IMAGE_DIGEST: ${{ env.IMAGE }}:${{ github.sha }}
+          PLAN_ID: ${{ vars.PLATFORM_RELEASE_PLAN_ID }}
+        run: python scripts/ci/platform-quality-gate.py
+
       - name: Deploy over SSH
         uses: appleboy/ssh-action@v1.2.0
         with:

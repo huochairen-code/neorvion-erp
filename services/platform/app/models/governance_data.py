@@ -148,6 +148,17 @@ class GovernanceSample(Base):
     created_by: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="0")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"))
+    severity: Mapped[str] = mapped_column(String(16), nullable=False, server_default="MEDIUM")
+    root_cause: Mapped[str | None] = mapped_column(Text)
+    is_critical: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    dataset_kind: Mapped[str] = mapped_column(String(24), nullable=False, server_default="REGULAR")
+    regression_case_id: Mapped[int | None] = mapped_column(BigInteger)
+    expected_behavior: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, server_default=text("'{}'::jsonb")
+    )
+    business_tags: Mapped[list[Any]] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
+    fix_task_ref: Mapped[str | None] = mapped_column(String(160))
+    occurrence_count: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="1")
 
 
 class SampleCleanJob(Base):

@@ -646,6 +646,14 @@ class GovernanceDataService:
             actor_user_id=principal.user_id,
         )
         self.session.add(pub)
+        if sample.regression_case_id:
+            from app.models.evaluation import EvalRegressionCase
+            from app.services.fix_lifecycle import can_transition_fix
+
+            case = await self.session.get(EvalRegressionCase, sample.regression_case_id)
+            if case is not None and can_transition_fix(case.fix_status or "TRIAGED", "DATASET_READY"):
+                case.fix_status = "DATASET_READY"
+                case.dataset_version_id = version_id
         await self._audit(principal, "GOVERNANCE_PUBLISH", sample, {"target_id": target.id, "freeze": freeze})
         await self.session.commit()
         await self.session.refresh(pub)
@@ -931,6 +939,12 @@ class GovernanceDataService:
             "assigned_to": row.assigned_to,
             "last_error": row.last_error,
             "feedback_id": row.feedback_id,
+            "severity": getattr(row, "severity", None),
+            "root_cause": getattr(row, "root_cause", None),
+            "is_critical": getattr(row, "is_critical", False),
+            "dataset_kind": getattr(row, "dataset_kind", None),
+            "regression_case_id": getattr(row, "regression_case_id", None),
+            "occurrence_count": getattr(row, "occurrence_count", 1),
             "created_at": row.created_at.isoformat() if row.created_at else None,
             "updated_at": row.updated_at.isoformat() if row.updated_at else None,
         }

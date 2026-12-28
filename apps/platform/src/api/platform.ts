@@ -483,6 +483,48 @@ export function createReport(payload: Record<string, unknown>) {
   return unwrapApi(apiClient.post<ApiResponse<Record<string, unknown>>>('/api/v1/reports', payload, { params: params() }));
 }
 
+export function getOptimizationOverview() {
+  return unwrapApi(
+    apiClient.get<ApiResponse<Record<string, unknown>>>('/api/v1/eval/optimization/overview', { params: params() }),
+  );
+}
+
+export function convertRegressionToSample(id: number, force = false) {
+  return unwrapApi(
+    apiClient.post<ApiResponse<Record<string, unknown>>>(
+      `/api/v1/eval/regression-cases/${id}/to-sample`,
+      null,
+      { params: params({ force }) },
+    ),
+  );
+}
+
+export function patchRegressionCase(id: number, payload: Record<string, unknown>) {
+  return unwrapApi(
+    apiClient.patch<ApiResponse<Record<string, unknown>>>(`/api/v1/eval/regression-cases/${id}`, payload, {
+      params: params(),
+    }),
+  );
+}
+
+export function verifyRegressionCase(id: number, payload: Record<string, unknown>) {
+  return unwrapApi(
+    apiClient.post<ApiResponse<Record<string, unknown>>>(`/api/v1/eval/regression-cases/${id}/verify`, payload, {
+      params: params(),
+    }),
+  );
+}
+
+export function linkRegressionExperiment(id: number, experimentId: number) {
+  return unwrapApi(
+    apiClient.post<ApiResponse<Record<string, unknown>>>(
+      `/api/v1/eval/regression-cases/${id}/experiment`,
+      null,
+      { params: params({ experiment_id: experimentId }) },
+    ),
+  );
+}
+
 export function createSecurityEvalCase(eventId: number, targetId?: number) {
   return unwrapApi(
     apiClient.post<ApiResponse<Record<string, unknown>>>(

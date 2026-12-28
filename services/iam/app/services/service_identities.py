@@ -21,6 +21,7 @@ from app.schemas.service_identity import ServiceIdentityCreate, ServiceTokenRequ
 _hasher = PasswordHasher()
 _READ_ONLY_SUFFIXES = (":read",)
 _MEMORY_CANDIDATE_SCOPE = "memory:service:candidate"
+_CI_GATE_SCOPE = "eval:ci:gate"
 
 
 class ServiceIdentityService:
@@ -46,11 +47,15 @@ class ServiceIdentityService:
         scopes = sorted(set(payload.allowed_scopes))
         known_scopes = {item[0] for item in PERMISSION_CATALOG}
         if not set(scopes).issubset(known_scopes) or any(
-            not (scope.endswith(_READ_ONLY_SUFFIXES) or scope == _MEMORY_CANDIDATE_SCOPE)
+            not (
+                scope.endswith(_READ_ONLY_SUFFIXES)
+                or scope == _MEMORY_CANDIDATE_SCOPE
+                or scope == _CI_GATE_SCOPE
+            )
             for scope in scopes
         ):
             raise AppError(
-                "SERVICE 仅允许申请目录内只读权限或记忆候选提交权限",
+                "SERVICE 仅允许申请目录内只读权限、记忆候选提交或 CI 质量门禁权限",
                 code=40073,
                 status_code=400,
             )

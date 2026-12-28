@@ -39,6 +39,8 @@ class EvalJobCreate(BaseModel):
     replay_of_job_id: int | None = None
     token_budget: int | None = None
     cost_budget: float | None = None
+    git_commit_sha: str | None = None
+    image_digest: str | None = None
 
 
 class EvalJobOut(BaseModel):
@@ -73,6 +75,9 @@ class EvalJobOut(BaseModel):
     evaluator_versions: dict[str, Any] = {}
     traffic_mark: str = ""
     replay_of_job_id: int | None = None
+    git_commit_sha: str | None = None
+    image_digest: str | None = None
+    verification_class: str = "DETERMINISTIC"
 
 
 class EvalCaseOut(BaseModel):
@@ -150,6 +155,8 @@ async def create_job(
         replay_of_job_id=payload.replay_of_job_id,
         token_budget=payload.token_budget,
         cost_budget=payload.cost_budget,
+        git_commit_sha=payload.git_commit_sha,
+        image_digest=payload.image_digest,
     )
     await worker.schedule_eval(job.id)
     return ok(EvalJobOut.model_validate(job), "已创建评测任务")
@@ -415,6 +422,13 @@ async def list_regression(
                     "occurrence_count": row.occurrence_count,
                     "security_event_id": row.security_event_id,
                     "dataset_version_id": row.dataset_version_id,
+                    "failure_class": getattr(row, "failure_class", None),
+                    "fix_status": getattr(row, "fix_status", None),
+                    "severity": getattr(row, "severity", None),
+                    "is_critical": getattr(row, "is_critical", False),
+                    "sample_id": getattr(row, "sample_id", None),
+                    "experiment_id": getattr(row, "experiment_id", None),
+                    "last_seen_at": row.last_seen_at.isoformat() if getattr(row, "last_seen_at", None) else None,
                     "created_at": row.created_at.isoformat() if row.created_at else None,
                 }
                 for row in rows

@@ -11,14 +11,19 @@ class PlatformPrincipal(BaseModel):
     permissions: list[str] = []
     tenant_scope: list[int] | None = None
     session_id: str = ""
+    service_id: str = ""
 
     @property
     def is_admin(self) -> bool:
         return self.platform_role == "ADMIN"
 
     @property
+    def is_ci(self) -> bool:
+        return self.platform_role == "CI"
+
+    @property
     def is_viewer(self) -> bool:
-        return self.platform_role in {"ADMIN", "VIEWER"}
+        return self.platform_role in {"ADMIN", "VIEWER", "CI"}
 
     def can(self, code: str) -> bool:
         return code in self.permissions

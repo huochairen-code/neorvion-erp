@@ -180,6 +180,8 @@ class PermissionCode(StrEnum):
     MEMORY_SERVICE_CANDIDATE = "memory:service:candidate"
     MEMORY_TENANT_READ = "memory:tenant:read"
     MEMORY_TENANT_MANAGE = "memory:tenant:manage"
+    EVAL_CI_READ = "eval:ci:read"
+    EVAL_CI_GATE = "eval:ci:gate"
 
     IAM_USERS_READ = "iam:users:read"
     IAM_USERS_UPDATE = "iam:users:update"
@@ -519,6 +521,18 @@ PERMISSION_CATALOG: tuple[tuple[str, str, str, str], ...] = (
         "管理租户公共记忆",
         "memory",
         "管理租户公共记忆，不能借此查看其他成员私人记忆",
+    ),
+    (
+        PermissionCode.EVAL_CI_READ,
+        "查询 AI 质量门禁",
+        "platform",
+        "CI 服务身份查询指定范围的发布评估与门禁结果",
+    ),
+    (
+        PermissionCode.EVAL_CI_GATE,
+        "触发 AI 质量门禁",
+        "platform",
+        "CI 服务身份触发并查询指定范围的发布评估，不含租户业务写权限",
     ),
     (PermissionCode.IAM_USERS_READ, "查看平台用户", "iam", "平台管理员查看全局用户"),
     (PermissionCode.IAM_USERS_UPDATE, "编辑平台用户", "iam", "平台管理员修改用户资料"),

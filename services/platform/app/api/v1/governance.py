@@ -10,6 +10,7 @@ from app.api.deps import AdminPrincipal, DbSession, Principal, TenantScopeDep
 from app.schemas.common import ApiResponse, PageOut, ok
 from app.services.candidates import CandidateDiscoveryService
 from app.services.eval_plans import EvalPlanService
+from app.services.optimization import OptimizationLoopService, regression_out
 from app.services.release import ReleaseAssessmentService
 from app.services.reports import GovernanceReportService
 from app.tasks import worker
@@ -36,6 +37,8 @@ class PlanCreateIn(BaseModel):
     eval_config: dict[str, Any] = Field(default_factory=dict)
     scoring: dict[str, Any] = Field(default_factory=dict)
     enabled: bool = True
+    allow_live_candidate: bool = False
+    trusted_live: bool = False
 
 
 class PlanPatchIn(BaseModel):
@@ -79,6 +82,8 @@ class PlanOut(BaseModel):
     last_triggered_at: datetime | None
     next_run_at: datetime | None
     created_at: datetime
+    allow_live_candidate: bool = False
+    trusted_live: bool = False
 
 
 class TriggerIn(BaseModel):
@@ -104,6 +109,30 @@ class ReportCreateIn(BaseModel):
     period_kind: str = "DAILY"
     window_start: datetime | None = None
     window_end: datetime | None = None
+
+
+class OptimizationPatchIn(BaseModel):
+    fix_status: str | None = None
+    severity: str | None = None
+    root_cause: str | None = None
+    is_critical: bool | None = None
+    dataset_kind: str | None = None
+    fix_task_ref: str | None = None
+    experiment_id: int | None = None
+    expected_behavior: dict[str, Any] | None = None
+    business_tags: list[str] | None = None
+    resolve_event: str | None = None
+
+
+class VerifyIn(BaseModel):
+    eval_job_id: int
+    case_result_id: int | None = None
+    source_case_id: str | None = None
+    git_commit_sha: str | None = None
+    image_digest: str | None = None
+    verification_class: str | None = None
+    execution_kind: str | None = None
+    candidate_job_id: int | None = None
 
 
 @router.get("/eval/plans")
@@ -171,6 +200,71 @@ async def trigger_plan(
         return ok({"job": None}, "未创建新任务")
     await worker.schedule_eval(job.id)
     return ok({"job_id": job.id, "status": job.status, "trigger_key": job.trigger_key}, "已触发评测")
+
+
+@router.get("/eval/optimization/overview")
+async def optimization_overview(
+    principal: Principal, db: DbSession, scope: TenantScopeDep
+) -> ApiResponse[dict[str, Any]]:
+    return ok(await OptimizationLoopService(db).overview(scope.ids))
+
+
+@router.post("/eval/regression-cases/{case_id}/to-sample")
+async def convert_regression_to_sample(
+    case_id: int,
+    principal: AdminPrincipal,
+    db: DbSession,
+    scope: TenantScopeDep,
+    force: bool = Query(False),
+) -> ApiResponse[dict[str, Any]]:
+    sample = await OptimizationLoopService(db).convert_to_sample(
+        principal, scope.ids, case_id, force=force
+    )
+    from app.services.governance_data import GovernanceDataService
+
+    return ok(GovernanceDataService(db).sample_out(sample), "已转入治理样本")
+
+
+@router.patch("/eval/regression-cases/{case_id}")
+async def patch_regression_case(
+    case_id: int,
+    payload: OptimizationPatchIn,
+    principal: AdminPrincipal,
+    db: DbSession,
+    scope: TenantScopeDep,
+) -> ApiResponse[dict[str, Any]]:
+    row = await OptimizationLoopService(db).patch_case(
+        principal, scope.ids, case_id, payload.model_dump(exclude_none=True)
+    )
+    return ok(regression_out(row), "已更新修复状态")
+
+
+@router.post("/eval/regression-cases/{case_id}/verify")
+async def verify_regression_case(
+    case_id: int,
+    payload: VerifyIn,
+    principal: AdminPrincipal,
+    db: DbSession,
+    scope: TenantScopeDep,
+) -> ApiResponse[dict[str, Any]]:
+    row = await OptimizationLoopService(db).mark_verified(
+        principal, scope.ids, case_id, payload.model_dump()
+    )
+    return ok(regression_out(row), "已记录修复验证")
+
+
+@router.post("/eval/regression-cases/{case_id}/experiment")
+async def link_regression_experiment(
+    case_id: int,
+    principal: AdminPrincipal,
+    db: DbSession,
+    scope: TenantScopeDep,
+    experiment_id: int = Query(..., ge=1),
+) -> ApiResponse[dict[str, Any]]:
+    row = await OptimizationLoopService(db).link_experiment(
+        principal, scope.ids, case_id, experiment_id
+    )
+    return ok(regression_out(row), "已关联实验；实验通过仍需验证待发布候选版本")
 
 
 @router.post("/eval/candidates/scan")
@@ -358,6 +452,13 @@ def _release_out(row) -> dict[str, Any]:
         "status": row.status,
         "decision_reason": row.decision_reason,
         "security_blocking": row.security_blocking,
+        "git_commit_sha": getattr(row, "git_commit_sha", None),
+        "image_digest": getattr(row, "image_digest", None),
+        "service_version": getattr(row, "service_version", None),
+        "dataset_version": getattr(row, "dataset_version", None),
+        "gate_policy_version": getattr(row, "gate_policy_version", None),
+        "candidate_environment": getattr(row, "candidate_environment", None),
+        "waiver_expires_at": row.waiver_expires_at.isoformat() if getattr(row, "waiver_expires_at", None) else None,
         "created_at": row.created_at.isoformat() if row.created_at else None,
         "decided_at": row.decided_at.isoformat() if row.decided_at else None,
     }

@@ -21,6 +21,13 @@ class ScopeService:
         输出：授权范围内的租户 ID。未传 tenant_id 表示当前 grant 内全部 ACTIVE 租户。
         空 grant 列表不是全部，而是无权。
         """
+        if principal.is_ci:
+            allowed = list(principal.tenant_scope or [])
+            if requested is None:
+                return allowed
+            if requested not in allowed:
+                raise AppError("无权访问该租户", code=40310, status_code=403)
+            return [requested]
         if not principal.is_viewer:
             raise AppError("需要平台身份才能访问 Platform", code=40340, status_code=403)
         tenants = [item for item in await self.list_tenants() if item.status == "ACTIVE"]

@@ -45,6 +45,7 @@ export function EvalGatesPage() {
             },
             { title: '原因', dataIndex: 'reason' },
             { title: '策略版本', dataIndex: 'policy_version' },
+            { title: '失败规则', dataIndex: 'failed_rules', render: (v: unknown) => (Array.isArray(v) ? v.length : 0) },
           ]}
         />
       </Card>

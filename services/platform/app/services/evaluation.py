@@ -130,6 +130,8 @@ class EvaluationHubService:
         token_budget: int | None = None,
         cost_budget: float | None = None,
         experiment_overrides: dict[str, Any] | None = None,
+        git_commit_sha: str | None = None,
+        image_digest: str | None = None,
     ) -> EvalJob:
         """创建评测任务。
 
@@ -168,6 +170,16 @@ class EvaluationHubService:
             coverage_scope=coverage_scope,
             traffic_mark="EVALUATION",
             replay_of_job_id=replay_of_job_id,
+            git_commit_sha=git_commit_sha,
+            image_digest=image_digest,
+            verification_class=(
+                "HISTORICAL_RESCORE"
+                if replay_of_job_id
+                else "LIVE_CANDIDATE"
+                if kind in {"LIVE", "END_TO_END"}
+                else "DETERMINISTIC"
+            ),
+            artifact_identity={"git_commit_sha": git_commit_sha, "image_digest": image_digest},
             token_budget=token_budget,
             cost_budget=cost_budget,
             config_snapshot={

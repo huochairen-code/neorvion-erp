@@ -27,6 +27,7 @@ import { EvalGatesPage } from '@/pages/eval/EvalGatesPage';
 import { EvalPlansPage } from '@/pages/eval/EvalPlansPage';
 import { EvalRegressionPage } from '@/pages/eval/EvalRegressionPage';
 import { EvalReleasePage } from '@/pages/eval/EvalReleasePage';
+import { OptimizationPage } from '@/pages/eval/OptimizationPage';
 import { ReportsPage } from '@/pages/reports/ReportsPage';
 import { LoginPage } from '@/pages/LoginPage';
 import { OverviewPage } from '@/pages/OverviewPage';
@@ -113,6 +114,7 @@ export function App() {
               <Route path="/data/governance/samples/:id" element={<GovernanceSampleDetailPage />} />
               <Route path="/data/traces/:source/:tenantId/:traceId" element={<TraceDetailPage />} />
               <Route path="/eval" element={<EvalOverviewPage />} />
+              <Route path="/eval/optimization" element={<OptimizationPage />} />
               <Route path="/eval/targets" element={<EvalTargetsPage />} />
               <Route path="/eval/experiments" element={<ExperimentsPage />} />
               <Route path="/eval/experiments/new" element={<ExperimentCreatePage />} />

@@ -58,7 +58,7 @@ class QualityGateResult(Base):
         Index("ix_platform_gate_results_candidate", "candidate_job_id", "created_at"),
         Index("ix_platform_gate_results_tenant", "tenant_id", "created_at"),
         CheckConstraint(
-            "status IN ('PASSED','FAILED','INCONCLUSIVE')",
+            "status IN ('PENDING','PASSED','FAILED','INCONCLUSIVE')",
             name="ck_platform_gate_result_status",
         ),
     )
@@ -118,6 +118,18 @@ class ReleaseAssessment(Base):
     created_by: Mapped[int] = mapped_column(BigInteger, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"))
+    git_commit_sha: Mapped[str | None] = mapped_column(String(64))
+    image_digest: Mapped[str | None] = mapped_column(String(128))
+    service_version: Mapped[str | None] = mapped_column(String(64))
+    dataset_version: Mapped[int | None] = mapped_column(BigInteger)
+    gate_policy_version: Mapped[int | None] = mapped_column(BigInteger)
+    candidate_environment: Mapped[str | None] = mapped_column(String(64))
+    idempotency_key: Mapped[str | None] = mapped_column(String(160))
+    waiver_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    artifact_snapshot: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, server_default=text("'{}'::jsonb")
+    )
+    ci_actor: Mapped[str | None] = mapped_column(String(128))
 
 
 class GovernanceReport(Base):

@@ -300,8 +300,14 @@ class EvalGovernanceService:
                 extra["origin"] = "LLM_ASSIST"
                 extra["requires_human_confirm"] = True
                 row.expected = extra
+            from app.services.fix_lifecycle import can_transition_fix
+
+            if (row.fix_status or "DISCOVERED") == "DISCOVERED" and can_transition_fix("DISCOVERED", "TRIAGED"):
+                row.fix_status = "TRIAGED"
             if promote:
                 await self._promote_to_dataset(row, freeze=freeze)
+                if can_transition_fix(row.fix_status or "TRIAGED", "DATASET_READY"):
+                    row.fix_status = "DATASET_READY"
         row.confirmation_status = status
         row.confirmed_by = principal.user_id
         row.confirmed_at = datetime.now(UTC)
@@ -416,24 +422,43 @@ class EvalGovernanceService:
         cand_map = {row.source_case_id: row for row in cand_rows}
         matched = set(base_map) & set(cand_map)
         new_fail = []
+        new_critical = []
         fixed = []
         still_fail = []
         still_pass = []
+        details: dict[str, Any] = {}
         for key in matched:
             left = base_map[key]
             right = cand_map[key]
+            category = "incomparable"
             if left.status == "PASSED" and right.status == "FAILED":
                 new_fail.append(key)
+                category = "new_failure"
+                if right.hard_failed or right.attribution_code in {
+                    "PERMISSION_DENIED",
+                    "TOOL_SELECTION_ERROR",
+                }:
+                    new_critical.append(key)
             elif left.status == "FAILED" and right.status == "PASSED":
                 fixed.append(key)
+                category = "fixed"
             elif left.status == "FAILED" and right.status == "FAILED":
                 still_fail.append(key)
+                category = "still_failing"
             elif left.status == "PASSED" and right.status == "PASSED":
                 still_pass.append(key)
+                category = "still_passing"
+            details[key] = _case_detail(left, right, category)
+        not_run = sorted(set(base_map) - set(cand_map))
         unmatched = {
-            "baseline_only": sorted(set(base_map) - set(cand_map)),
+            "baseline_only": not_run,
             "candidate_only": sorted(set(cand_map) - set(base_map)),
+            "not_run": not_run,
         }
+        for key in not_run:
+            details[key] = _case_detail(base_map[key], None, "not_run")
+        for key in unmatched["candidate_only"]:
+            details[key] = _case_detail(None, cand_map[key], "incomparable")
         left_report = baseline.engine_report if isinstance(baseline.engine_report, dict) else {}
         right_report = candidate.engine_report if isinstance(candidate.engine_report, dict) else {}
         dim_left = left_report.get("dimensions") if isinstance(left_report.get("dimensions"), dict) else {}
@@ -456,9 +481,11 @@ class EvalGovernanceService:
         summary = {
             "matched": len(matched),
             "new_failures": len(new_fail),
+            "new_critical_failures": len(new_critical),
             "fixed": len(fixed),
             "still_failing": len(still_fail),
             "still_passing": len(still_pass),
+            "not_run": len(not_run),
             "pass_rate": {
                 "baseline": left_rate,
                 "candidate": right_rate,
@@ -475,12 +502,50 @@ class EvalGovernanceService:
         }
         case_diff = {
             "new_failures": new_fail,
+            "new_critical_failures": new_critical,
             "fixed": fixed,
             "still_failing": still_fail,
             "still_passing": still_pass,
+            "not_run": not_run,
+            "incomparable": unmatched["candidate_only"],
             "unmatched": unmatched,
+            "cases": details,
         }
         return summary, case_diff, len(matched)
+
+
+def _case_detail(left: EvalCaseResult | None, right: EvalCaseResult | None, category: str) -> dict[str, Any]:
+    expected = (right.expected if right else None) or (left.expected if left else {}) or {}
+    left_actual = (left.actual if left else {}) or {}
+    right_actual = (right.actual if right else {}) or {}
+    left_score = (left.dimension_scores if left else {}) or {}
+    right_score = (right.dimension_scores if right else {}) or {}
+    return {
+        "category": category,
+        "question": expected.get("question") or expected.get("user_input") or (left.source_case_id if left else right.source_case_id if right else ""),
+        "expected": expected,
+        "baseline_answer": left_actual.get("answer") or left_actual.get("output"),
+        "candidate_answer": right_actual.get("answer") or right_actual.get("output"),
+        "baseline_tools": left_actual.get("tools") or left_actual.get("tool_runs"),
+        "candidate_tools": right_actual.get("tools") or right_actual.get("tool_runs"),
+        "baseline_retrieval": left_actual.get("retrieval"),
+        "candidate_retrieval": right_actual.get("retrieval"),
+        "baseline_score": left.metrics if left else None,
+        "candidate_score": right.metrics if right else None,
+        "dimension_delta": {
+            key: {
+                "baseline": (left_score.get(key) or {}).get("score") if isinstance(left_score.get(key), dict) else left_score.get(key),
+                "candidate": (right_score.get(key) or {}).get("score") if isinstance(right_score.get(key), dict) else right_score.get(key),
+            }
+            for key in sorted(set(left_score) | set(right_score))
+        },
+        "failure_reason": (right.failure_reason if right else None) or (left.failure_reason if left else None),
+        "baseline_trace": left.trace_id if left else None,
+        "candidate_trace": right.trace_id if right else None,
+        "actual_model": right_actual.get("actual_model") or left_actual.get("actual_model"),
+        "actual_prompt": right_actual.get("actual_prompt") or left_actual.get("actual_prompt"),
+        "hard_failed": bool(right.hard_failed) if right else bool(left.hard_failed) if left else False,
+    }
 
 
 def _compatibility(baseline: EvalJob, candidate: EvalJob) -> tuple[bool, str | None]:
@@ -491,6 +556,11 @@ def _compatibility(baseline: EvalJob, candidate: EvalJob) -> tuple[bool, str | N
     if baseline.dataset_content_hash and candidate.dataset_content_hash:
         if baseline.dataset_content_hash != candidate.dataset_content_hash:
             return False, "数据集内容哈希不同，只能比较重叠样本"
+    left_verify = getattr(baseline, "verification_class", None) or "DETERMINISTIC"
+    right_verify = getattr(candidate, "verification_class", None) or "DETERMINISTIC"
+    if left_verify == "HISTORICAL_RESCORE" or right_verify == "HISTORICAL_RESCORE":
+        if left_verify != right_verify:
+            return False, "历史证据重评与真实候选评测不可直接比较"
     if baseline.execution_kind != candidate.execution_kind:
         return False, "评测模式不同，口径不可直接比较"
     left_scope = getattr(baseline, "coverage_scope", None) or "SOURCE"

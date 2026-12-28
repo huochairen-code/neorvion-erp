@@ -28,7 +28,7 @@ export function EvalComparePage() {
       <Alert
         type="info"
         showIcon
-        message="数据集、评测模式、覆盖范围或评估器版本变化时会标记为不可直接比较。对比结果不是发布门禁。"
+        message="数据集、评测模式、覆盖范围或评估器版本变化时会标记为不可直接比较。历史证据重评不能证明新代码已改善。实验通过仍需验证待发布候选版本。"
       />
       <Card title="选择两次评测运行">
         <Form
@@ -78,6 +78,9 @@ export function EvalComparePage() {
                   <p>
                     通过率 {rateText(pass.baseline)} → {rateText(pass.candidate)}
                     {typeof pass.delta === 'number' ? `（Δ ${Math.round(Number(pass.delta) * 100)} pt）` : ''}
+                    {' '}持续通过 {String(summary.still_passing ?? 0)} · 成功修复 {String(summary.fixed ?? 0)} · 新增回归{' '}
+                    {String(summary.new_failures ?? 0)} · 持续失败 {String(summary.still_failing ?? 0)} · 未执行{' '}
+                    {String(summary.not_run ?? 0)}
                   </p>
                   <p>
                     时延 P50 {String(latency.baseline_p50 ?? '-')} → {String(latency.candidate_p50 ?? '-')} · 样本{' '}

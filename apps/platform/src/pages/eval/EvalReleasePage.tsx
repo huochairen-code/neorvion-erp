@@ -84,6 +84,9 @@ export function EvalReleasePage() {
               render: (v: string) => <Tag>{v}</Tag>,
             },
             { title: '候选任务', dataIndex: 'candidate_job_id' },
+            { title: 'Git SHA', dataIndex: 'git_commit_sha', ellipsis: true },
+            { title: '门禁策略', dataIndex: 'gate_policy_version' },
+            { title: '环境', dataIndex: 'candidate_environment' },
             { title: '原因', dataIndex: 'decision_reason' },
             {
               title: '操作',

@@ -73,6 +73,50 @@ async def require_admin(principal: Principal) -> PlatformPrincipal:
 AdminPrincipal = Annotated[PlatformPrincipal, Depends(require_admin)]
 
 
+def _ci_principal(claims) -> PlatformPrincipal:
+    scopes = set(claims.scopes or ())
+    if not scopes.intersection({"eval:ci:read", "eval:ci:gate"}):
+        raise AppError("服务身份缺少 CI 门禁范围", code=40374, status_code=403)
+    tenant_scope = [int(item) for item in (claims.tenant_scope or ())]
+    if not tenant_scope:
+        raise AppError("CI Token 未绑定租户范围", code=40370, status_code=403)
+    return PlatformPrincipal(
+        user_id=0,
+        email=f"{claims.service_id}@ci.platform",
+        display_name=f"CI {claims.service_id}",
+        platform_role="CI",
+        is_platform_admin=False,
+        status="ACTIVE",
+        permissions=sorted(scopes),
+        tenant_scope=tenant_scope,
+        session_id="",
+        service_id=str(claims.service_id or ""),
+    )
+
+
+async def get_ci_principal(request: Request) -> PlatformPrincipal:
+    """仅接受 IAM SERVICE Token，且范围限于 eval:ci:read / eval:ci:gate。"""
+    token = _extract_bearer_token(request)
+    try:
+        claims = jwt_verifier().verify_access(token)
+    except SecurityError as exc:
+        raise from_security_error(exc) from exc
+    if claims.subject_type != "SERVICE":
+        raise AppError("CI 接口只接受服务身份", code=40374, status_code=403)
+    principal = _ci_principal(claims)
+    set_platform_context(user_id=0, platform_role="CI")
+    return principal
+
+
+CiPrincipal = Annotated[PlatformPrincipal, Depends(get_ci_principal)]
+
+
+async def require_ci_gate(principal: CiPrincipal) -> PlatformPrincipal:
+    if not principal.can("eval:ci:gate") and not principal.can("eval:ci:read"):
+        raise AppError("CI 身份权限不足", code=40341, status_code=403)
+    return principal
+
+
 def require_permission(code: str):
     async def _inner(principal: Principal) -> PlatformPrincipal:
         if not principal.can(code) and not principal.is_admin:

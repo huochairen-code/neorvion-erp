@@ -17,6 +17,13 @@ from app.models.security import SecurityEvent
 from app.schemas.auth import PlatformPrincipal
 from app.services.audit import AuditService
 from app.services.eval_plans import EvalPlanService
+from app.services.failure_taxonomy import (
+    append_evidence_ref,
+    auto_eligible_for_sample,
+    classify_failure,
+    similar_fingerprint,
+)
+from app.services.fix_lifecycle import can_transition_fix
 
 _FAIL_STATUSES = {"FAILED", "ERROR", "TIMED_OUT", "TIMEOUT"}
 _FAIL_EVENTS = {"agent_run", "tool_run", "skill_run", "task_run", "retrieval"}
@@ -70,6 +77,7 @@ class CandidateDiscoveryService:
         created += await self._from_eval_failures(principal, tenant_ids, since)
         created += await self._from_security(principal, tenant_ids, since)
         created += await self._from_traces(principal, tenant_ids, since)
+        created += await self._from_feedback(principal, tenant_ids, since)
         updated = 0
         await self.session.commit()
         triggered = 0
@@ -98,30 +106,63 @@ class CandidateDiscoveryService:
         security_event_id: int | None = None,
         source_run_id: str | None = None,
         from_plan_id: int | None = None,
+        actual_answer: str = "",
+        runtime_versions: dict[str, Any] | None = None,
+        request_id: str | None = None,
+        job_result_class: str = "",
+        hard_failed: bool = False,
     ) -> bool:
         if from_plan_id:
             # 评测自身失败不得再触发同类候选评测，避免回路。
             source_kind = f"{source_kind}_EVAL"
-        fp = candidate_fingerprint(
-            source_kind=source_kind.split("_")[0],
+        failure_class = classify_failure(
+            source_kind=source_kind,
+            attribution=attribution,
+            summary=failure_summary,
+            job_result_class=job_result_class,
+            hard_failed=hard_failed,
+        )
+        now = datetime.now(UTC)
+        fp = similar_fingerprint(
             tenant_id=tenant_id,
             source_service=source_service,
-            trace_id=trace_id,
-            case_id=case_id,
+            failure_class=failure_class,
             attribution=attribution,
+            question=question,
         )
+        occurrence = {
+            "trace_id": trace_id or "",
+            "run_id": source_run_id or "",
+            "case_id": case_id or "",
+            "request_id": request_id or "",
+            "detected_at": now.isoformat(),
+            "detection_basis": redact(detection_basis or "")[:300],
+        }
         existing = await self.session.scalar(
             select(EvalRegressionCase).where(
                 EvalRegressionCase.tenant_id == tenant_id,
                 EvalRegressionCase.source_service == source_service,
-                EvalRegressionCase.source_case_id == (case_id or ""),
-                EvalRegressionCase.source_trace_id == (trace_id or ""),
+                EvalRegressionCase.fingerprint == fp,
             )
         )
+        if existing is None:
+            existing = await self.session.scalar(
+                select(EvalRegressionCase).where(
+                    EvalRegressionCase.tenant_id == tenant_id,
+                    EvalRegressionCase.source_service == source_service,
+                    EvalRegressionCase.source_case_id == (case_id or ""),
+                    EvalRegressionCase.source_trace_id == (trace_id or ""),
+                )
+            )
         if existing is not None:
             existing.occurrence_count = int(existing.occurrence_count or 1) + 1
             existing.fingerprint = existing.fingerprint or fp
             existing.detection_basis = detection_basis or existing.detection_basis
+            existing.last_seen_at = now
+            existing.failure_class = existing.failure_class or failure_class
+            existing.evidence = append_evidence_ref(existing.evidence, occurrence)
+            if existing.fix_status == "RELEASED" and can_transition_fix("RELEASED", "REOPENED"):
+                existing.fix_status = "REOPENED"
             return False
         stmt = insert(EvalRegressionCase).values(
             tenant_id=tenant_id,
@@ -145,9 +186,20 @@ class CandidateDiscoveryService:
             fingerprint=fp,
             source_run_id=source_run_id,
             security_event_id=security_event_id,
+            failure_class=failure_class,
+            first_seen_at=now,
+            last_seen_at=now,
+            evidence=append_evidence_ref({}, occurrence),
+            is_critical=failure_class == "SECURITY" or attribution in {"PERMISSION_DENIED", "TOOL_SELECTION_ERROR"},
+            dataset_kind="SECURITY" if failure_class == "SECURITY" else "REGULAR",
+            fix_status="DISCOVERED",
+            actual_answer=redact(actual_answer or "")[:2000],
+            runtime_versions=redact(runtime_versions or {}),
+            request_id=request_id,
         )
         stmt = stmt.on_conflict_do_nothing(constraint="uq_platform_eval_regression")
         result = await self.session.execute(stmt)
+        _ = auto_eligible_for_sample(failure_class, from_eval_loop=bool(from_plan_id))
         return bool(result.rowcount)
 
     async def _from_events(
@@ -231,6 +283,12 @@ class CandidateDiscoveryService:
                     expected=case.expected,
                     from_plan_id=job.plan_id,
                     source_run_id=str(job.source_run_id or ""),
+                    actual_answer=str((case.actual or {}).get("answer") or (case.actual or {}).get("output") or ""),
+                    runtime_versions=(job.config_snapshot or {}).get("runtime")
+                    if isinstance(job.config_snapshot, dict)
+                    else {},
+                    job_result_class=job.result_class or "",
+                    hard_failed=bool(case.hard_failed),
                 )
                 count += int(added)
         return count
@@ -302,6 +360,43 @@ class CandidateDiscoveryService:
                 trace_id=row.trace_id,
                 case_id=row.run_id or row.trace_id,
                 source_run_id=row.run_id,
+            )
+            count += int(added)
+        return count
+
+    async def _from_feedback(
+        self, principal: PlatformPrincipal, tenant_ids: list[int], since: datetime
+    ) -> int:
+        from app.models.governance_data import AiFeedback
+
+        rows = list(
+            (
+                await self.session.scalars(
+                    select(AiFeedback).where(
+                        AiFeedback.tenant_id.in_(tenant_ids),
+                        AiFeedback.rating == "DOWN",
+                        AiFeedback.ingested_at >= since,
+                    )
+                )
+            ).all()
+        )
+        count = 0
+        for row in rows:
+            added = await self._upsert(
+                principal,
+                tenant_id=row.tenant_id,
+                source_service=row.source_service,
+                source_kind="USER_FEEDBACK",
+                question=row.user_question,
+                failure_summary=row.reason or row.comment or "USER_FEEDBACK",
+                detection_basis=f"AiFeedback {row.id} DOWN",
+                suspected="ANSWER",
+                attribution="UNKNOWN",
+                trace_id=row.trace_id or "",
+                case_id=f"feedback:{row.id}",
+                source_run_id=row.run_id,
+                actual_answer=row.assistant_answer,
+                request_id=row.task_id,
             )
             count += int(added)
         return count

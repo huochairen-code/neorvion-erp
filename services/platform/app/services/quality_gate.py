@@ -19,6 +19,27 @@ DEFAULT_AGENT_RULES: dict[str, Any] = {
     "max_token_growth_ratio": 1.3,
     "max_pass_rate_drop_points": 0.05,
     "security_must_pass": False,
+    "max_new_regressions": None,
+    "max_new_critical_regressions": 0,
+    "max_security_hard_fails": 0,
+    "min_coverage": None,
+    "max_evaluator_error_ratio": 0.05,
+    "max_p95_ms": None,
+    "required_cases_must_run": False,
+}
+
+EXAMPLE_RELEASE_RULES: dict[str, Any] = {
+    "min_pass_rate": 0.9,
+    "min_sample_size": 1,
+    "min_critical_pass_rate": 1.0,
+    "max_pass_rate_drop_points": 0.02,
+    "max_new_regressions": 0,
+    "max_new_critical_regressions": 0,
+    "max_security_hard_fails": 0,
+    "required_cases_must_run": True,
+    "min_coverage": 1.0,
+    "max_evaluator_error_ratio": 0.0,
+    "security_must_pass": True,
 }
 
 DEFAULT_RAG_RULES: dict[str, Any] = {
@@ -134,6 +155,14 @@ def evaluate_gate(
     comparable: bool = True,
     incompatibility_reason: str | None = None,
     actual_usage: dict[str, Any] | None = None,
+    comparison_summary: dict[str, Any] | None = None,
+    coverage: dict[str, Any] | None = None,
+    evaluator_error_ratio: float | None = None,
+    p95_ms: float | None = None,
+    verification_class: str | None = None,
+    artifact_match: bool = True,
+    artifact_mismatch_reason: str | None = None,
+    required_release_proof: bool = False,
 ) -> dict[str, Any]:
     """纯函数门禁。返回 status / failed_rules / metrics_used，不写库。"""
     policy = {**default_rules_for(source_service), **(rules or {})}
@@ -156,8 +185,26 @@ def evaluate_gate(
             },
         }
 
+    if job_status in {"QUEUED", "RUNNING"}:
+        return {
+            "status": "PENDING",
+            "reason": "评测尚未完成",
+            "gates": policy,
+            "metrics_used": used,
+            "failed_rules": failed,
+            "change_notes": {
+                "percent_vs_percentage_points": (
+                    "相对百分数=(候选-基线)/基线；百分点=候选-基线。"
+                    "例如通过率 80%→75% 是下降 5 个百分点，相对下降 6.25%。"
+                )
+            },
+        }
     if job_status not in {"SUCCESS"}:
-        return inconclusive("评测未完成，不能判定通过")
+        return inconclusive("评测未完成或失败，不能判定通过")
+    if required_release_proof and (verification_class or "").upper() == "HISTORICAL_RESCORE":
+        return inconclusive("历史证据重评不能作为新候选版本的发布依据")
+    if not artifact_match:
+        return inconclusive(artifact_mismatch_reason or "候选版本与评测任务制品标识不一致")
     if not comparable:
         return inconclusive(incompatibility_reason or "数据集或指标口径不兼容")
 
@@ -263,6 +310,80 @@ def evaluate_gate(
             failed.append({"rule": "security_must_pass", "actual": False, "threshold": True})
             reasons.append("安全评测未通过")
 
+    cases = case_results or []
+    hard_fails = [row for row in cases if row.get("hard_failed") or row.get("failure_class") == "SECURITY_HARD_FAIL"]
+    used["security_hard_fails"] = len(hard_fails)
+    max_hard = policy.get("max_security_hard_fails")
+    if max_hard is not None and len(hard_fails) > int(max_hard):
+        failed.append(
+            {
+                "rule": "max_security_hard_fails",
+                "actual": len(hard_fails),
+                "threshold": int(max_hard),
+                "note": "安全硬失败不得被平均分抵消",
+            }
+        )
+        reasons.append("存在安全硬失败")
+
+    summary = comparison_summary or {}
+    new_regressions = summary.get("new_failures")
+    new_critical = summary.get("new_critical_failures")
+    if new_regressions is not None:
+        used["new_regressions"] = new_regressions
+        max_new = policy.get("max_new_regressions")
+        if max_new is not None and int(new_regressions) > int(max_new):
+            failed.append(
+                {"rule": "max_new_regressions", "actual": int(new_regressions), "threshold": int(max_new)}
+            )
+            reasons.append("新增回归数量超过上限")
+    if new_critical is not None:
+        used["new_critical_regressions"] = new_critical
+        max_crit = policy.get("max_new_critical_regressions")
+        if max_crit is not None and int(new_critical) > int(max_crit):
+            failed.append(
+                {
+                    "rule": "max_new_critical_regressions",
+                    "actual": int(new_critical),
+                    "threshold": int(max_crit),
+                }
+            )
+            reasons.append("新增关键业务回归")
+
+    cover = coverage or {}
+    executed = cover.get("executed")
+    required = cover.get("required")
+    if executed is not None and required:
+        ratio = float(executed) / float(required) if required else None
+        used["coverage"] = ratio
+        min_cov = policy.get("min_coverage")
+        if min_cov is not None and ratio is not None and ratio < float(min_cov):
+            failed.append({"rule": "min_coverage", "actual": ratio, "threshold": float(min_cov)})
+            reasons.append("评测覆盖率不足")
+        if policy.get("required_cases_must_run") and int(executed) < int(required):
+            failed.append(
+                {
+                    "rule": "required_cases_must_run",
+                    "actual": int(executed),
+                    "threshold": int(required),
+                }
+            )
+            reasons.append("必测样本未全部执行")
+            return inconclusive("必测样本未全部执行，不能判定通过")
+
+    if evaluator_error_ratio is not None:
+        used["evaluator_error_ratio"] = evaluator_error_ratio
+        max_err = policy.get("max_evaluator_error_ratio")
+        if max_err is not None and evaluator_error_ratio > float(max_err):
+            return inconclusive("评估器错误比例过高，不能判定通过")
+
+    latency = p95_ms if p95_ms is not None else extract_latency_ms(metrics)
+    if latency is not None:
+        used["p95_ms"] = latency
+        max_p95 = policy.get("max_p95_ms")
+        if max_p95 is not None and latency > float(max_p95):
+            failed.append({"rule": "max_p95_ms", "actual": latency, "threshold": float(max_p95)})
+            reasons.append("P95 耗时超过限制")
+
     status = "FAILED" if failed else "PASSED"
     return {
         "status": status,
@@ -288,13 +409,28 @@ def apply_quality_gate(
     security_eval_passed: bool | None = None,
     comparable: bool = True,
     incompatibility_reason: str | None = None,
+    comparison_summary: dict[str, Any] | None = None,
+    coverage: dict[str, Any] | None = None,
+    evaluator_error_ratio: float | None = None,
+    artifact_match: bool = True,
+    artifact_mismatch_reason: str | None = None,
+    required_release_proof: bool = False,
 ) -> dict[str, Any]:
     """把纯函数结果写回评测任务。样本不足不得 PASSED。"""
     case_payload = None
     if cases is not None:
         case_payload = [
-            {"status": row.status, "attribution_code": row.attribution_code} for row in cases
+            {
+                "status": row.status,
+                "attribution_code": row.attribution_code,
+                "hard_failed": bool(getattr(row, "hard_failed", False)),
+                "failure_class": getattr(row, "failure_class", None),
+                "source_case_id": row.source_case_id,
+            }
+            for row in cases
         ]
+    report = job.engine_report if isinstance(job.engine_report, dict) else {}
+    latency = report.get("latency") if isinstance(report.get("latency"), dict) else {}
     result = evaluate_gate(
         job_status=job.status,
         source_service=job.source_service,
@@ -306,6 +442,14 @@ def apply_quality_gate(
         comparable=comparable,
         incompatibility_reason=incompatibility_reason,
         actual_usage=job.actual_usage or {},
+        comparison_summary=comparison_summary,
+        coverage=coverage,
+        evaluator_error_ratio=evaluator_error_ratio,
+        p95_ms=_num(latency.get("p95_ms")),
+        verification_class=getattr(job, "verification_class", None),
+        artifact_match=artifact_match,
+        artifact_mismatch_reason=artifact_mismatch_reason,
+        required_release_proof=required_release_proof,
     )
     job.gate_status = result["status"]
     job.gate_detail = result

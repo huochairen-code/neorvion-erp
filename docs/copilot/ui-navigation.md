@@ -11,10 +11,10 @@ Copilot 使用“全局模块导航 + 当前模块局部导航”，不再把实
 | 智能工作空间 | 我的任务 | `/tasks` | `copilot:use` |
 | 智能工作空间 | 记忆管理 | `/memories` | `copilot:use` |
 | AI 创作 | 素材管理 | `/materials` | `copilot:material:read` |
-| AI 创作 | 图片生成 | `/image-generation` | 当前为“即将上线”占位页 |
+| AI 创作 | 图片生成 | `/image-generation` | `copilot:creative:read` |
 | AI 创作 | 图片编辑 | `/image-editing` | 当前为“即将上线”占位页 |
 | AI 创作 | 广告创作 | `/ads` | 当前为“即将上线”占位页 |
-| AI 创作 | 创作历史 | `/creative-history` | 当前为“即将上线”占位页 |
+| AI 创作 | 创作历史 | `/creative-history` | `copilot:creative:read` |
 | 管理与开发 | AI 管理中心 | `/manage` | `copilot:evaluation:read` |
 
 菜单隐藏只用于改善体验。Insight 和 Evaluation API 仍分别使用服务端 IAM 权限依赖执行授权与租户校验。

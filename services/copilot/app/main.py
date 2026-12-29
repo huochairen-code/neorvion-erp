@@ -17,6 +17,7 @@ from app.graph.action_execution import action_execution_graph
 from app.graph.business_workflow import business_workflow_graph
 from app.knowledge.client import close_knowledge_client
 from app.services.chat_reconcile import reconcile_all
+from app.tasks.creative_worker import run_creative_loop
 
 
 async def _chat_reconcile_loop() -> None:
@@ -34,11 +35,21 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         await action_execution_graph.start()
         await business_workflow_graph.start()
     reconcile_task = None
+    creative_task = None
     if not settings.is_test:
         reconcile_task = asyncio.create_task(_chat_reconcile_loop(), name="chat-run-reconcile")
+        creative_stop = asyncio.Event()
+        creative_task = asyncio.create_task(run_creative_loop(creative_stop), name="creative-worker")
     try:
         yield
     finally:
+        if creative_task is not None:
+            creative_stop.set()
+            creative_task.cancel()
+            try:
+                await creative_task
+            except asyncio.CancelledError:
+                pass
         if reconcile_task is not None:
             reconcile_task.cancel()
             try:

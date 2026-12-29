@@ -1,5 +1,15 @@
 # Neorvion ERP Copilot 路线图
 
+## AI 创作 V2：通义万相生图、异步任务与创作历史（代码完成，真实计费调用未默认执行）
+
+- 复用 V1 `MaterialService.ingest`。本地任务 + DashScope `wan2.6-t2i` 异步接口 + 独立 Worker。
+- PostgreSQL 为权威状态；Redis 只唤醒。`SUBMISSION_UNKNOWN` 不自动重提。
+- 页面：`/image-generation`、`/creative-history`。不改 Chat / LangGraph，不做编辑与广告。
+- 学习文档：[实现总结](./creative/v2-implementation-summary.md)、[学习指南](./creative/v2-learning-guide.md)。
+- [ ] 人工授权后单张 `n=1` 真机验收
+- [ ] IAM `seed_permissions` 后 OWNER/OPERATOR 创作权限联调
+- [ ] 浏览器：生成 / 刷新续查 / 历史筛选 / 素材自动出现
+
 ## AI 创作 V1：素材管理与基础设施（代码完成，真实环境部分验收）
 
 - 在现有 `apps/copilot` + `services/copilot` 落地企业素材库，不新增前端项目、后端服务或数据库实例。

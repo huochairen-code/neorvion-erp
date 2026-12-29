@@ -1,4 +1,4 @@
-import { History, ImagePlay, PenLine, PencilRuler, Sparkles } from 'lucide-react';
+import { ImagePlay, PenLine, PencilRuler } from 'lucide-react';
 import { BrandMark } from '@/components/BrandMark';
 
 const COPY = {
@@ -7,18 +7,6 @@ const COPY = {
     title: 'AI 广告创作',
     subtitle: '广告图片生成与广告文案生成即将在此聚合上线。',
     items: ['根据商品与卖点生成广告图', '产出可用于投放的广告文案', '生成结果将写入同一套素材库'],
-  },
-  history: {
-    icon: History,
-    title: '创作历史',
-    subtitle: '图片与文案生成记录将集中在这里查看，不会用示例数据冒充已完成。',
-    items: ['回看广告图与文案版本', '按时间和会话筛选记录', '把可用素材带回创作流程'],
-  },
-  imageGeneration: {
-    icon: Sparkles,
-    title: 'AI 图片生成',
-    subtitle: '通义万相配置已接入 Copilot，本页尚未发起真实生图，不会产生费用或示例图。',
-    items: ['按商品与卖点生成营销图', '生成结果保存到素材库', '后续由 Agent 工具复用同一 MaterialService'],
   },
   imageEditing: {
     icon: PencilRuler,

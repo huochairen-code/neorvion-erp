@@ -339,3 +339,20 @@ MaterialReadContext = Annotated[TenantContext, Depends(get_material_read_context
 MaterialUploadContext = Annotated[TenantContext, Depends(get_material_upload_context)]
 MaterialUpdateContext = Annotated[TenantContext, Depends(get_material_update_context)]
 MaterialDeleteContext = Annotated[TenantContext, Depends(get_material_delete_context)]
+
+
+async def get_creative_read_context(context: CopilotContext) -> TenantContext:
+    AuthorizationService().require_all(context, (PermissionCode.COPILOT_CREATIVE_READ,))
+    return context
+
+
+async def get_creative_generate_context(context: CopilotContext) -> TenantContext:
+    AuthorizationService().require_all(
+        context,
+        (PermissionCode.COPILOT_CREATIVE_READ, PermissionCode.COPILOT_CREATIVE_GENERATE),
+    )
+    return context
+
+
+CreativeReadContext = Annotated[TenantContext, Depends(get_creative_read_context)]
+CreativeGenerateContext = Annotated[TenantContext, Depends(get_creative_generate_context)]

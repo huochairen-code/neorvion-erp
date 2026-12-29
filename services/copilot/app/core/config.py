@@ -197,12 +197,24 @@ class Settings(BaseSettings):
     memory_context_max_items: int = 5
     memory_context_max_tokens: int = 400
 
-    # AI Image Generation。V1 只读取配置，不发起真实生图请求。
+    # AI Image Generation。V2 使用异步 wan2.6-t2i，密钥永不写入日志或 API。
     image_provider: str = "dashscope"
     image_api_key: SecretStr = SecretStr("")
     image_base_url: str = "https://ws-6oxwu1opeczotrt0.cn-beijing.maas.aliyuncs.com/api/v1"
     image_generation_model: str = "wan2.6-t2i"
     image_edit_model: str = "wan2.6-image"
+    image_timeout_seconds: float = 20.0
+    creative_queue_key: str = "copilot:creative:v2"
+    creative_lease_seconds: int = 90
+    creative_poll_seconds: int = 8
+    creative_timeout_seconds: int = 600
+    creative_max_n: int = 4
+    creative_user_rpm: int = 6
+    creative_tenant_concurrency: int = 3
+    creative_download_timeout_seconds: float = 30.0
+    creative_download_retries: int = 2
+    creative_worker_poll_seconds: int = 2
+    creative_max_poll_attempts: int = 80
 
     # Local Material Storage
     material_storage_provider: str = "local"

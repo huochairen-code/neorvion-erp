@@ -9,9 +9,7 @@ import { TenantBridge } from '@/micro/TenantBridge';
 import { WujieRouteBridge } from '@/micro/WujieRouteBridge';
 import {
   AdsComingSoonPage,
-  HistoryComingSoonPage,
   ImageEditingComingSoonPage,
-  ImageGenerationComingSoonPage,
 } from '@/pages/ComingSoonPage';
 import { CopilotPage } from '@/pages/CopilotPage';
 import { WorkflowDetailPage } from '@/pages/WorkflowDetailPage';
@@ -23,6 +21,8 @@ const TaskCenterPage = lazy(() => import('@/pages/TaskCenterPage'));
 const AIManagementPage = lazy(() => import('@/pages/AIManagementPage'));
 const MemorySettingsPage = lazy(() => import('@/pages/MemorySettingsPage'));
 const MaterialsPage = lazy(() => import('@/pages/MaterialsPage'));
+const ImageGenerationPage = lazy(() => import('@/pages/ImageGenerationPage'));
+const CreativeHistoryPage = lazy(() => import('@/pages/CreativeHistoryPage'));
 
 function TenantWorkspace() {
   const epoch = useCopilotStore((s) => s.epoch);
@@ -77,10 +77,24 @@ function TenantWorkspace() {
             </Suspense>
           }
         />
-        <Route path="/image-generation" element={<ImageGenerationComingSoonPage />} />
+        <Route
+          path="/image-generation"
+          element={
+            <Suspense fallback={<div className="p-6">正在加载图片生成…</div>}>
+              <ImageGenerationPage />
+            </Suspense>
+          }
+        />
         <Route path="/image-editing" element={<ImageEditingComingSoonPage />} />
         <Route path="/ads" element={<AdsComingSoonPage />} />
-        <Route path="/creative-history" element={<HistoryComingSoonPage />} />
+        <Route
+          path="/creative-history"
+          element={
+            <Suspense fallback={<div className="p-6">正在加载创作历史…</div>}>
+              <CreativeHistoryPage />
+            </Suspense>
+          }
+        />
         <Route path="/history" element={<Navigate to="/creative-history" replace />} />
         <Route path="/" element={<Navigate to="/chat" replace />} />
         <Route path="*" element={<Navigate to="/chat" replace />} />

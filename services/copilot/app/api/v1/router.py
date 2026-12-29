@@ -12,6 +12,7 @@ from app.api.v1.health import router as health_router
 from app.api.v1.insights import router as insights_router
 from app.api.v1.me import router as me_router
 from app.api.v1.internal_memory import router as internal_memory_router
+from app.api.v1.creative import router as creative_router
 from app.api.v1.materials import router as materials_router
 from app.api.v1.memories import router as memories_router
 from app.api.v1.platform_export import router as platform_export_router
@@ -23,6 +24,7 @@ api_router.include_router(platform_export_router)
 api_router.include_router(me_router)
 api_router.include_router(memories_router)
 api_router.include_router(materials_router)
+api_router.include_router(creative_router)
 api_router.include_router(internal_memory_router)
 api_router.include_router(chat_router)
 api_router.include_router(conversations_router)

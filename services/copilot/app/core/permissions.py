@@ -19,6 +19,8 @@ class PermissionCode(StrEnum):
     COPILOT_MATERIAL_UPLOAD = "copilot:material:upload"
     COPILOT_MATERIAL_UPDATE = "copilot:material:update"
     COPILOT_MATERIAL_DELETE = "copilot:material:delete"
+    COPILOT_CREATIVE_READ = "copilot:creative:read"
+    COPILOT_CREATIVE_GENERATE = "copilot:creative:generate"
     MEMORY_READ = "memory:read"
     MEMORY_MANAGE = "memory:manage"
     MEMORY_SERVICE_READ = "memory:service:read"

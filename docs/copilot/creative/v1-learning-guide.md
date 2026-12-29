@@ -188,9 +188,4 @@ Copilot Chat → Intent / Agent / Harness → Image Generation Tool
     → Creative Service → MaterialService.ingest → Storage Provider
 ```
 
-V2 生图时应：
-
-1. 用已有 `IMAGE_*` 配置发请求
-2. 拿到字节后调用 `MaterialService.ingest(..., source_type=AI_GENERATED)`
-3. 对话消息只引用 `material_id`
-4. 图片编辑产出新素材，不覆盖原 `object_key`
+V2 已实现页面生图与自动入库，见 [v2-learning-guide.md](./v2-learning-guide.md)。对话 Tool 与图片编辑仍未做。

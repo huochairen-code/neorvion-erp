@@ -10,6 +10,7 @@ from app.models.action_proposal import ActionProposal, ProposalRevision, Proposa
 from app.models.agent_trace import AgentRun, AgentTaskRun
 from app.models.business_task import BusinessTask
 from app.models.context import ContextSnapshot, TaskSummary
+from app.models.creative import CreativeTask, CreativeTaskEvent, CreativeTaskResult
 from app.models.conversation import Conversation, Evidence, Message, MessageFeedback, ToolRun
 from app.models.ecosystem import (
     McpServer,
@@ -141,4 +142,7 @@ __all__ = [
     "MaterialTagRelation",
     "MaterialFavorite",
     "MaterialAudit",
+    "CreativeTask",
+    "CreativeTaskResult",
+    "CreativeTaskEvent",
 ]

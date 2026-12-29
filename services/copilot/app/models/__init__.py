@@ -10,6 +10,7 @@ from app.models.action_proposal import ActionProposal, ProposalRevision, Proposa
 from app.models.agent_trace import AgentRun, AgentTaskRun
 from app.models.business_task import BusinessTask
 from app.models.context import ContextSnapshot, TaskSummary
+from app.models.advertising import AdvertisingProject, AdvertisingRevision
 from app.models.creative import CreativeTask, CreativeTaskEvent, CreativeTaskInput, CreativeTaskResult
 from app.models.conversation import Conversation, Evidence, Message, MessageFeedback, ToolRun
 from app.models.ecosystem import (
@@ -146,4 +147,6 @@ __all__ = [
     "CreativeTaskResult",
     "CreativeTaskInput",
     "CreativeTaskEvent",
+    "AdvertisingProject",
+    "AdvertisingRevision",
 ]

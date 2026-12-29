@@ -180,6 +180,9 @@ class PermissionCode(StrEnum):
     COPILOT_CREATIVE_READ = "copilot:creative:read"
     COPILOT_CREATIVE_GENERATE = "copilot:creative:generate"
     COPILOT_CREATIVE_EDIT = "copilot:creative:edit"
+    COPILOT_ADVERTISING_READ = "copilot:advertising:read"
+    COPILOT_ADVERTISING_CREATE = "copilot:advertising:create"
+    COPILOT_ADVERTISING_UPDATE = "copilot:advertising:update"
 
     MEMORY_READ = "memory:read"
     MEMORY_MANAGE = "memory:manage"
@@ -509,6 +512,9 @@ PERMISSION_CATALOG: tuple[tuple[str, str, str, str], ...] = (
     (PermissionCode.COPILOT_CREATIVE_READ, "查看 AI 创作任务", "copilot", "查看本租户文生图任务与创作历史"),
     (PermissionCode.COPILOT_CREATIVE_GENERATE, "发起 AI 生图", "copilot", "调用通义万相生成图片并写入素材库"),
     (PermissionCode.COPILOT_CREATIVE_EDIT, "发起 AI 图片编辑", "copilot", "使用素材库图片调用通义万相编辑并写入新素材"),
+    (PermissionCode.COPILOT_ADVERTISING_READ, "查看广告创作", "copilot", "查看本租户广告作品、方案版本和创作历史"),
+    (PermissionCode.COPILOT_ADVERTISING_CREATE, "创建广告作品", "copilot", "创建广告作品、生成文案方案并确认生图"),
+    (PermissionCode.COPILOT_ADVERTISING_UPDATE, "编辑广告方案", "copilot", "修改广告文案、卖点和图片 Prompt"),
     (
         PermissionCode.COPILOT_APPROVE,
         "审批 Copilot 执行",
@@ -629,6 +635,7 @@ _READ_CODES: tuple[str, ...] = (
     PermissionCode.COPILOT_USE,
     PermissionCode.COPILOT_MATERIAL_READ,
     PermissionCode.COPILOT_CREATIVE_READ,
+    PermissionCode.COPILOT_ADVERTISING_READ,
     PermissionCode.MEMORY_READ,
     PermissionCode.MEMORY_TENANT_READ,
 )
@@ -708,6 +715,9 @@ DEFAULT_ROLE_TEMPLATES: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
             PermissionCode.COPILOT_CREATIVE_READ,
             PermissionCode.COPILOT_CREATIVE_GENERATE,
             PermissionCode.COPILOT_CREATIVE_EDIT,
+            PermissionCode.COPILOT_ADVERTISING_READ,
+            PermissionCode.COPILOT_ADVERTISING_CREATE,
+            PermissionCode.COPILOT_ADVERTISING_UPDATE,
             PermissionCode.MEMORY_READ,
             PermissionCode.MEMORY_MANAGE,
             PermissionCode.MEMORY_TENANT_READ,
@@ -1991,6 +2001,24 @@ PERMISSION_TREE: tuple[PermissionTreeDef, ...] = (
                         title="发起 AI 图片编辑",
                         type="ACTION",
                         permission_code=PermissionCode.COPILOT_CREATIVE_EDIT,
+                    ),
+                    PermissionTreeDef(
+                        key="action:copilot-advertising-read",
+                        title="查看广告创作",
+                        type="ACTION",
+                        permission_code=PermissionCode.COPILOT_ADVERTISING_READ,
+                    ),
+                    PermissionTreeDef(
+                        key="action:copilot-advertising-create",
+                        title="创建广告作品",
+                        type="ACTION",
+                        permission_code=PermissionCode.COPILOT_ADVERTISING_CREATE,
+                    ),
+                    PermissionTreeDef(
+                        key="action:copilot-advertising-update",
+                        title="编辑广告方案",
+                        type="ACTION",
+                        permission_code=PermissionCode.COPILOT_ADVERTISING_UPDATE,
                     ),
                 ),
             ),

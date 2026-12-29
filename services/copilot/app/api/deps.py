@@ -375,3 +375,29 @@ CreativeReadContext = Annotated[TenantContext, Depends(get_creative_read_context
 CreativeGenerateContext = Annotated[TenantContext, Depends(get_creative_generate_context)]
 CreativeEditContext = Annotated[TenantContext, Depends(get_creative_edit_context)]
 CreativeMutateContext = Annotated[TenantContext, Depends(get_creative_mutate_context)]
+
+
+async def get_advertising_read_context(context: CopilotContext) -> TenantContext:
+    AuthorizationService().require_all(context, (PermissionCode.COPILOT_ADVERTISING_READ,))
+    return context
+
+
+async def get_advertising_create_context(context: CopilotContext) -> TenantContext:
+    AuthorizationService().require_all(
+        context,
+        (PermissionCode.COPILOT_ADVERTISING_READ, PermissionCode.COPILOT_ADVERTISING_CREATE),
+    )
+    return context
+
+
+async def get_advertising_update_context(context: CopilotContext) -> TenantContext:
+    AuthorizationService().require_all(
+        context,
+        (PermissionCode.COPILOT_ADVERTISING_READ, PermissionCode.COPILOT_ADVERTISING_UPDATE),
+    )
+    return context
+
+
+AdvertisingReadContext = Annotated[TenantContext, Depends(get_advertising_read_context)]
+AdvertisingCreateContext = Annotated[TenantContext, Depends(get_advertising_create_context)]
+AdvertisingUpdateContext = Annotated[TenantContext, Depends(get_advertising_update_context)]

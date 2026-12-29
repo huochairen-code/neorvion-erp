@@ -1,0 +1,12 @@
+import { api, unwrap } from '@/api/client';
+export const listProviders = (signal) => unwrap(api.get('/api/v1/governance/providers', { signal }));
+export const probeProvider = (id) => unwrap(api.post(`/api/v1/governance/providers/${id}/probe`));
+export const createProvider = (payload) => unwrap(api.post('/api/v1/governance/providers', payload));
+export const listModels = (signal) => unwrap(api.get('/api/v1/governance/models', { signal }));
+export const getGovernancePolicy = (signal) => unwrap(api.get('/api/v1/governance/policy', { signal }));
+export const updateGovernancePolicy = (payload) => unwrap(api.put('/api/v1/governance/policy', payload));
+export const getTenantQuota = (signal) => unwrap(api.get('/api/v1/governance/quota', { signal }));
+export const getAIUsage = (signal) => unwrap(api.get('/api/v1/governance/usage', { signal }));
+export const getAIOperations = (signal) => unwrap(api.get('/api/v1/governance/operations', { signal }));
+export const listGovernanceAudits = (signal) => unwrap(api.get('/api/v1/governance/audits', { signal }));
+export const previewRetention = () => unwrap(api.post('/api/v1/governance/retention/preview', { dry_run: true }));

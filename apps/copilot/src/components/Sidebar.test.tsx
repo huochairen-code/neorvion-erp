@@ -33,7 +33,7 @@ describe('Sidebar information architecture', () => {
     expect(ordinary).not.toContain('素材管理');
     expect(ordinary).not.toContain('图片生成');
     expect(ordinary).not.toContain('图片编辑');
-    expect(ordinary).toContain('即将上线');
+    expect(ordinary).not.toContain('广告创作');
 
     const administrator = renderSidebar('/manage', [
       'copilot:use',
@@ -41,12 +41,14 @@ describe('Sidebar information architecture', () => {
       'copilot:evaluation:read',
       'copilot:material:read',
       'copilot:creative:read',
+      'copilot:advertising:read',
     ]);
     expect(administrator).toContain('业务洞察');
     expect(administrator).toContain('AI 管理中心');
     expect(administrator).toContain('素材管理');
     expect(administrator).toContain('图片生成');
     expect(administrator).toContain('图片编辑');
+    expect(administrator).toContain('广告创作');
     expect(administrator).toContain('创作历史');
   });
 });

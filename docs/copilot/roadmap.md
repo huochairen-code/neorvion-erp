@@ -1,5 +1,14 @@
 # Neorvion ERP Copilot 路线图
 
+## AI 创作 V4：广告创作、ERP 商品关联与多模态工作流（代码完成，真实计费调用未默认执行）
+
+- `AdvertisingService` 两阶段：LLM 方案 → 确认后复用 V2/V3 CreativeService。
+- ERP 商品只读 API + 快照；无商品图字段时从素材库选参考图。
+- 页面 `/ads`。学习文档：[实现总结](./creative/v4-implementation-summary.md)、[学习指南](./creative/v4-learning-guide.md)。
+- [ ] 人工授权：先文案，再 `n=1` 生图；有图再编辑一次
+- [ ] IAM `copilot:advertising:*` 重新登录
+- [ ] 浏览器：ERP 选品 / 手动商品 / 确认生图 / 导出
+
 ## AI 创作 V3：图片编辑、参考图与素材派生（代码完成，真实计费调用未默认执行）
 
 - 复用 V2 CreativeService / Worker / 租约。`IMAGE_EDIT` + `copilot_creative_task_inputs`。

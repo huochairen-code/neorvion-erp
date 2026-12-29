@@ -7,7 +7,6 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { WorkbenchLayout } from '@/components/WorkbenchLayout';
 import { TenantBridge } from '@/micro/TenantBridge';
 import { WujieRouteBridge } from '@/micro/WujieRouteBridge';
-import { AdsComingSoonPage } from '@/pages/ComingSoonPage';
 import { CopilotPage } from '@/pages/CopilotPage';
 import { WorkflowDetailPage } from '@/pages/WorkflowDetailPage';
 import { getPopupContainer } from '@/runtime';
@@ -21,6 +20,7 @@ const MaterialsPage = lazy(() => import('@/pages/MaterialsPage'));
 const ImageGenerationPage = lazy(() => import('@/pages/ImageGenerationPage'));
 const ImageEditingPage = lazy(() => import('@/pages/ImageEditingPage'));
 const CreativeHistoryPage = lazy(() => import('@/pages/CreativeHistoryPage'));
+const AdsPage = lazy(() => import('@/pages/AdsPage'));
 
 function TenantWorkspace() {
   const epoch = useCopilotStore((s) => s.epoch);
@@ -91,7 +91,14 @@ function TenantWorkspace() {
             </Suspense>
           }
         />
-        <Route path="/ads" element={<AdsComingSoonPage />} />
+        <Route
+          path="/ads"
+          element={
+            <Suspense fallback={<div className="p-6">正在加载广告创作…</div>}>
+              <AdsPage />
+            </Suspense>
+          }
+        />
         <Route
           path="/creative-history"
           element={

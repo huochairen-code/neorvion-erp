@@ -46,7 +46,7 @@ const NAV_GROUPS = [
       { to: '/materials', label: '素材管理', icon: Images, permission: 'copilot:material:read' },
       { to: '/image-generation', label: '图片生成', icon: Sparkles, permission: 'copilot:creative:read' },
       { to: '/image-editing', label: '图片编辑', icon: PencilRuler, permission: 'copilot:creative:read' },
-      { to: '/ads', label: '广告创作', icon: ImagePlay, comingSoon: true },
+      { to: '/ads', label: '广告创作', icon: ImagePlay, permission: 'copilot:advertising:read' },
       { to: '/creative-history', label: '创作历史', icon: History, permission: 'copilot:creative:read' },
     ],
   },

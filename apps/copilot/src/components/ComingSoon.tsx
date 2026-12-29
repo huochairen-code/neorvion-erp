@@ -1,4 +1,4 @@
-import { ImagePlay, PenLine, PencilRuler } from 'lucide-react';
+import { ImagePlay, PenLine } from 'lucide-react';
 import { BrandMark } from '@/components/BrandMark';
 
 const COPY = {
@@ -7,12 +7,6 @@ const COPY = {
     title: 'AI 广告创作',
     subtitle: '广告图片生成与广告文案生成即将在此聚合上线。',
     items: ['根据商品与卖点生成广告图', '产出可用于投放的广告文案', '生成结果将写入同一套素材库'],
-  },
-  imageEditing: {
-    icon: PencilRuler,
-    title: 'AI 图片编辑',
-    subtitle: '图片编辑尚未接入。编辑结果将作为新素材入库，不会覆盖原始文件。',
-    items: ['基于素材库已有图片二次编辑', '新图单独保存并可被对话引用', '原始上传文件保持只读'],
   },
 } as const;
 

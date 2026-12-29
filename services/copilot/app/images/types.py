@@ -33,6 +33,20 @@ class GenerationSubmit:
 
 
 @dataclass(frozen=True)
+class EditSubmit:
+    model: str
+    prompt: str
+    images: tuple[str, ...]
+    negative_prompt: str = ""
+    size: str = "1K"
+    n: int = 1
+    prompt_extend: bool = True
+    watermark: bool = False
+    seed: int | None = None
+    enable_interleave: bool = False
+
+
+@dataclass(frozen=True)
 class ImageCandidate:
     index: int
     url: str | None

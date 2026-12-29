@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 
-from app.images.types import GenerationSubmit, ProviderTaskView, SubmitResult
+from app.images.types import EditSubmit, GenerationSubmit, ProviderTaskView, SubmitResult
 
 
 class ImageProvider(ABC):
@@ -10,6 +10,10 @@ class ImageProvider(ABC):
 
     @abstractmethod
     async def submit_generation(self, request: GenerationSubmit) -> SubmitResult:
+        raise NotImplementedError
+
+    @abstractmethod
+    async def submit_edit(self, request: EditSubmit) -> SubmitResult:
         raise NotImplementedError
 
     @abstractmethod

@@ -17,20 +17,31 @@ from app.images.types import (
     SubmissionOutcome,
     SubmitResult,
 )
-from app.models.creative import CreativeTask, CreativeTaskResult, CreativeTaskStatus
-from app.models.material import Material, MaterialAudit, MaterialSourceType
+from app.models.creative import (
+    CreativeTask,
+    CreativeTaskEvent,
+    CreativeTaskInput,
+    CreativeTaskResult,
+    CreativeTaskStatus,
+)
+from app.models.material import (
+    Material,
+    MaterialAudit,
+    MaterialFavorite,
+    MaterialFolder,
+    MaterialSourceType,
+    MaterialTag,
+    MaterialTagRelation,
+)
 from app.schemas.creative import CreativeGenerateIn
 from app.services.creative import CreativeRunner, CreativeService
 from app.storage.local import LocalStorageProvider
 from neorvion_db import TenantAsyncSession
 from PIL import Image
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import create_async_engine
-
-from app.models.creative import CreativeTaskEvent
-from app.models.material import MaterialFavorite, MaterialFolder, MaterialTag, MaterialTagRelation
 
 
 def _integration_url() -> str:
@@ -99,6 +110,12 @@ class FakeProvider(ImageProvider):
         self.polls += 1
         return self.view
 
+    async def submit_edit(self, request) -> SubmitResult:
+        del request
+        return await self.submit_generation(
+            GenerationSubmit(model="wan2.6-t2i", prompt="edit", size="1280*1280", n=1)
+        )
+
 
 @pytest.fixture
 async def db_engine():
@@ -118,8 +135,16 @@ async def db_engine():
                     CreativeTask.__table__,
                     CreativeTaskResult.__table__,
                     CreativeTaskEvent.__table__,
+                    CreativeTaskInput.__table__,
                 ):
                     table.create(sync_conn, checkfirst=True)
+                sync_conn.execute(text("ALTER TABLE copilot_creative_tasks DROP CONSTRAINT IF EXISTS ck_copilot_creative_tasks_type"))
+                sync_conn.execute(
+                    text(
+                        "ALTER TABLE copilot_creative_tasks ADD CONSTRAINT ck_copilot_creative_tasks_type "
+                        "CHECK (task_type IN ('IMAGE_GENERATION','IMAGE_EDIT'))"
+                    )
+                )
 
             await connection.run_sync(_create)
         yield engine
@@ -141,6 +166,7 @@ def _session(engine, tenant_id: int):
 async def _wipe(session, tenant_id: int) -> None:
     await session.execute(delete(CreativeTaskEvent).where(CreativeTaskEvent.tenant_id == tenant_id))
     await session.execute(delete(CreativeTaskResult).where(CreativeTaskResult.tenant_id == tenant_id))
+    await session.execute(delete(CreativeTaskInput).where(CreativeTaskInput.tenant_id == tenant_id))
     await session.execute(delete(CreativeTask).where(CreativeTask.tenant_id == tenant_id))
     await session.execute(delete(MaterialAudit).where(MaterialAudit.tenant_id == tenant_id))
     await session.execute(delete(Material).where(Material.tenant_id == tenant_id))

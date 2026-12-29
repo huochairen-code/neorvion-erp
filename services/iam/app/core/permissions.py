@@ -179,6 +179,7 @@ class PermissionCode(StrEnum):
     COPILOT_MATERIAL_DELETE = "copilot:material:delete"
     COPILOT_CREATIVE_READ = "copilot:creative:read"
     COPILOT_CREATIVE_GENERATE = "copilot:creative:generate"
+    COPILOT_CREATIVE_EDIT = "copilot:creative:edit"
 
     MEMORY_READ = "memory:read"
     MEMORY_MANAGE = "memory:manage"
@@ -507,6 +508,7 @@ PERMISSION_CATALOG: tuple[tuple[str, str, str, str], ...] = (
     (PermissionCode.COPILOT_MATERIAL_DELETE, "删除创作素材", "copilot", "将素材移入回收站或永久删除"),
     (PermissionCode.COPILOT_CREATIVE_READ, "查看 AI 创作任务", "copilot", "查看本租户文生图任务与创作历史"),
     (PermissionCode.COPILOT_CREATIVE_GENERATE, "发起 AI 生图", "copilot", "调用通义万相生成图片并写入素材库"),
+    (PermissionCode.COPILOT_CREATIVE_EDIT, "发起 AI 图片编辑", "copilot", "使用素材库图片调用通义万相编辑并写入新素材"),
     (
         PermissionCode.COPILOT_APPROVE,
         "审批 Copilot 执行",
@@ -705,6 +707,7 @@ DEFAULT_ROLE_TEMPLATES: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
             PermissionCode.COPILOT_MATERIAL_DELETE,
             PermissionCode.COPILOT_CREATIVE_READ,
             PermissionCode.COPILOT_CREATIVE_GENERATE,
+            PermissionCode.COPILOT_CREATIVE_EDIT,
             PermissionCode.MEMORY_READ,
             PermissionCode.MEMORY_MANAGE,
             PermissionCode.MEMORY_TENANT_READ,
@@ -1982,6 +1985,12 @@ PERMISSION_TREE: tuple[PermissionTreeDef, ...] = (
                         title="发起 AI 生图",
                         type="ACTION",
                         permission_code=PermissionCode.COPILOT_CREATIVE_GENERATE,
+                    ),
+                    PermissionTreeDef(
+                        key="action:copilot-creative-edit",
+                        title="发起 AI 图片编辑",
+                        type="ACTION",
+                        permission_code=PermissionCode.COPILOT_CREATIVE_EDIT,
                     ),
                 ),
             ),

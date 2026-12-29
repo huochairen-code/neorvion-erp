@@ -468,6 +468,52 @@ body {
 .studio-pane textarea {
   width: 100%;
 }
+.studio-templates {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.studio-refs {
+  display: grid;
+  gap: 8px;
+}
+.studio-ref {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr);
+  gap: 8px;
+  align-items: center;
+}
+.studio-ref img,
+.studio-zoom img {
+  width: 64px;
+  height: 64px;
+  object-fit: cover;
+  border-radius: 4px;
+  background: var(--nv-bg-layout);
+}
+.studio-zoom {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: zoom-in;
+}
+.studio-result > .studio-zoom,
+.studio-result > .studio-zoom img {
+  width: 100%;
+  height: auto;
+  max-height: 420px;
+  object-fit: contain;
+}
+.studio-ref-meta {
+  font-size: 12px;
+  color: var(--nv-text-secondary);
+}
+.studio-compare {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 12px;
+}
 .studio-recent {
   border-right: 0;
   border-left: 1px solid var(--nv-border);

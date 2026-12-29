@@ -7,10 +7,7 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { WorkbenchLayout } from '@/components/WorkbenchLayout';
 import { TenantBridge } from '@/micro/TenantBridge';
 import { WujieRouteBridge } from '@/micro/WujieRouteBridge';
-import {
-  AdsComingSoonPage,
-  ImageEditingComingSoonPage,
-} from '@/pages/ComingSoonPage';
+import { AdsComingSoonPage } from '@/pages/ComingSoonPage';
 import { CopilotPage } from '@/pages/CopilotPage';
 import { WorkflowDetailPage } from '@/pages/WorkflowDetailPage';
 import { getPopupContainer } from '@/runtime';
@@ -22,6 +19,7 @@ const AIManagementPage = lazy(() => import('@/pages/AIManagementPage'));
 const MemorySettingsPage = lazy(() => import('@/pages/MemorySettingsPage'));
 const MaterialsPage = lazy(() => import('@/pages/MaterialsPage'));
 const ImageGenerationPage = lazy(() => import('@/pages/ImageGenerationPage'));
+const ImageEditingPage = lazy(() => import('@/pages/ImageEditingPage'));
 const CreativeHistoryPage = lazy(() => import('@/pages/CreativeHistoryPage'));
 
 function TenantWorkspace() {
@@ -85,7 +83,14 @@ function TenantWorkspace() {
             </Suspense>
           }
         />
-        <Route path="/image-editing" element={<ImageEditingComingSoonPage />} />
+        <Route
+          path="/image-editing"
+          element={
+            <Suspense fallback={<div className="p-6">正在加载图片编辑…</div>}>
+              <ImageEditingPage />
+            </Suspense>
+          }
+        />
         <Route path="/ads" element={<AdsComingSoonPage />} />
         <Route
           path="/creative-history"

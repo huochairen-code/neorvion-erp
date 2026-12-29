@@ -268,6 +268,7 @@ export default function ImageGenerationPage() {
                         下载
                       </Button>
                       <Link to="/materials">查看素材</Link>
+                      <Link to={`/image-editing?materialIds=${item.material_id}&from=generation`}>继续编辑</Link>
                     </div>
                   </article>
                 ))}

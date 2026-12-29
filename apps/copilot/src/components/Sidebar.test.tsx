@@ -32,7 +32,7 @@ describe('Sidebar information architecture', () => {
     expect(ordinary).not.toContain('AI 管理中心');
     expect(ordinary).not.toContain('素材管理');
     expect(ordinary).not.toContain('图片生成');
-    expect(ordinary).toContain('图片编辑');
+    expect(ordinary).not.toContain('图片编辑');
     expect(ordinary).toContain('即将上线');
 
     const administrator = renderSidebar('/manage', [
@@ -46,6 +46,7 @@ describe('Sidebar information architecture', () => {
     expect(administrator).toContain('AI 管理中心');
     expect(administrator).toContain('素材管理');
     expect(administrator).toContain('图片生成');
+    expect(administrator).toContain('图片编辑');
     expect(administrator).toContain('创作历史');
   });
 });

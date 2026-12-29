@@ -274,6 +274,10 @@ class MaterialService:
 
     async def soft_delete(self, material_id: int) -> MaterialOut:
         row = await self._require_material(material_id)
+        from app.repositories.creative import CreativeRepository
+
+        if await CreativeRepository(self.session, self.context.tenant_id).material_in_active_tasks(material_id):
+            raise AppError("该素材正被图片编辑任务使用，完成后才能删除", code=40973, status_code=409)
         now = datetime.now(UTC)
         row.status = MaterialStatus.DELETED
         row.deleted_at = now
@@ -299,6 +303,14 @@ class MaterialService:
         row = await self._require_material(material_id, include_deleted=True)
         if row.status != MaterialStatus.DELETED:
             raise AppError("请先将素材移入回收站再永久删除", code=40096, status_code=400)
+        from app.repositories.creative import CreativeRepository
+
+        if await CreativeRepository(self.session, self.context.tenant_id).material_referenced(material_id):
+            raise AppError(
+                "该素材被创作任务引用，永久删除会让历史无法解释。请保留文件或仅移入回收站。",
+                code=40974,
+                status_code=409,
+            )
         keys = [row.object_key, row.thumbnail_object_key]
         material_id_value = row.id
         await self.repo.add_audit(

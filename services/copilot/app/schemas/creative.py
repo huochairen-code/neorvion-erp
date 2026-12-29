@@ -19,6 +19,19 @@ class CreativeGenerateIn(BaseModel):
     entry_point: str = "IMAGE_PAGE"
 
 
+class CreativeEditIn(BaseModel):
+    prompt: str
+    source_material_ids: list[int] = Field(min_length=1, max_length=4)
+    negative_prompt: str = ""
+    size: str = "1K"
+    n: int = 1
+    prompt_extend: bool = True
+    watermark: bool = False
+    seed: int | None = None
+    client_request_id: str = Field(min_length=8, max_length=64)
+    entry_point: str = "IMAGE_EDIT_PAGE"
+
+
 class CreativeResultOut(BaseModel):
     output_index: int
     material_id: int
@@ -26,6 +39,15 @@ class CreativeResultOut(BaseModel):
     mime_type: str | None = None
     width: int | None = None
     height: int | None = None
+    file_available: bool | None = None
+
+
+class CreativeInputOut(BaseModel):
+    input_index: int
+    material_id: int
+    input_role: str
+    name: str | None = None
+    checksum: str | None = None
     file_available: bool | None = None
 
 
@@ -50,6 +72,7 @@ class CreativeTaskOut(BaseModel):
     started_at: datetime | None
     finished_at: datetime | None
     results: list[CreativeResultOut] = Field(default_factory=list)
+    inputs: list[CreativeInputOut] = Field(default_factory=list)
     expected_count: int = 1
 
 
@@ -74,3 +97,27 @@ class CreativeCapabilitiesOut(BaseModel):
     async_mode: bool = True
     progress: bool = False
     note: str
+    edit_model: str | None = None
+    edit_sizes: list[dict[str, str]] = Field(default_factory=list)
+    edit_n_min: int = 1
+    edit_n_max: int = 4
+    edit_input_min: int = 1
+    edit_input_max: int = 4
+    edit_max_input_bytes: int = 10 * 1024 * 1024
+    edit_prompt_max: int = 2000
+    edit_note: str = ""
+
+
+class CreativeLineageNodeOut(BaseModel):
+    material_id: int
+    task_id: int | None = None
+    prompt: str | None = None
+    status: str | None = None
+    created_at: datetime | None = None
+    input_role: str | None = None
+
+
+class CreativeLineageOut(BaseModel):
+    material_id: int
+    ancestors: list[CreativeLineageNodeOut] = Field(default_factory=list)
+    derivatives: list[CreativeLineageNodeOut] = Field(default_factory=list)

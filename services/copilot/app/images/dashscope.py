@@ -8,6 +8,7 @@ import httpx
 from app.core.config import settings
 from app.images.provider import ImageProvider
 from app.images.types import (
+    EditSubmit,
     GenerationSubmit,
     ImageCandidate,
     ImageProviderError,
@@ -65,7 +66,7 @@ class DashScopeImageProvider(ImageProvider):
         return urljoin(self._base, path.lstrip("/"))
 
     async def submit_generation(self, request: GenerationSubmit) -> SubmitResult:
-        payload = {
+        payload: dict[str, Any] = {
             "model": request.model,
             "input": {
                 "messages": [
@@ -85,11 +86,35 @@ class DashScopeImageProvider(ImageProvider):
         }
         if request.seed is not None:
             payload["parameters"]["seed"] = request.seed
+        return await self._post_async(payload)
+
+    async def submit_edit(self, request: EditSubmit) -> SubmitResult:
+        content: list[dict[str, str]] = [{"text": request.prompt}]
+        for image in request.images:
+            content.append({"image": image})
+        payload: dict[str, Any] = {
+            "model": request.model,
+            "input": {"messages": [{"role": "user", "content": content}]},
+            "parameters": {
+                "size": request.size,
+                "n": request.n,
+                "prompt_extend": request.prompt_extend,
+                "watermark": request.watermark,
+                "negative_prompt": request.negative_prompt,
+                "enable_interleave": False,
+            },
+        }
+        if request.seed is not None:
+            payload["parameters"]["seed"] = request.seed
+        return await self._post_async(payload, timeout=max(60.0, settings.image_timeout_seconds))
+
+    async def _post_async(self, payload: dict[str, Any], *, timeout: float | None = None) -> SubmitResult:
         try:
             response = await self._client.post(
                 self._url("services/aigc/image-generation/generation"),
                 headers=self._headers(async_enable=True),
                 json=payload,
+                timeout=timeout,
             )
         except httpx.ConnectTimeout as exc:
             raise ImageProviderError(

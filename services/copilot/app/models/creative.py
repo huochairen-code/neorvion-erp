@@ -8,6 +8,7 @@ from typing import Any
 
 from sqlalchemy import (
     BigInteger,
+    Boolean,
     CheckConstraint,
     DateTime,
     ForeignKeyConstraint,
@@ -27,11 +28,20 @@ from app.db.mixins import TenantMixin, TimestampMixin
 
 class CreativeTaskType(StrEnum):
     IMAGE_GENERATION = "IMAGE_GENERATION"
+    IMAGE_EDIT = "IMAGE_EDIT"
 
 
 class CreativeEntryPoint(StrEnum):
     IMAGE_PAGE = "IMAGE_PAGE"
+    IMAGE_EDIT_PAGE = "IMAGE_EDIT_PAGE"
+    MATERIAL_EDIT = "MATERIAL_EDIT"
+    GENERATION_CONTINUE = "GENERATION_CONTINUE"
     HISTORY_RETRY = "HISTORY_RETRY"
+
+
+class CreativeInputRole(StrEnum):
+    PRIMARY = "PRIMARY"
+    REFERENCE = "REFERENCE"
 
 
 class CreativeTaskStatus(StrEnum):
@@ -72,7 +82,7 @@ class CreativeTask(TimestampMixin, TenantMixin, Base):
         UniqueConstraint("tenant_id", "id", name="uq_copilot_creative_tasks_tenant_id"),
         UniqueConstraint("tenant_id", "client_request_id", name="uq_copilot_creative_tasks_client_request"),
         CheckConstraint(
-            "task_type IN ('IMAGE_GENERATION')",
+            "task_type IN ('IMAGE_GENERATION','IMAGE_EDIT')",
             name="ck_copilot_creative_tasks_type",
         ),
         CheckConstraint(
@@ -111,6 +121,37 @@ class CreativeTask(TimestampMixin, TenantMixin, Base):
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     duration_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+
+class CreativeTaskInput(TimestampMixin, TenantMixin, Base):
+    __tablename__ = "copilot_creative_task_inputs"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id", name="uq_copilot_creative_task_inputs_tenant_id"),
+        UniqueConstraint("tenant_id", "task_id", "input_index", name="uq_copilot_creative_task_inputs_index"),
+        CheckConstraint("input_role IN ('PRIMARY','REFERENCE')", name="ck_copilot_creative_task_inputs_role"),
+        ForeignKeyConstraint(
+            ["tenant_id", "task_id"],
+            ["copilot_creative_tasks.tenant_id", "copilot_creative_tasks.id"],
+            ondelete="CASCADE",
+            name="fk_copilot_creative_task_inputs_task",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "material_id"],
+            ["copilot_materials.tenant_id", "copilot_materials.id"],
+            ondelete="RESTRICT",
+            name="fk_copilot_creative_task_inputs_material",
+        ),
+        Index("ix_copilot_creative_task_inputs_task", "tenant_id", "task_id"),
+        Index("ix_copilot_creative_task_inputs_material", "tenant_id", "material_id"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    task_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    material_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    input_index: Mapped[int] = mapped_column(Integer, nullable=False)
+    input_role: Mapped[str] = mapped_column(String(24), nullable=False, server_default="PRIMARY")
+    material_checksum: Mapped[str] = mapped_column(String(64), nullable=False)
+    converted: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
 
 
 class CreativeTaskResult(TimestampMixin, TenantMixin, Base):

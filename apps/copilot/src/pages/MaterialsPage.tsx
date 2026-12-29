@@ -25,6 +25,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   batchDownloadMaterials,
   batchMaterials,
@@ -113,6 +114,7 @@ function MaterialImage({
 
 export default function MaterialsPage() {
   const tenantId = useCopilotStore((s) => s.tenantId);
+  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const fileRef = useRef<HTMLInputElement>(null);
   const [scope, setScope] = useState<Scope>({ kind: 'all' });
@@ -139,6 +141,8 @@ export default function MaterialsPage() {
   const canUpload = permissions.includes('copilot:material:upload');
   const canUpdate = permissions.includes('copilot:material:update');
   const canDelete = permissions.includes('copilot:material:delete');
+  const canCreative = permissions.includes('copilot:creative:read');
+  const canEdit = permissions.includes('copilot:creative:edit');
 
   const listParams = useMemo<MaterialListParams>(() => {
     const params: MaterialListParams = {
@@ -611,6 +615,14 @@ export default function MaterialsPage() {
               <Button icon={<Download size={14} />} onClick={() => void downloadMaterialFile(selected.id, selected.original_filename)}>
                 下载
               </Button>
+              {canEdit && !inTrash ? (
+                <Button onClick={() => navigate(`/image-editing?materialIds=${selected.id}&from=materials`)}>
+                  AI 编辑
+                </Button>
+              ) : null}
+              {canCreative ? (
+                <Button onClick={() => navigate(`/image-editing?materialIds=${selected.id}`)}>查看派生版本</Button>
+              ) : null}
               {canDelete && !inTrash ? (
                 <Button danger icon={<Trash2 size={14} />} onClick={() => remove.mutate(selected.id)}>
                   删除

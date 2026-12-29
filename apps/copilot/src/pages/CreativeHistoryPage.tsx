@@ -68,6 +68,7 @@ export default function CreativeHistoryPage() {
   const canGenerate = (identity.data?.permissions ?? []).includes('copilot:creative:generate');
   const [page, setPage] = useState(1);
   const [status, setStatus] = useState<string>();
+  const [taskType, setTaskType] = useState<string>();
   const [model, setModel] = useState<string>();
   const [keyword, setKeyword] = useState('');
   const [createdFrom, setCreatedFrom] = useState('');
@@ -75,13 +76,14 @@ export default function CreativeHistoryPage() {
   const [selectedId, setSelectedId] = useState<number | null>(null);
 
   const list = useQuery({
-    queryKey: ['tenant', tenantId, 'creative-history', page, status, model, keyword, createdFrom, createdTo],
+    queryKey: ['tenant', tenantId, 'creative-history', page, status, taskType, model, keyword, createdFrom, createdTo],
     queryFn: ({ signal }) =>
       listGenerations(
         {
           page,
           page_size: 10,
           status,
+          task_type: taskType,
           model,
           q: keyword.trim() || undefined,
           created_from: createdFrom || undefined,
@@ -152,6 +154,20 @@ export default function CreativeHistoryPage() {
         />
         <Select
           allowClear
+          placeholder="任务类型"
+          options={[
+            { value: 'IMAGE_GENERATION', label: '图片生成' },
+            { value: 'IMAGE_EDIT', label: '图片编辑' },
+          ]}
+          value={taskType}
+          onChange={(value) => {
+            setTaskType(value);
+            setPage(1);
+          }}
+          style={{ width: 140 }}
+        />
+        <Select
+          allowClear
           placeholder="状态"
           options={STATUS_OPTIONS}
           value={status}
@@ -164,7 +180,10 @@ export default function CreativeHistoryPage() {
         <Select
           allowClear
           placeholder="模型"
-          options={[{ value: 'wan2.6-t2i', label: 'wan2.6-t2i' }]}
+          options={[
+            { value: 'wan2.6-t2i', label: 'wan2.6-t2i' },
+            { value: 'wan2.6-image', label: 'wan2.6-image' },
+          ]}
           value={model}
           onChange={(value) => {
             setModel(value);
@@ -236,6 +255,8 @@ export default function CreativeHistoryPage() {
               <p>{selected.prompt}</p>
               {selected.negative_prompt ? <p>反向：{selected.negative_prompt}</p> : null}
               <dl className="history-dl">
+                <dt>类型</dt>
+                <dd>{selected.task_type === 'IMAGE_EDIT' ? '图片编辑' : '图片生成'}</dd>
                 <dt>模型</dt>
                 <dd>{selected.model}</dd>
                 <dt>尺寸</dt>
@@ -252,6 +273,18 @@ export default function CreativeHistoryPage() {
                 <dd className="break-all">{selected.provider_request_id ?? '-'}</dd>
               </dl>
               {selected.error_message ? <p className="studio-error">{selected.error_message}</p> : null}
+              {(selected.inputs ?? []).length ? (
+                <div className="studio-results">
+                  {selected.inputs!.map((item) => (
+                    <article key={`${item.material_id}-${item.input_index}`} className="studio-result">
+                      <Thumb id={item.material_id} />
+                      <span>
+                        {item.input_role === 'PRIMARY' ? '主图' : `参考 ${item.input_index + 1}`}
+                      </span>
+                    </article>
+                  ))}
+                </div>
+              ) : null}
               <div className="studio-results">
                 {selected.results.map((item) => (
                   <article key={item.material_id} className="studio-result">
@@ -261,8 +294,15 @@ export default function CreativeHistoryPage() {
                 ))}
               </div>
               <div className="studio-footer-actions">
-                {canGenerate ? (
-                  <Button onClick={() => retry.mutate(selected.id)}>使用原参数重新生成</Button>
+                {canGenerate || (identity.data?.permissions ?? []).includes('copilot:creative:edit') ? (
+                  <Button onClick={() => retry.mutate(selected.id)}>
+                    {selected.task_type === 'IMAGE_EDIT' ? '重新编辑' : '使用原参数重新生成'}
+                  </Button>
+                ) : null}
+                {selected.task_type === 'IMAGE_EDIT' && selected.results[0] ? (
+                  <Button onClick={() => navigate(`/image-editing?materialIds=${selected.results[0].material_id}`)}>
+                    查看素材版本
+                  </Button>
                 ) : null}
                 {canGenerate ? (
                   <Button onClick={() => archive.mutate(selected.id)}>从历史移除</Button>

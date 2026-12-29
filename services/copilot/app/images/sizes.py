@@ -66,6 +66,63 @@ def validate_generation_params(
     return text, negative, formatted, n
 
 
+WAN26_EDIT_SIZES: tuple[tuple[str, str], ...] = (
+    ("1K", "1K"),
+    ("2K", "2K"),
+)
+_EDIT_PROMPT_MAX = 2000
+_EDIT_ALLOWED_SIZES = {item[1] for item in WAN26_EDIT_SIZES}
+
+
+def validate_edit_params(
+    *,
+    prompt: str,
+    negative_prompt: str,
+    size: str,
+    n: int,
+    seed: int | None,
+    input_count: int,
+) -> tuple[str, str, str, int]:
+    text = (prompt or "").strip()
+    if not text:
+        raise AppError("请填写编辑指令", code=40070, status_code=400)
+    if len(text) > _EDIT_PROMPT_MAX:
+        raise AppError(f"编辑指令不能超过 {_EDIT_PROMPT_MAX} 个字符", code=40070, status_code=400)
+    negative = (negative_prompt or "").strip()
+    if len(negative) > _NEGATIVE_MAX:
+        raise AppError(f"反向提示词不能超过 {_NEGATIVE_MAX} 个字符", code=40070, status_code=400)
+    if n < 1 or n > 4:
+        raise AppError("生成数量只能是 1 到 4 张", code=40072, status_code=400)
+    if input_count < 1 or input_count > 4:
+        raise AppError("图片编辑需要 1 到 4 张参考图", code=40078, status_code=400)
+    formatted = (size or "1K").strip().upper().replace(" ", "")
+    if formatted not in _EDIT_ALLOWED_SIZES:
+        raise AppError("当前图片编辑仅支持输出档位 1K 或 2K", code=40071, status_code=400)
+    if seed is not None and not (0 <= seed <= 2_147_483_647):
+        raise AppError("随机种子超出范围", code=40073, status_code=400)
+    return text, negative, formatted, n
+
+
+def edit_capabilities(model: str) -> dict[str, object]:
+    return {
+        "model": model,
+        "sizes": [{"ratio": label, "size": size} for label, size in WAN26_EDIT_SIZES],
+        "n_min": 1,
+        "n_max": 4,
+        "input_min": 1,
+        "input_max": 4,
+        "max_input_bytes": 10 * 1024 * 1024,
+        "min_edge": 240,
+        "max_edge": 8000,
+        "prompt_max": _EDIT_PROMPT_MAX,
+        "negative_prompt_max": _NEGATIVE_MAX,
+        "prompt_extend_default": True,
+        "watermark_default": False,
+        "enable_interleave": False,
+        "note": "普通图片编辑模式。快捷指令只是 Prompt 模板，不保证精确局部编辑。",
+    }
+
+
 def generation_capabilities(model: str) -> dict[str, object]:
     return {
         "provider": "dashscope",

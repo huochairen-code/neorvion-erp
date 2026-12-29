@@ -12,7 +12,7 @@ Copilot 使用“全局模块导航 + 当前模块局部导航”，不再把实
 | 智能工作空间 | 记忆管理 | `/memories` | `copilot:use` |
 | AI 创作 | 素材管理 | `/materials` | `copilot:material:read` |
 | AI 创作 | 图片生成 | `/image-generation` | `copilot:creative:read` |
-| AI 创作 | 图片编辑 | `/image-editing` | 当前为“即将上线”占位页 |
+| AI 创作 | 图片编辑 | `/image-editing` | `copilot:creative:read` |
 | AI 创作 | 广告创作 | `/ads` | 当前为“即将上线”占位页 |
 | AI 创作 | 创作历史 | `/creative-history` | `copilot:creative:read` |
 | 管理与开发 | AI 管理中心 | `/manage` | `copilot:evaluation:read` |
@@ -39,7 +39,7 @@ Copilot 使用“全局模块导航 + 当前模块局部导航”，不再把实
 - `/evaluations` → `/manage`
 - `/history` → `/creative-history`
 
-素材管理是 V1 已实现的 DAM 工作台。图片生成、图片编辑、广告创作和创作历史仍是占位页，不能理解为已经接入通义万相或广告流程。菜单隐藏只用于改善体验；素材 API 仍使用服务端 IAM 权限与租户校验。
+素材管理是 V1 DAM。图片生成（V2）和图片编辑（V3）已接入。广告创作仍是占位页。菜单隐藏只用于改善体验；素材与创作 API 仍使用服务端 IAM 权限与租户校验。
 
 工作流详情的新地址是 `/tasks/workflows/:id`。旧 `/workflows/:id` 仍可打开，避免外部深链接失效。
 

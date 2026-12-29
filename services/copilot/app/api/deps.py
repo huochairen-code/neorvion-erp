@@ -354,5 +354,24 @@ async def get_creative_generate_context(context: CopilotContext) -> TenantContex
     return context
 
 
+async def get_creative_edit_context(context: CopilotContext) -> TenantContext:
+    AuthorizationService().require_all(
+        context,
+        (PermissionCode.COPILOT_CREATIVE_READ, PermissionCode.COPILOT_CREATIVE_EDIT),
+    )
+    return context
+
+
+async def get_creative_mutate_context(context: CopilotContext) -> TenantContext:
+    AuthorizationService().require_all(context, (PermissionCode.COPILOT_CREATIVE_READ,))
+    AuthorizationService().require_any(
+        context,
+        (PermissionCode.COPILOT_CREATIVE_GENERATE, PermissionCode.COPILOT_CREATIVE_EDIT),
+    )
+    return context
+
+
 CreativeReadContext = Annotated[TenantContext, Depends(get_creative_read_context)]
 CreativeGenerateContext = Annotated[TenantContext, Depends(get_creative_generate_context)]
+CreativeEditContext = Annotated[TenantContext, Depends(get_creative_edit_context)]
+CreativeMutateContext = Annotated[TenantContext, Depends(get_creative_mutate_context)]

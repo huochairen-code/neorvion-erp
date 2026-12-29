@@ -1,5 +1,14 @@
 # Neorvion ERP Copilot 路线图
 
+## AI 创作 V3：图片编辑、参考图与素材派生（代码完成，真实计费调用未默认执行）
+
+- 复用 V2 CreativeService / Worker / 租约。`IMAGE_EDIT` + `copilot_creative_task_inputs`。
+- 前端只传 material_id；服务端 Base64；`wan2.6-image` 普通编辑模式。结果 `AI_EDITED`，原图不覆盖。
+- 学习文档：[实现总结](./creative/v3-implementation-summary.md)、[学习指南](./creative/v3-learning-guide.md)。
+- [ ] 人工授权后：先 V2 单张生图，再 V3 单张编辑
+- [ ] IAM `copilot:creative:edit` 重新登录联调
+- [ ] 浏览器：选参考图 / 两图融合 / 继续编辑 / 历史筛选
+
 ## AI 创作 V2：通义万相生图、异步任务与创作历史（代码完成，真实计费调用未默认执行）
 
 - 复用 V1 `MaterialService.ingest`。本地任务 + DashScope `wan2.6-t2i` 异步接口 + 独立 Worker。

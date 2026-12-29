@@ -14,3 +14,10 @@ class AuthorizationService:
                 raise AppError("权限编码未定义", code=50021, status_code=500)
         if not context.has_all(*codes):
             raise AppError("缺少权限", code=40320, status_code=403)
+
+    def require_any(self, context: TenantContext, codes: Sequence[str]) -> None:
+        for code in codes:
+            if code not in _KNOWN:
+                raise AppError("权限编码未定义", code=50021, status_code=500)
+        if not any(context.has_all(code) for code in codes):
+            raise AppError("缺少权限", code=40320, status_code=403)

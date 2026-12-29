@@ -4,11 +4,19 @@ from datetime import datetime
 
 from fastapi import APIRouter, Query
 
-from app.api.deps import CreativeGenerateContext, CreativeReadContext, DbSession
+from app.api.deps import (
+    CreativeEditContext,
+    CreativeGenerateContext,
+    CreativeMutateContext,
+    CreativeReadContext,
+    DbSession,
+)
 from app.schemas.common import ApiResponse, ok
 from app.schemas.creative import (
     CreativeCapabilitiesOut,
+    CreativeEditIn,
     CreativeGenerateIn,
+    CreativeLineageOut,
     CreativeListOut,
     CreativeTaskOut,
 )
@@ -39,6 +47,7 @@ async def list_generations(
     page_size: int = Query(20, ge=1, le=50),
     status: str | None = None,
     model: str | None = None,
+    task_type: str | None = None,
     q: str | None = None,
     created_from: datetime | None = None,
     created_to: datetime | None = None,
@@ -50,6 +59,7 @@ async def list_generations(
             page_size=page_size,
             status=status,
             model=model,
+            task_type=task_type,
             keyword=q,
             created_from=created_from,
             created_to=created_to,
@@ -64,16 +74,26 @@ async def get_generation(task_id: int, context: CreativeReadContext, db: DbSessi
 
 
 @router.post("/generations/{task_id}/retry", response_model=ApiResponse[CreativeTaskOut])
-async def retry_generation(task_id: int, context: CreativeGenerateContext, db: DbSession):
+async def retry_generation(task_id: int, context: CreativeMutateContext, db: DbSession):
     return ok(await _service(db, context).retry(task_id), "已按原参数重新排队")
 
 
 @router.post("/generations/{task_id}/cancel", response_model=ApiResponse[CreativeTaskOut])
-async def cancel_generation(task_id: int, context: CreativeGenerateContext, db: DbSession):
+async def cancel_generation(task_id: int, context: CreativeMutateContext, db: DbSession):
     return ok(await _service(db, context).cancel(task_id), "已取消")
 
 
 @router.delete("/generations/{task_id}", response_model=ApiResponse[None])
-async def archive_generation(task_id: int, context: CreativeGenerateContext, db: DbSession):
+async def archive_generation(task_id: int, context: CreativeMutateContext, db: DbSession):
     await _service(db, context).archive(task_id)
     return ok(None, "已从历史中移除，素材仍保留")
+
+
+@router.post("/edits", response_model=ApiResponse[CreativeTaskOut])
+async def create_edit(payload: CreativeEditIn, context: CreativeEditContext, db: DbSession):
+    return ok(await _service(db, context).create_edit(payload), "编辑任务已创建")
+
+
+@router.get("/lineage/{material_id}", response_model=ApiResponse[CreativeLineageOut])
+async def material_lineage(material_id: int, context: CreativeReadContext, db: DbSession):
+    return ok(await _service(db, context).lineage(material_id))

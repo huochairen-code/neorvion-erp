@@ -1,5 +1,16 @@
 # Neorvion ERP Copilot 路线图
 
+## AI 创作 V1：素材管理与基础设施（代码完成，真实环境部分验收）
+
+- 在现有 `apps/copilot` + `services/copilot` 落地企业素材库，不新增前端项目、后端服务或数据库实例。
+- 可替换 Storage Provider + LocalStorageProvider；数据库只存 `object_key`。
+- MaterialService 是后续生图、图片编辑、广告创作和 Agent 工具的统一入库入口。V1 只实际产生 `UPLOAD` 来源。
+- 通义万相配置已接入 Copilot，**不发起真实生图请求**。
+- 学习文档：[实现总结](./creative/v1-implementation-summary.md)、[学习指南](./creative/v1-learning-guide.md)。
+- [ ] 浏览器：上传 / 预览 / 回收站 / 深浅色主题
+- [ ] IAM `seed_permissions` 后 OWNER/OPERATOR 素材权限联调
+- [ ] 生产对象存储 Provider
+
 ## V24：Harness 可观测性、评测与治理闭环（代码完成，真实环境未验收）
 
 - 统一关联字段：`trace_id`（通常=request_id）与 `run_id`（message_id）不必一一对应；Span 由现有 AgentRun/TaskRun/ModelCall/ToolRun 重建。

@@ -304,3 +304,38 @@ async def get_tenant_memory_manage_context(context: CopilotContext) -> TenantCon
 
 
 TenantMemoryManageContext = Annotated[TenantContext, Depends(get_tenant_memory_manage_context)]
+
+
+async def get_material_read_context(context: CopilotContext) -> TenantContext:
+    AuthorizationService().require_all(context, (PermissionCode.COPILOT_MATERIAL_READ,))
+    return context
+
+
+async def get_material_upload_context(context: CopilotContext) -> TenantContext:
+    AuthorizationService().require_all(
+        context,
+        (PermissionCode.COPILOT_MATERIAL_READ, PermissionCode.COPILOT_MATERIAL_UPLOAD),
+    )
+    return context
+
+
+async def get_material_update_context(context: CopilotContext) -> TenantContext:
+    AuthorizationService().require_all(
+        context,
+        (PermissionCode.COPILOT_MATERIAL_READ, PermissionCode.COPILOT_MATERIAL_UPDATE),
+    )
+    return context
+
+
+async def get_material_delete_context(context: CopilotContext) -> TenantContext:
+    AuthorizationService().require_all(
+        context,
+        (PermissionCode.COPILOT_MATERIAL_READ, PermissionCode.COPILOT_MATERIAL_DELETE),
+    )
+    return context
+
+
+MaterialReadContext = Annotated[TenantContext, Depends(get_material_read_context)]
+MaterialUploadContext = Annotated[TenantContext, Depends(get_material_upload_context)]
+MaterialUpdateContext = Annotated[TenantContext, Depends(get_material_update_context)]
+MaterialDeleteContext = Annotated[TenantContext, Depends(get_material_delete_context)]

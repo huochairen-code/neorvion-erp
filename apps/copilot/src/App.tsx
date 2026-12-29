@@ -7,7 +7,12 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { WorkbenchLayout } from '@/components/WorkbenchLayout';
 import { TenantBridge } from '@/micro/TenantBridge';
 import { WujieRouteBridge } from '@/micro/WujieRouteBridge';
-import { AdsComingSoonPage, HistoryComingSoonPage } from '@/pages/ComingSoonPage';
+import {
+  AdsComingSoonPage,
+  HistoryComingSoonPage,
+  ImageEditingComingSoonPage,
+  ImageGenerationComingSoonPage,
+} from '@/pages/ComingSoonPage';
 import { CopilotPage } from '@/pages/CopilotPage';
 import { WorkflowDetailPage } from '@/pages/WorkflowDetailPage';
 import { getPopupContainer } from '@/runtime';
@@ -17,6 +22,7 @@ const InsightCenterPage = lazy(() => import('@/pages/InsightCenterPage'));
 const TaskCenterPage = lazy(() => import('@/pages/TaskCenterPage'));
 const AIManagementPage = lazy(() => import('@/pages/AIManagementPage'));
 const MemorySettingsPage = lazy(() => import('@/pages/MemorySettingsPage'));
+const MaterialsPage = lazy(() => import('@/pages/MaterialsPage'));
 
 function TenantWorkspace() {
   const epoch = useCopilotStore((s) => s.epoch);
@@ -63,6 +69,16 @@ function TenantWorkspace() {
             </Suspense>
           }
         />
+        <Route
+          path="/materials"
+          element={
+            <Suspense fallback={<div className="p-6">正在加载素材库…</div>}>
+              <MaterialsPage />
+            </Suspense>
+          }
+        />
+        <Route path="/image-generation" element={<ImageGenerationComingSoonPage />} />
+        <Route path="/image-editing" element={<ImageEditingComingSoonPage />} />
         <Route path="/ads" element={<AdsComingSoonPage />} />
         <Route path="/creative-history" element={<HistoryComingSoonPage />} />
         <Route path="/history" element={<Navigate to="/creative-history" replace />} />

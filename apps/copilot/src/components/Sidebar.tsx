@@ -8,6 +8,9 @@ import {
   ChartNoAxesCombined,
   History,
   ImagePlay,
+  Images,
+  PencilRuler,
+  Sparkles,
   PanelLeftClose,
   PanelLeftOpen,
   Pencil,
@@ -40,6 +43,9 @@ const NAV_GROUPS = [
   {
     label: 'AI 创作',
     items: [
+      { to: '/materials', label: '素材管理', icon: Images, permission: 'copilot:material:read' },
+      { to: '/image-generation', label: '图片生成', icon: Sparkles, comingSoon: true },
+      { to: '/image-editing', label: '图片编辑', icon: PencilRuler, comingSoon: true },
       { to: '/ads', label: '广告创作', icon: ImagePlay, comingSoon: true },
       { to: '/creative-history', label: '创作历史', icon: History, comingSoon: true },
     ],

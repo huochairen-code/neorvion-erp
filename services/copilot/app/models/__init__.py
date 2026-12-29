@@ -50,6 +50,14 @@ from app.models.insight import (
     InsightRuleRevision,
 )
 from app.models.intent import IntentContext
+from app.models.material import (
+    Material,
+    MaterialAudit,
+    MaterialFavorite,
+    MaterialFolder,
+    MaterialTag,
+    MaterialTagRelation,
+)
 from app.models.memory import (
     MemoryAccessAudit,
     MemoryCandidateIdempotency,
@@ -127,4 +135,10 @@ __all__ = [
     "TenantMemory",
     "MemoryCandidateIdempotency",
     "MemoryAccessAudit",
+    "Material",
+    "MaterialFolder",
+    "MaterialTag",
+    "MaterialTagRelation",
+    "MaterialFavorite",
+    "MaterialAudit",
 ]

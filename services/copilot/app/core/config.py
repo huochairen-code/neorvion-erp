@@ -197,6 +197,21 @@ class Settings(BaseSettings):
     memory_context_max_items: int = 5
     memory_context_max_tokens: int = 400
 
+    # AI Image Generation。V1 只读取配置，不发起真实生图请求。
+    image_provider: str = "dashscope"
+    image_api_key: SecretStr = SecretStr("")
+    image_base_url: str = "https://ws-6oxwu1opeczotrt0.cn-beijing.maas.aliyuncs.com/api/v1"
+    image_generation_model: str = "wan2.6-t2i"
+    image_edit_model: str = "wan2.6-image"
+
+    # Local Material Storage
+    material_storage_provider: str = "local"
+    material_storage_dir: str = "./var/materials"
+    material_max_upload_mb: int = 20
+    material_max_pixels: int = 40_000_000
+    material_max_edge: int = 8192
+    material_thumbnail_max_edge: int = 480
+
     @property
     def is_production(self) -> bool:
         return self.app_env.lower() in {"prod", "production"}
@@ -246,6 +261,24 @@ class Settings(BaseSettings):
 
     def resolved_chat_api_key(self) -> str:
         return (self.chat_api_key or self.deepseek_api_key or self.dashscope_api_key).strip()
+
+    def resolved_image_api_key(self) -> str:
+        """生图密钥可单独覆盖；未配置时回退 DASHSCOPE_API_KEY，不影响 Chat 模型配置。"""
+        override = self.image_api_key.get_secret_value().strip()
+        if override:
+            return override
+        return self.dashscope_api_key.strip()
+
+    @property
+    def resolved_material_storage_dir(self) -> Path:
+        raw = Path(self.material_storage_dir)
+        if raw.is_absolute():
+            return raw.resolve()
+        return (_COPILOT_DIR / raw).resolve()
+
+    @property
+    def material_max_upload_bytes(self) -> int:
+        return max(1, self.material_max_upload_mb) * 1024 * 1024
 
     def require_runtime_secrets(self) -> None:
         """生产环境缺少身份校验或模型配置时拒绝启动，避免静默降级。"""

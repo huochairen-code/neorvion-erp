@@ -30,13 +30,18 @@ describe('Sidebar information architecture', () => {
     const ordinary = renderSidebar('/chat', ['copilot:use']);
     expect(ordinary).not.toContain('业务洞察');
     expect(ordinary).not.toContain('AI 管理中心');
+    expect(ordinary).not.toContain('素材管理');
+    expect(ordinary).toContain('图片生成');
+    expect(ordinary).toContain('即将上线');
 
     const administrator = renderSidebar('/manage', [
       'copilot:use',
       'copilot:insight:read',
       'copilot:evaluation:read',
+      'copilot:material:read',
     ]);
     expect(administrator).toContain('业务洞察');
     expect(administrator).toContain('AI 管理中心');
+    expect(administrator).toContain('素材管理');
   });
 });

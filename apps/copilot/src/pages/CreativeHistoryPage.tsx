@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button, Empty, Input, Pagination, Select, message } from 'antd';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   TERMINAL_CREATIVE,
@@ -10,8 +10,9 @@ import {
   retryGeneration,
   type CreativeTask,
 } from '@/api/creative';
-import { fetchMaterialBlob } from '@/api/materials';
 import { getCurrentIdentity } from '@/api/proposals';
+import { CREATIVE_STATUS_LABEL } from '@/creative/status';
+import { MaterialThumbnail } from '@/creative/MaterialThumbnail';
 import { useCopilotStore } from '@/store';
 
 const STATUS_OPTIONS = [
@@ -25,35 +26,10 @@ const STATUS_OPTIONS = [
   { value: 'CANCELLED', label: '已取消' },
 ];
 
-const STATUS_LABEL: Record<string, string> = Object.fromEntries(
-  STATUS_OPTIONS.map((item) => [item.value, item.label]),
-);
-
-function useObjectUrl(blob?: Blob) {
-  const [url, setUrl] = useState<string>();
-  useEffect(() => {
-    if (!blob) {
-      setUrl(undefined);
-      return;
-    }
-    const next = URL.createObjectURL(blob);
-    setUrl(next);
-    return () => URL.revokeObjectURL(next);
-  }, [blob]);
-  return url;
-}
-
-function Thumb({ id }: { id: number }) {
-  const tenantId = useCopilotStore((s) => s.tenantId);
-  const query = useQuery({
-    queryKey: ['tenant', tenantId, 'material-blob', id, 'preview'],
-    queryFn: ({ signal }) => fetchMaterialBlob(id, 'preview', signal),
-    staleTime: 5 * 60_000,
-  });
-  const url = useObjectUrl(query.data);
-  if (!url) return <div className="history-thumb">…</div>;
-  return <img className="history-thumb" src={url} alt="" />;
-}
+const TYPE_LABEL: Record<string, string> = {
+  IMAGE_GENERATION: '图片生成',
+  IMAGE_EDIT: '图片编辑',
+};
 
 export default function CreativeHistoryPage() {
   const tenantId = useCopilotStore((s) => s.tenantId);
@@ -76,7 +52,18 @@ export default function CreativeHistoryPage() {
   const [selectedId, setSelectedId] = useState<number | null>(null);
 
   const list = useQuery({
-    queryKey: ['tenant', tenantId, 'creative-history', page, status, taskType, model, keyword, createdFrom, createdTo],
+    queryKey: [
+      'tenant',
+      tenantId,
+      'creative-history',
+      page,
+      status,
+      taskType,
+      model,
+      keyword,
+      createdFrom,
+      createdTo,
+    ],
     queryFn: ({ signal }) =>
       listGenerations(
         {
@@ -135,14 +122,11 @@ export default function CreativeHistoryPage() {
     detail.data ?? list.data?.items.find((item) => item.id === selectedId);
 
   return (
-    <div className="nv-page history-page">
-      <header className="nv-page-header">
-        <div>
-          <h1>创作历史</h1>
-          <p>包含失败任务。删除历史不会删除已入库素材。</p>
-        </div>
+    <div className="hist">
+      <header className="hist-head">
+        <h1>创作历史</h1>
       </header>
-      <div className="history-toolbar">
+      <div className="hist-toolbar">
         <Input.Search
           allowClear
           placeholder="搜索提示词或失败原因"
@@ -212,8 +196,8 @@ export default function CreativeHistoryPage() {
           aria-label="结束日期"
         />
       </div>
-      <div className="history-body">
-        <div className="history-list copilot-scroll">
+      <div className="hist-body">
+        <div className="hist-list copilot-scroll">
           {list.isError ? (
             <Empty description={list.error instanceof Error ? list.error.message : '加载失败'} />
           ) : (list.data?.items ?? []).length === 0 ? (
@@ -223,14 +207,19 @@ export default function CreativeHistoryPage() {
               <button
                 key={item.id}
                 type="button"
-                className={`history-row ${selectedId === item.id ? 'active' : ''}`}
+                className={`hist-row ${selectedId === item.id ? 'is-active' : ''}`}
                 onClick={() => setSelectedId(item.id)}
               >
-                {item.results[0] ? <Thumb id={item.results[0].material_id} /> : <div className="history-thumb" />}
+                {item.results[0] ? (
+                  <MaterialThumbnail id={item.results[0].material_id} alt="" fit="cover" />
+                ) : (
+                  <div className="cw-history-thumb" />
+                )}
                 <div className="min-w-0">
                   <div className="truncate">{item.prompt}</div>
-                  <div className="history-meta">
-                    {STATUS_LABEL[item.status] ?? item.status} · {item.model} ·{' '}
+                  <div className="cw-history-meta">
+                    {CREATIVE_STATUS_LABEL[item.status] ?? item.status} ·{' '}
+                    {TYPE_LABEL[item.task_type] ?? item.task_type} · {item.model} ·{' '}
                     {new Date(item.created_at).toLocaleString()}
                   </div>
                 </div>
@@ -246,17 +235,17 @@ export default function CreativeHistoryPage() {
             showSizeChanger={false}
           />
         </div>
-        <aside className="history-detail copilot-scroll">
+        <aside className="hist-detail copilot-scroll">
           {!selected ? (
             <Empty description="选择一条记录" />
           ) : (
             <>
-              <h2>{STATUS_LABEL[selected.status] ?? selected.status}</h2>
+              <h2>{CREATIVE_STATUS_LABEL[selected.status] ?? selected.status}</h2>
               <p>{selected.prompt}</p>
               {selected.negative_prompt ? <p>反向：{selected.negative_prompt}</p> : null}
-              <dl className="history-dl">
+              <dl className="hist-dl">
                 <dt>类型</dt>
-                <dd>{selected.task_type === 'IMAGE_EDIT' ? '图片编辑' : '图片生成'}</dd>
+                <dd>{TYPE_LABEL[selected.task_type] ?? selected.task_type}</dd>
                 <dt>模型</dt>
                 <dd>{selected.model}</dd>
                 <dt>尺寸</dt>
@@ -266,41 +255,52 @@ export default function CreativeHistoryPage() {
                   {selected.results.length} / {selected.expected_count}
                 </dd>
                 <dt>耗时</dt>
-                <dd>{selected.duration_ms != null ? `${Math.round(selected.duration_ms / 1000)}s` : '-'}</dd>
+                <dd>
+                  {selected.duration_ms != null
+                    ? `${Math.round(selected.duration_ms / 1000)}s`
+                    : '-'}
+                </dd>
                 <dt>Trace</dt>
                 <dd className="break-all">{selected.trace_id ?? '-'}</dd>
                 <dt>供应商请求</dt>
                 <dd className="break-all">{selected.provider_request_id ?? '-'}</dd>
               </dl>
-              {selected.error_message ? <p className="studio-error">{selected.error_message}</p> : null}
+              {selected.error_message ? <p className="cw-error">{selected.error_message}</p> : null}
               {(selected.inputs ?? []).length ? (
-                <div className="studio-results">
+                <div className="cw-results">
                   {selected.inputs!.map((item) => (
-                    <article key={`${item.material_id}-${item.input_index}`} className="studio-result">
-                      <Thumb id={item.material_id} />
-                      <span>
+                    <article key={`${item.material_id}-${item.input_index}`} className="cw-result">
+                      <MaterialThumbnail id={item.material_id} alt="" fit="cover" />
+                      <span className="cw-result-caption">
                         {item.input_role === 'PRIMARY' ? '主图' : `参考 ${item.input_index + 1}`}
                       </span>
                     </article>
                   ))}
                 </div>
               ) : null}
-              <div className="studio-results">
+              <div className="cw-results">
                 {selected.results.map((item) => (
-                  <article key={item.material_id} className="studio-result">
-                    <Thumb id={item.material_id} />
-                    <Link to="/materials">素材 #{item.material_id}</Link>
+                  <article key={item.material_id} className="cw-result">
+                    <MaterialThumbnail id={item.material_id} alt="" />
+                    <Link className="cw-result-caption" to="/materials">
+                      素材 #{item.material_id}
+                    </Link>
                   </article>
                 ))}
               </div>
-              <div className="studio-footer-actions">
-                {canGenerate || (identity.data?.permissions ?? []).includes('copilot:creative:edit') ? (
+              <div className="cw-actions">
+                {canGenerate ||
+                (identity.data?.permissions ?? []).includes('copilot:creative:edit') ? (
                   <Button onClick={() => retry.mutate(selected.id)}>
                     {selected.task_type === 'IMAGE_EDIT' ? '重新编辑' : '使用原参数重新生成'}
                   </Button>
                 ) : null}
                 {selected.task_type === 'IMAGE_EDIT' && selected.results[0] ? (
-                  <Button onClick={() => navigate(`/image-editing?materialIds=${selected.results[0].material_id}`)}>
+                  <Button
+                    onClick={() =>
+                      navigate(`/image-editing?materialIds=${selected.results[0].material_id}`)
+                    }
+                  >
                     查看素材版本
                   </Button>
                 ) : null}

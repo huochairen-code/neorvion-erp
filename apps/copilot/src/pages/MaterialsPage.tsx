@@ -1,12 +1,14 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Button,
+  Drawer,
   Dropdown,
   Empty,
   Input,
   Modal,
   Pagination,
   Result,
+  Segmented,
   Select,
   Spin,
   Tag,
@@ -24,7 +26,7 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
+import { useMemo, useRef, useState, type ChangeEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   batchDownloadMaterials,
@@ -34,7 +36,6 @@ import {
   deleteMaterialFolder,
   downloadMaterialFile,
   favoriteMaterial,
-  fetchMaterialBlob,
   getMaterial,
   listMaterialNav,
   listMaterials,
@@ -42,10 +43,10 @@ import {
   purgeMaterial,
   restoreMaterial,
   uploadMaterial,
-  type Material,
   type MaterialListParams,
 } from '@/api/materials';
 import { getCurrentIdentity } from '@/api/proposals';
+import { MaterialThumbnail } from '@/creative/MaterialThumbnail';
 import { useCopilotStore } from '@/store';
 
 const SOURCE_LABEL: Record<string, string> = {
@@ -61,7 +62,8 @@ const TYPE_OPTIONS = [
   { value: 'image/webp', label: 'WebP' },
 ];
 
-type Scope = { kind: 'all' | 'uncategorized' | 'favorites' | 'trash' } | { kind: 'folder'; id: number };
+type Scope =
+  { kind: 'all' | 'uncategorized' | 'favorites' | 'trash' } | { kind: 'folder'; id: number };
 
 function formatSize(bytes: number) {
   if (bytes < 1024) return `${bytes} B`;
@@ -73,43 +75,6 @@ function fileTypeLabel(mime: string) {
   if (mime === 'image/jpeg') return 'JPEG';
   if (mime === 'image/webp') return 'WebP';
   return 'PNG';
-}
-
-function useObjectUrl(blob?: Blob) {
-  const [url, setUrl] = useState<string>();
-  useEffect(() => {
-    if (!blob) {
-      setUrl(undefined);
-      return;
-    }
-    const next = URL.createObjectURL(blob);
-    setUrl(next);
-    return () => URL.revokeObjectURL(next);
-  }, [blob]);
-  return url;
-}
-
-function MaterialImage({
-  id,
-  alt,
-  kind,
-  className,
-}: {
-  id: number;
-  alt: string;
-  kind: 'preview' | 'original';
-  className?: string;
-}) {
-  const tenantId = useCopilotStore((s) => s.tenantId);
-  const query = useQuery({
-    queryKey: ['tenant', tenantId, 'material-blob', id, kind],
-    queryFn: ({ signal }) => fetchMaterialBlob(id, kind, signal),
-    staleTime: 5 * 60_000,
-  });
-  const url = useObjectUrl(query.data);
-  if (query.isError) return <div className="dam-thumb-missing">文件缺失</div>;
-  if (!url) return <div className="dam-thumb-skeleton">加载中</div>;
-  return <img src={url} alt={alt} className={className} />;
 }
 
 export default function MaterialsPage() {
@@ -192,7 +157,8 @@ export default function MaterialsPage() {
     onError: (error: Error) => message.error(error.message),
   });
   const favorite = useMutation({
-    mutationFn: ({ id, enabled }: { id: number; enabled: boolean }) => favoriteMaterial(id, enabled),
+    mutationFn: ({ id, enabled }: { id: number; enabled: boolean }) =>
+      favoriteMaterial(id, enabled),
     onSuccess: refresh,
   });
   const remove = useMutation({
@@ -268,7 +234,10 @@ export default function MaterialsPage() {
     setChecked((current) => (on ? [...current, id] : current.filter((item) => item !== id)));
   };
 
-  const runBatch = async (action: 'delete' | 'restore' | 'purge' | 'move', folderId?: number | null) => {
+  const runBatch = async (
+    action: 'delete' | 'restore' | 'purge' | 'move',
+    folderId?: number | null,
+  ) => {
     if (!checked.length) return;
     const result = await batchMaterials(action, checked, folderId);
     message.success(`已处理 ${result.affected} 项`);
@@ -290,10 +259,93 @@ export default function MaterialsPage() {
   const folders = nav.data?.folders ?? [];
   const tags = nav.data?.tags ?? [];
   const inTrash = scope.kind === 'trash';
+  const tab = scope.kind === 'favorites' || scope.kind === 'trash' ? scope.kind : 'all';
+  const folderValue =
+    scope.kind === 'folder'
+      ? String(scope.id)
+      : scope.kind === 'uncategorized'
+        ? 'uncategorized'
+        : 'all';
 
   return (
-    <div className="dam-workbench">
-      <div className="dam-toolbar">
+    <div className="mat">
+      <div className="mat-head">
+        <h1>素材管理</h1>
+        <div className="ml-auto flex gap-2">
+          {canUpdate ? (
+            <Button icon={<FolderPlus size={14} />} onClick={() => setFolderOpen(true)}>
+              新建分类
+            </Button>
+          ) : null}
+          {canUpload ? (
+            <Button
+              type="primary"
+              icon={<Upload size={14} />}
+              loading={upload.isPending}
+              onClick={() => fileRef.current?.click()}
+            >
+              上传素材
+            </Button>
+          ) : null}
+        </div>
+        <input
+          ref={fileRef}
+          type="file"
+          accept="image/png,image/jpeg,image/webp"
+          multiple
+          hidden
+          onChange={onFiles}
+        />
+      </div>
+      <div className="mat-toolbar">
+        <Segmented
+          value={tab}
+          onChange={(value) => {
+            setScope({ kind: value as 'all' | 'favorites' | 'trash' });
+            setPage(1);
+          }}
+          options={[
+            { value: 'all', label: `全部 ${nav.data?.total_active ?? 0}` },
+            { value: 'favorites', label: `收藏 ${nav.data?.favorite_count ?? 0}` },
+            { value: 'trash', label: `回收站 ${nav.data?.total_deleted ?? 0}` },
+          ]}
+        />
+        {tab === 'all' ? (
+          <Select
+            value={folderValue}
+            style={{ width: 160 }}
+            onChange={(value) => {
+              if (value === 'all') setScope({ kind: 'all' });
+              else if (value === 'uncategorized') setScope({ kind: 'uncategorized' });
+              else setScope({ kind: 'folder', id: Number(value) });
+              setPage(1);
+            }}
+            options={[
+              { value: 'all', label: '全部分类' },
+              { value: 'uncategorized', label: '未分类' },
+              ...folders.map((folder) => ({
+                value: String(folder.id),
+                label: `${folder.name} (${folder.material_count})`,
+              })),
+            ]}
+          />
+        ) : null}
+        {tab === 'all' && canDelete && scope.kind === 'folder' ? (
+          <Button
+            size="small"
+            danger
+            icon={<Trash2 size={12} />}
+            onClick={() =>
+              Modal.confirm({
+                title: '删除分类？',
+                content: '素材会回到未分类，不会删除文件。',
+                onOk: () => dropFolder.mutateAsync(scope.id),
+              })
+            }
+          >
+            删除分类
+          </Button>
+        ) : null}
         <Input
           allowClear
           prefix={<Search size={14} />}
@@ -303,7 +355,7 @@ export default function MaterialsPage() {
             setKeyword(event.target.value);
             setPage(1);
           }}
-          style={{ width: 220 }}
+          style={{ width: 200 }}
         />
         <Select
           allowClear
@@ -356,198 +408,158 @@ export default function MaterialsPage() {
         >
           {view === 'grid' ? '网格' : '列表'}
         </Button>
-        <div className="ml-auto flex gap-2">
-          {canUpdate ? (
-            <Button icon={<FolderPlus size={14} />} onClick={() => setFolderOpen(true)}>
-              新建分类
-            </Button>
-          ) : null}
-          {canUpload ? (
-            <Button type="primary" icon={<Upload size={14} />} loading={upload.isPending} onClick={() => fileRef.current?.click()}>
-              上传素材
-            </Button>
-          ) : null}
-        </div>
-        <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp" multiple hidden onChange={onFiles} />
       </div>
-      <div className={`dam-body ${selected ? 'has-detail' : ''}`}>
-        <aside className="dam-rail copilot-scroll">
-          <button type="button" className={`dam-rail-item ${scope.kind === 'all' ? 'active' : ''}`} onClick={() => { setScope({ kind: 'all' }); setPage(1); }}>
-            <span>全部素材</span>
-            <span>{nav.data?.total_active ?? 0}</span>
-          </button>
-          <button type="button" className={`dam-rail-item ${scope.kind === 'favorites' ? 'active' : ''}`} onClick={() => { setScope({ kind: 'favorites' }); setPage(1); }}>
-            <span>我的收藏</span>
-            <span>{nav.data?.favorite_count ?? 0}</span>
-          </button>
-          <button type="button" className={`dam-rail-item ${scope.kind === 'trash' ? 'active' : ''}`} onClick={() => { setScope({ kind: 'trash' }); setPage(1); }}>
-            <span>回收站</span>
-            <span>{nav.data?.total_deleted ?? 0}</span>
-          </button>
-          <div className="dam-rail-label">素材分类</div>
-          <button type="button" className={`dam-folder-item ${scope.kind === 'uncategorized' ? 'active' : ''}`} onClick={() => { setScope({ kind: 'uncategorized' }); setPage(1); }}>
-            未分类
-          </button>
-          {folders.map((folder) => (
-            <div key={folder.id} className="flex items-center">
-              <button
-                type="button"
-                className={`dam-folder-item ${scope.kind === 'folder' && scope.id === folder.id ? 'active' : ''}`}
-                onClick={() => { setScope({ kind: 'folder', id: folder.id }); setPage(1); }}
+      <section className="mat-main">
+        {list.isPending ? (
+          <div className="grid place-items-center h-full">
+            <Spin />
+          </div>
+        ) : list.isError ? (
+          <div className="grid place-items-center h-full">
+            <Empty description={list.error instanceof Error ? list.error.message : '加载失败'} />
+          </div>
+        ) : items.length === 0 ? (
+          <div className="grid place-items-center h-full">
+            <Empty
+              description={inTrash ? '回收站为空' : '还没有素材，上传一张 PNG / JPEG / WebP'}
+            />
+          </div>
+        ) : view === 'grid' ? (
+          <div className="mat-grid copilot-scroll min-h-0 flex-1 overflow-auto">
+            {items.map((item) => (
+              <article
+                key={item.id}
+                className={`mat-card ${selectedId === item.id || checked.includes(item.id) ? 'is-selected' : ''}`}
+                onClick={() => setSelectedId(item.id)}
               >
-                <span className="truncate">{folder.name}</span>
-                <span>{folder.material_count}</span>
-              </button>
-              {canDelete ? (
-                <button
-                  type="button"
-                  className="dam-icon-btn"
-                  title="删除分类"
-                  onClick={() =>
-                    Modal.confirm({
-                      title: '删除分类？',
-                      content: '素材会回到未分类，不会删除文件。',
-                      onOk: () => dropFolder.mutateAsync(folder.id),
-                    })
-                  }
-                >
-                  <Trash2 size={12} />
-                </button>
-              ) : null}
-            </div>
-          ))}
-        </aside>
-        <section className="dam-main">
-          {list.isPending ? (
-            <div className="grid place-items-center h-full">
-              <Spin />
-            </div>
-          ) : list.isError ? (
-            <div className="grid place-items-center h-full">
-              <Empty description={list.error instanceof Error ? list.error.message : '加载失败'} />
-            </div>
-          ) : items.length === 0 ? (
-            <div className="grid place-items-center h-full">
-              <Empty description={inTrash ? '回收站为空' : '还没有素材，上传一张 PNG / JPEG / WebP'} />
-            </div>
-          ) : view === 'grid' ? (
-            <div className="dam-grid copilot-scroll min-h-0 flex-1 overflow-auto">
-              {items.map((item) => (
-                <article
-                  key={item.id}
-                  className={`dam-card ${selectedId === item.id || checked.includes(item.id) ? 'selected' : ''}`}
-                  onClick={() => setSelectedId(item.id)}
-                >
-                  <div className="dam-card-thumb">
-                    <label className="dam-check" onClick={(event) => event.stopPropagation()}>
-                      <input
-                        type="checkbox"
-                        checked={checked.includes(item.id)}
-                        onChange={(event) => toggleChecked(item.id, event.target.checked)}
-                      />
-                    </label>
-                    <MaterialImage id={item.id} alt={item.name} kind="preview" />
-                    <div className="dam-card-actions" onClick={(event) => event.stopPropagation()}>
-                      <Tooltip title={item.is_favorite ? '取消收藏' : '收藏'}>
-                        <button type="button" className="dam-icon-btn" onClick={() => favorite.mutate({ id: item.id, enabled: !item.is_favorite })}>
-                          <Star size={14} fill={item.is_favorite ? 'currentColor' : 'none'} />
-                        </button>
-                      </Tooltip>
-                      <Tooltip title="下载">
-                        <button type="button" className="dam-icon-btn" onClick={() => void downloadMaterialFile(item.id, item.original_filename)}>
-                          <Download size={14} />
-                        </button>
-                      </Tooltip>
-                    </div>
-                  </div>
-                  <div className="dam-card-meta">
-                    <div className="dam-card-name">{item.name}</div>
-                    <div className="dam-card-sub">
-                      {fileTypeLabel(item.mime_type)} · {formatSize(item.file_size)} · {SOURCE_LABEL[item.source_type] ?? item.source_type}
-                    </div>
-                  </div>
-                </article>
-              ))}
-            </div>
-          ) : (
-            <div className="dam-list copilot-scroll min-h-0 flex-1">
-              {items.map((item) => (
-                <div
-                  key={item.id}
-                  className={`dam-list-row ${selectedId === item.id ? 'selected' : ''}`}
-                  onClick={() => setSelectedId(item.id)}
-                >
+                <label className="mat-check" onClick={(event) => event.stopPropagation()}>
                   <input
                     type="checkbox"
                     checked={checked.includes(item.id)}
                     onChange={(event) => toggleChecked(item.id, event.target.checked)}
-                    onClick={(event) => event.stopPropagation()}
                   />
-                  <div className="dam-list-thumb">
-                    <MaterialImage id={item.id} alt={item.name} kind="preview" />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="dam-card-name">{item.name}</div>
-                    <div className="dam-card-sub">{item.original_filename}</div>
-                  </div>
-                  <span>{fileTypeLabel(item.mime_type)}</span>
-                  <span>{formatSize(item.file_size)}</span>
-                  <span className="dam-source">{SOURCE_LABEL[item.source_type] ?? item.source_type}</span>
-                  <span className="text-xs text-[color:var(--nv-text-secondary)]">{new Date(item.created_at).toLocaleString()}</span>
+                </label>
+                <MaterialThumbnail id={item.id} alt={item.name} />
+                <div className="mat-card-actions" onClick={(event) => event.stopPropagation()}>
+                  <Tooltip title={item.is_favorite ? '取消收藏' : '收藏'}>
+                    <button
+                      type="button"
+                      className="mat-icon"
+                      onClick={() => favorite.mutate({ id: item.id, enabled: !item.is_favorite })}
+                    >
+                      <Star size={14} fill={item.is_favorite ? 'currentColor' : 'none'} />
+                    </button>
+                  </Tooltip>
+                  <Tooltip title="下载">
+                    <button
+                      type="button"
+                      className="mat-icon"
+                      onClick={() => void downloadMaterialFile(item.id, item.original_filename)}
+                    >
+                      <Download size={14} />
+                    </button>
+                  </Tooltip>
                 </div>
-              ))}
-            </div>
-          )}
-          <div className="flex items-center justify-between px-4 py-2">
-            <Pagination
-              size="small"
-              current={page}
-              pageSize={listParams.page_size}
-              total={list.data?.total ?? 0}
-              onChange={setPage}
-              showSizeChanger={false}
-            />
-            {checked.length ? (
-              <div className="dam-bulk">
-                <span>已选 {checked.length} 项</span>
-                <Button size="small" onClick={() => void batchDownloadMaterials(checked)}>
-                  批量下载
-                </Button>
-                {canUpdate && !inTrash ? (
-                  <Select
-                    size="small"
-                    placeholder="移动到分类"
-                    style={{ width: 140 }}
-                    options={[{ value: 0, label: '未分类' }, ...folders.map((item) => ({ value: item.id, label: item.name }))]}
-                    onChange={(value) => void runBatch('move', value === 0 ? null : Number(value))}
-                  />
-                ) : null}
-                {canDelete && !inTrash ? (
-                  <Button size="small" danger onClick={() => void runBatch('delete')}>
-                    批量删除
-                  </Button>
-                ) : null}
-                {canUpdate && inTrash ? (
-                  <Button size="small" onClick={() => void runBatch('restore')}>
-                    批量恢复
-                  </Button>
-                ) : null}
-                {canDelete && inTrash ? (
-                  <Button size="small" danger onClick={() => void runBatch('purge')}>
-                    批量永久删除
-                  </Button>
-                ) : null}
-                <Button size="small" onClick={() => setChecked([])}>
-                  取消选择
-                </Button>
-              </div>
-            ) : null}
+                <div className="mat-card-meta">
+                  <div className="mat-card-name">{item.name}</div>
+                  <div className="mat-card-sub">
+                    {fileTypeLabel(item.mime_type)} ·{' '}
+                    {SOURCE_LABEL[item.source_type] ?? item.source_type}
+                  </div>
+                </div>
+              </article>
+            ))}
           </div>
-        </section>
+        ) : (
+          <div className="mat-list copilot-scroll min-h-0 flex-1">
+            {items.map((item) => (
+              <div
+                key={item.id}
+                className={`mat-list-row ${selectedId === item.id ? 'is-selected' : ''}`}
+                onClick={() => setSelectedId(item.id)}
+              >
+                <input
+                  type="checkbox"
+                  checked={checked.includes(item.id)}
+                  onChange={(event) => toggleChecked(item.id, event.target.checked)}
+                  onClick={(event) => event.stopPropagation()}
+                />
+                <MaterialThumbnail id={item.id} alt={item.name} fit="cover" className="w-11 h-11" />
+                <div className="min-w-0">
+                  <div className="mat-card-name">{item.name}</div>
+                  <div className="mat-card-sub">{item.original_filename}</div>
+                </div>
+                <span>{fileTypeLabel(item.mime_type)}</span>
+                <span>{formatSize(item.file_size)}</span>
+                <span className="mat-source">
+                  {SOURCE_LABEL[item.source_type] ?? item.source_type}
+                </span>
+                <span className="text-xs text-[color:var(--nv-text-secondary)]">
+                  {new Date(item.created_at).toLocaleString()}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+        <div className="flex items-center justify-between px-4 py-2">
+          <Pagination
+            size="small"
+            current={page}
+            pageSize={listParams.page_size}
+            total={list.data?.total ?? 0}
+            onChange={setPage}
+            showSizeChanger={false}
+          />
+          {checked.length ? (
+            <div className="mat-bulk">
+              <span>已选 {checked.length} 项</span>
+              <Button size="small" onClick={() => void batchDownloadMaterials(checked)}>
+                批量下载
+              </Button>
+              {canUpdate && !inTrash ? (
+                <Select
+                  size="small"
+                  placeholder="移动到分类"
+                  style={{ width: 140 }}
+                  options={[
+                    { value: 0, label: '未分类' },
+                    ...folders.map((item) => ({ value: item.id, label: item.name })),
+                  ]}
+                  onChange={(value) => void runBatch('move', value === 0 ? null : Number(value))}
+                />
+              ) : null}
+              {canDelete && !inTrash ? (
+                <Button size="small" danger onClick={() => void runBatch('delete')}>
+                  批量删除
+                </Button>
+              ) : null}
+              {canUpdate && inTrash ? (
+                <Button size="small" onClick={() => void runBatch('restore')}>
+                  批量恢复
+                </Button>
+              ) : null}
+              {canDelete && inTrash ? (
+                <Button size="small" danger onClick={() => void runBatch('purge')}>
+                  批量永久删除
+                </Button>
+              ) : null}
+              <Button size="small" onClick={() => setChecked([])}>
+                取消选择
+              </Button>
+            </div>
+          ) : null}
+        </div>
+      </section>
+      <Drawer
+        title={selected?.name ?? '素材详情'}
+        open={selected != null}
+        onClose={() => setSelectedId(null)}
+        width={380}
+      >
         {selected ? (
-          <aside className="dam-detail copilot-scroll">
-            <div className="dam-detail-preview">
-              <MaterialImage id={selected.id} alt={selected.name} kind="original" />
+          <>
+            <div className="mat-drawer-preview">
+              <MaterialThumbnail id={selected.id} alt={selected.name} kind="original" />
             </div>
             <Input
               className="mt-3"
@@ -565,31 +577,50 @@ export default function MaterialsPage() {
                 {selected.width} × {selected.height}
               </dd>
               <dt>大小</dt>
-              <dd className="m-0 text-[color:var(--nv-text-primary)]">{formatSize(selected.file_size)}</dd>
+              <dd className="m-0 text-[color:var(--nv-text-primary)]">
+                {formatSize(selected.file_size)}
+              </dd>
               <dt>类型</dt>
               <dd className="m-0 text-[color:var(--nv-text-primary)]">{selected.mime_type}</dd>
               <dt>来源</dt>
               <dd className="m-0">
-                <span className="dam-source">{SOURCE_LABEL[selected.source_type] ?? selected.source_type}</span>
+                <span className="mat-source">
+                  {SOURCE_LABEL[selected.source_type] ?? selected.source_type}
+                </span>
               </dd>
               <dt>创建者</dt>
-              <dd className="m-0 text-[color:var(--nv-text-primary)]">用户 #{selected.created_by}</dd>
+              <dd className="m-0 text-[color:var(--nv-text-primary)]">
+                用户 #{selected.created_by}
+              </dd>
               <dt>创建时间</dt>
-              <dd className="m-0 text-[color:var(--nv-text-primary)]">{new Date(selected.created_at).toLocaleString()}</dd>
+              <dd className="m-0 text-[color:var(--nv-text-primary)]">
+                {new Date(selected.created_at).toLocaleString()}
+              </dd>
               <dt>摘要</dt>
-              <dd className="m-0 break-all text-[color:var(--nv-text-primary)]">{selected.checksum}</dd>
+              <dd className="m-0 break-all text-[color:var(--nv-text-primary)]">
+                {selected.checksum}
+              </dd>
               <dt>文件</dt>
-              <dd className="m-0">{selected.file_available === false ? '底层文件缺失' : '可访问'}</dd>
+              <dd className="m-0">
+                {selected.file_available === false ? '底层文件缺失' : '可访问'}
+              </dd>
             </dl>
             {canUpdate && !inTrash ? (
               <Select
                 className="mt-3 w-full"
                 value={selected.folder_id ?? 0}
-                options={[{ value: 0, label: '未分类' }, ...folders.map((item) => ({ value: item.id, label: item.name }))]}
-                onChange={(value) => move.mutate({ id: selected.id, folder_id: value === 0 ? null : Number(value) })}
+                options={[
+                  { value: 0, label: '未分类' },
+                  ...folders.map((item) => ({ value: item.id, label: item.name })),
+                ]}
+                onChange={(value) =>
+                  move.mutate({ id: selected.id, folder_id: value === 0 ? null : Number(value) })
+                }
               />
             ) : (
-              <div className="mt-3 text-xs text-[color:var(--nv-text-secondary)]">分类：{selected.folder_name ?? '未分类'}</div>
+              <div className="mt-3 text-xs text-[color:var(--nv-text-secondary)]">
+                分类：{selected.folder_name ?? '未分类'}
+              </div>
             )}
             <div className="mt-3">
               {selected.tags.map((tag) => (
@@ -602,33 +633,54 @@ export default function MaterialsPage() {
                 placeholder="回车添加标签，逗号分隔"
                 onPressEnter={(event) => {
                   const value = (event.target as HTMLInputElement).value;
-                  const next = [...selected.tags.map((item) => item.name), ...value.split(',').map((item) => item.trim())].filter(Boolean);
+                  const next = [
+                    ...selected.tags.map((item) => item.name),
+                    ...value.split(',').map((item) => item.trim()),
+                  ].filter(Boolean);
                   saveTags.mutate({ id: selected.id, tags: next });
                   (event.target as HTMLInputElement).value = '';
                 }}
               />
             ) : null}
             <div className="mt-4 flex flex-wrap gap-2">
-              <Button icon={<Star size={14} />} onClick={() => favorite.mutate({ id: selected.id, enabled: !selected.is_favorite })}>
+              <Button
+                icon={<Star size={14} />}
+                onClick={() => favorite.mutate({ id: selected.id, enabled: !selected.is_favorite })}
+              >
                 {selected.is_favorite ? '取消收藏' : '收藏'}
               </Button>
-              <Button icon={<Download size={14} />} onClick={() => void downloadMaterialFile(selected.id, selected.original_filename)}>
+              <Button
+                icon={<Download size={14} />}
+                onClick={() => void downloadMaterialFile(selected.id, selected.original_filename)}
+              >
                 下载
               </Button>
               {canEdit && !inTrash ? (
-                <Button onClick={() => navigate(`/image-editing?materialIds=${selected.id}&from=materials`)}>
+                <Button
+                  onClick={() =>
+                    navigate(`/image-editing?materialIds=${selected.id}&from=materials`)
+                  }
+                >
                   AI 编辑
                 </Button>
               ) : null}
               {canCreative ? (
-                <Button onClick={() => navigate(`/image-editing?materialIds=${selected.id}`)}>查看派生版本</Button>
+                <Button onClick={() => navigate(`/image-editing?materialIds=${selected.id}`)}>
+                  查看派生版本
+                </Button>
               ) : null}
               {canDelete && !inTrash ? (
-                <Button danger icon={<Trash2 size={14} />} onClick={() => remove.mutate(selected.id)}>
+                <Button
+                  danger
+                  icon={<Trash2 size={14} />}
+                  onClick={() => remove.mutate(selected.id)}
+                >
                   删除
                 </Button>
               ) : null}
-              {canUpdate && inTrash ? <Button onClick={() => restore.mutate(selected.id)}>恢复</Button> : null}
+              {canUpdate && inTrash ? (
+                <Button onClick={() => restore.mutate(selected.id)}>恢复</Button>
+              ) : null}
               {canDelete && inTrash ? (
                 <Button danger onClick={() => purge.mutate(selected.id)}>
                   永久删除
@@ -636,17 +688,15 @@ export default function MaterialsPage() {
               ) : null}
               <Dropdown
                 menu={{
-                  items: [
-                    { key: 'close', label: '关闭详情', onClick: () => setSelectedId(null) },
-                  ],
+                  items: [{ key: 'close', label: '关闭详情', onClick: () => setSelectedId(null) }],
                 }}
               >
                 <Button icon={<MoreHorizontal size={14} />} />
               </Dropdown>
             </div>
-          </aside>
+          </>
         ) : null}
-      </div>
+      </Drawer>
       <Modal
         title="新建分类"
         open={folderOpen}
@@ -654,7 +704,12 @@ export default function MaterialsPage() {
         onOk={() => createFolder.mutate(folderName)}
         confirmLoading={createFolder.isPending}
       >
-        <Input value={folderName} onChange={(event) => setFolderName(event.target.value)} placeholder="分类名称" maxLength={80} />
+        <Input
+          value={folderName}
+          onChange={(event) => setFolderName(event.target.value)}
+          placeholder="分类名称"
+          maxLength={80}
+        />
       </Modal>
     </div>
   );

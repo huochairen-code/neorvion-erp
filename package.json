@@ -13,7 +13,8 @@
     "dev:platform": "pnpm --filter @neorvion/platform dev",
     "build": "pnpm --filter @neorvion/shell --filter @neorvion/erp --filter @neorvion/knowledge --filter @neorvion/copilot --filter @neorvion/iam --filter @neorvion/platform run build",
     "lint": "pnpm --filter @neorvion/shell --filter @neorvion/erp --filter @neorvion/knowledge --filter @neorvion/copilot --filter @neorvion/iam --filter @neorvion/platform run lint",
-    "test": "pnpm --filter @neorvion/theme test && pnpm --filter @neorvion/shell test && pnpm --filter @neorvion/erp test && pnpm --filter @neorvion/knowledge test && pnpm --filter @neorvion/iam test",
+    "test": "pnpm --filter @neorvion/theme test && pnpm --filter @neorvion/shell test && pnpm --filter @neorvion/erp test && pnpm --filter @neorvion/knowledge test && pnpm --filter @neorvion/iam test && pnpm --filter @neorvion/copilot test && pnpm --filter @neorvion/platform test",
+    "check:source-ext": "node scripts/ci/check-frontend-source-extensions.mjs",
     "format": "prettier --write ."
   },
   "devDependencies": {

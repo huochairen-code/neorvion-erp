@@ -183,6 +183,8 @@ jobs:
           cache: pnpm
       - name: Install
         run: pnpm install --frozen-lockfile
+      - name: Frontend source extension gate
+        run: node scripts/ci/check-frontend-source-extensions.mjs
       - name: Test
         run: pnpm test
       - name: Lint (ESLint 10 历史债，暂不阻断发布)
@@ -193,3 +195,8 @@ jobs:
           VITE_API_BASE_URL=https://neorvion.com VITE_ERP_ENTRY=https://neorvion.com/erp VITE_KNOWLEDGE_ENTRY=https://neorvion.com/knowledge pnpm --filter @neorvion/shell build
           VITE_API_BASE_URL=https://neorvion.com VITE_PUBLIC_BASE=/erp/ pnpm --filter @neorvion/erp build
           VITE_API_BASE_URL=https://neorvion.com/knowledge-api VITE_PUBLIC_BASE=/knowledge/ pnpm --filter @neorvion/knowledge build
+          VITE_API_BASE_URL=https://neorvion.com/copilot-api VITE_PUBLIC_BASE=/copilot/ pnpm --filter @neorvion/copilot build
+          VITE_API_BASE_URL=https://neorvion.com VITE_PUBLIC_BASE=/iam/ pnpm --filter @neorvion/iam build
+          VITE_API_BASE_URL=https://neorvion.com/platform-api VITE_PUBLIC_BASE=/platform/ pnpm --filter @neorvion/platform build
+      - name: Source extension gate after build
+        run: node scripts/ci/check-frontend-source-extensions.mjs

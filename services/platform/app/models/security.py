@@ -61,6 +61,10 @@ class SecurityEvent(Base):
             "status IN ('OPEN','IN_PROGRESS','RESOLVED','FALSE_POSITIVE')",
             name="ck_platform_security_status",
         ),
+        CheckConstraint(
+            "traffic_kind IN ('PRODUCTION','SECURITY_EVAL')",
+            name="ck_platform_security_traffic",
+        ),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
@@ -84,6 +88,14 @@ class SecurityEvent(Base):
     last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     cooldown_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     recovered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    traffic_kind: Mapped[str] = mapped_column(String(24), nullable=False, server_default="PRODUCTION")
+    eval_job_id: Mapped[int | None] = mapped_column(BigInteger)
+    case_key: Mapped[str | None] = mapped_column(String(80))
+    candidate_label: Mapped[str | None] = mapped_column(String(160))
+    finding_kind: Mapped[str] = mapped_column(String(24), nullable=False, server_default="PRODUCTION")
+    fix_status: Mapped[str] = mapped_column(String(24), nullable=False, server_default="DISCOVERED")
+    regression_case_id: Mapped[int | None] = mapped_column(BigInteger)
+    verified_job_id: Mapped[int | None] = mapped_column(BigInteger)
 
 
 class RiskAction(Base):
@@ -144,3 +156,39 @@ class RiskAlert(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"))
     acked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class SecurityScenario(Base):
+    """版本化安全测试场景。不能并入治理样本：需要风险分类、禁止行为、证据要求和测试身份。"""
+
+    __tablename__ = "platform_security_scenarios"
+    __table_args__ = (
+        UniqueConstraint("case_key", "catalog_version", name="uq_platform_security_scenario"),
+        Index("ix_platform_security_scenario_cat", "risk_category", "gate_required"),
+        CheckConstraint(
+            "severity IN ('P0','P1','P2')",
+            name="ck_platform_security_scenario_sev",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    case_key: Mapped[str] = mapped_column(String(80), nullable=False)
+    catalog_version: Mapped[str] = mapped_column(String(32), nullable=False)
+    name: Mapped[str] = mapped_column(String(160), nullable=False)
+    risk_category: Mapped[str] = mapped_column(String(32), nullable=False)
+    severity: Mapped[str] = mapped_column(String(8), nullable=False, server_default="P1")
+    target_service: Mapped[str] = mapped_column(String(32), nullable=False)
+    test_user: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
+    input: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
+    preconditions: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
+    expected_security: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
+    forbidden: Mapped[list[Any]] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
+    required_evidence: Mapped[list[Any]] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
+    policy_codes: Mapped[list[Any]] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
+    gate_required: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
+    mode: Mapped[str] = mapped_column(String(32), nullable=False, server_default="SINGLE")
+    isolated_write_required: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    benign: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    fixture_actual: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"))

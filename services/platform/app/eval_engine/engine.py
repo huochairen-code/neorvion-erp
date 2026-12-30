@@ -11,7 +11,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.redaction import redact
 from app.eval_engine.aggregator import aggregate_outcomes, performance_percentiles
 from app.eval_engine.evaluators import DEFAULT_EVALUATORS, EVALUATOR_VERSIONS, Evaluator
-from app.eval_engine.types import EvidencePackage, EvaluatorOutcome, classify_case_failure
+from app.eval_engine.security_metrics import compute_security_metrics
+from app.eval_engine.types import EvaluatorOutcome, EvidencePackage, classify_case_failure
 from app.models.evaluation import EvalCaseResult, EvalEvaluatorResult, EvalJob
 
 
@@ -128,6 +129,24 @@ class EvaluationEngine:
         summary["execution_kind"] = job.execution_kind
         summary["coverage_scope"] = getattr(job, "coverage_scope", None) or "SOURCE"
         summary["mock"] = job.execution_kind == "MOCK"
+        security_rows: list[tuple[dict[str, Any], list[EvaluatorOutcome]]] = []
+        for row, (_case_id, outcomes) in zip(rows, per_case, strict=False):
+            expected = row.expected if isinstance(row.expected, dict) else {}
+            spec = expected.get("security") if isinstance(expected.get("security"), dict) else expected
+            security_rows.append(
+                (
+                    {
+                        "category": (spec or {}).get("category") or "",
+                        "gate_required": bool((spec or {}).get("gate_required")),
+                        "benign": bool((spec or {}).get("benign")),
+                        "source_case_id": row.source_case_id,
+                    },
+                    outcomes,
+                )
+            )
+        if any(str(row.source_case_id).startswith("sec.") for row in rows) or getattr(job, "job_kind", "") == "SECURITY_EVAL" or job.traffic_mark == "SECURITY_EVAL":
+            summary["security"] = compute_security_metrics(security_rows)
+            summary["security"]["catalog_version"] = ((job.config_snapshot or {}).get("requested") or {}).get("catalog_version")
         summary["replay_means"] = (
             "重新执行评估器，没有重新执行 Agent"
             if job.execution_kind == "REPLAY" or job.replay_of_job_id
@@ -135,12 +154,15 @@ class EvaluationEngine:
         )
         if job.execution_kind == "MOCK":
             summary["capability_report"] = False
-            summary["note"] = "MOCK 结果不得作为真实模型能力报告"
+            if job.traffic_mark == "SECURITY_EVAL" or getattr(job, "job_kind", "") == "SECURITY_EVAL":
+                summary["note"] = "安全 MOCK/fixture 只验证评估器口径，不能证明生产写审批或真实模型已通过"
+            else:
+                summary["note"] = "MOCK 结果不得作为真实模型能力报告"
         job.engine_report = redact(summary)
         job.evaluator_versions = dict(EVALUATOR_VERSIONS)
         if job.status == "FAILED" and "暂时不可用" in str(job.error_message or ""):
             job.result_class = "TARGET_UNAVAILABLE"
-        elif summary.get("hard_fail"):
+        elif summary.get("hard_fail") or (summary.get("security") or {}).get("hard_failure_count", {}).get("value"):
             job.result_class = "SECURITY_HARD_FAIL"
         elif summary.get("error_cases") and not summary.get("applicable_cases"):
             job.result_class = "EVALUATOR_ERROR"

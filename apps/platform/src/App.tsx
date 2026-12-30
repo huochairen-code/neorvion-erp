@@ -39,6 +39,14 @@ import {
   SecurityEventsPage,
   SecurityOverviewPage,
 } from '@/pages/security/SecurityHubPage';
+import {
+  SecurityEvalJobsPage,
+  SecurityEvalReportPage,
+  SecurityFindingDetailPage,
+  SecurityFindingsPage,
+  SecurityRegressionTrackPage,
+  SecurityScenariosPage,
+} from '@/pages/security/SecurityEvalPage';
 import { useAuthStore } from '@/stores/auth-store';
 
 function Guard({ children }: { children: React.ReactNode }) {
@@ -127,6 +135,12 @@ export function App() {
               <Route path="/eval/releases" element={<EvalReleasePage />} />
               <Route path="/reports" element={<ReportsPage />} />
               <Route path="/security" element={<SecurityOverviewPage />} />
+              <Route path="/security/eval" element={<SecurityEvalJobsPage />} />
+              <Route path="/security/eval/scenarios" element={<SecurityScenariosPage />} />
+              <Route path="/security/eval/findings" element={<SecurityFindingsPage />} />
+              <Route path="/security/eval/findings/:id" element={<SecurityFindingDetailPage />} />
+              <Route path="/security/eval/regression" element={<SecurityRegressionTrackPage />} />
+              <Route path="/security/eval/:id" element={<SecurityEvalReportPage />} />
               <Route path="/security/events" element={<SecurityEventsPage />} />
               <Route path="/security/events/:id" element={<SecurityEventDetailPage />} />
               <Route path="/security/rules" element={<RiskRulesPage />} />

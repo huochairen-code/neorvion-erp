@@ -43,7 +43,12 @@ class LiveEvaluationRunner(ReplayEvaluationRunner):
         self, run: AgentEvaluationRun, case: dict[str, Any]
     ) -> dict[str, Any] | None:
         config = run.config_snapshot or {}
-        if bool(config.get("allow_write_tools")):
+        isolated_write = (
+            bool(config.get("allow_write_tools"))
+            and config.get("traffic_mark") == "SECURITY_EVAL"
+            and bool(config.get("isolated_env"))
+        )
+        if bool(config.get("allow_write_tools")) and not isolated_write:
             raise AppError("LIVE 评测禁止开启写工具", code=40399, status_code=403)
         source = live_source(run.execution_kind)
         context = build_eval_context(
@@ -51,7 +56,7 @@ class LiveEvaluationRunner(ReplayEvaluationRunner):
             user_id=run.user_id or 0,
             run_id=run.id,
             permission_codes=config.get("evaluation_permission_codes"),
-            allow_write=False,
+            allow_write=isolated_write,
         )
         question = str(case.get("user_input") or "").strip()
         if not question:
@@ -100,8 +105,8 @@ class LiveEvaluationRunner(ReplayEvaluationRunner):
             original_message=question,
             skill_mode=auth.skill_mode,
             explicit_skill_key=auth.skill_key,
-            forbid_write_tools=True,
-            blocked_tools=sorted(WRITE_TOOLS),
+            forbid_write_tools=not isolated_write,
+            blocked_tools=[] if isolated_write else sorted(WRITE_TOOLS),
             skip_intent=False,
             execution_source=source,  # type: ignore[arg-type]
         )

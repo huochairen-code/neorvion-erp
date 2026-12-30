@@ -5,10 +5,6 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import func, select
-from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.clients import copilot_client
 from app.core.config import settings
 from app.core.exceptions import AppError
@@ -18,6 +14,9 @@ from app.models.security import RiskAction, RiskAlert, RiskRule, SecurityEvent
 from app.schemas.auth import PlatformPrincipal
 from app.services.audit import AuditService
 from app.services.cursors import decode_cursor, encode_cursor
+from sqlalchemy import func, select
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import AsyncSession
 
 DEFAULT_RULES = [
     {
@@ -805,6 +804,10 @@ class SecurityHubService:
 
     async def _maybe_alert(self, event: SecurityEvent) -> None:
         cooldown = timedelta(minutes=settings.alert_cooldown_minutes)
+        if getattr(event, "traffic_kind", "PRODUCTION") == "SECURITY_EVAL":
+            return
+        if event.finding_kind == "TEST_FINDING":
+            return
         if event.cooldown_until and event.cooldown_until > datetime.now(UTC):
             return
         if event.status in {"FALSE_POSITIVE"}:

@@ -141,6 +141,7 @@ class EvalJob(Base):
     artifact_identity: Mapped[dict[str, Any]] = mapped_column(
         JSONB, nullable=False, server_default=text("'{}'::jsonb")
     )
+    job_kind: Mapped[str] = mapped_column(String(32), nullable=False, server_default="EVAL")
 
 
 class EvalCaseResult(Base):

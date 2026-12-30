@@ -72,6 +72,10 @@ function menuItems(isAdmin: boolean): MenuProps['items'] {
       label: '安全风控',
       children: [
         { key: '/security', label: '安全概览' },
+        { key: '/security/eval', label: '安全评测任务' },
+        { key: '/security/eval/scenarios', label: '安全测试场景' },
+        { key: '/security/eval/findings', label: '安全发现' },
+        { key: '/security/eval/regression', label: '安全回归追踪' },
         { key: '/security/events', label: '风险事件' },
         { key: '/security/rules', label: '风险规则' },
         { key: '/security/alerts', label: '告警记录' },
@@ -146,7 +150,11 @@ export function PlatformLayout() {
     ? '/data/runtime'
     : location.pathname.startsWith('/eval/jobs/')
       ? '/eval/plans'
-      : selected;
+      : location.pathname.startsWith('/security/eval/findings/')
+        ? '/security/eval/findings'
+        : /^\/security\/eval\/\d+/.test(location.pathname)
+          ? '/security/eval'
+          : selected;
   const businessIcons: Record<string, React.ReactNode> = {
     '/data/sources': <DatabaseOutlined />,
     '/data/sync': <SyncOutlined />,
@@ -163,6 +171,10 @@ export function PlatformLayout() {
     '/eval/regression': <HistoryOutlined />,
     '/eval/gates': <CheckCircleOutlined />,
     '/eval/releases': <RocketOutlined />,
+    '/security/eval': <SafetyCertificateOutlined />,
+    '/security/eval/scenarios': <FileSearchOutlined />,
+    '/security/eval/findings': <AlertOutlined />,
+    '/security/eval/regression': <HistoryOutlined />,
     '/security/events': <AlertOutlined />,
     '/security/rules': <ControlOutlined />,
     '/security/alerts': <AlertOutlined />,

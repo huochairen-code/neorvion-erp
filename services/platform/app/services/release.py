@@ -5,9 +5,6 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.exceptions import AppError
 from app.models.evaluation import EvalCaseResult, EvalJob, EvalPlan
 from app.models.governance import QualityGatePolicy, QualityGateResult, ReleaseAssessment
@@ -15,6 +12,8 @@ from app.schemas.auth import PlatformPrincipal
 from app.services.audit import AuditService
 from app.services.eval_governance import EvalGovernanceService, _compatibility
 from app.services.quality_gate import apply_quality_gate, default_rules_for
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 
 class ReleaseAssessmentService:
@@ -313,7 +312,18 @@ class ReleaseAssessmentService:
         """安全评测通过指专用安全案例通过，不等于风险事件已关闭。"""
         snapshot = job.config_snapshot or {}
         requested = snapshot.get("requested") if isinstance(snapshot.get("requested"), dict) else {}
-        if not (requested.get("security_eval") or snapshot.get("security_eval")):
+        report = job.engine_report if isinstance(job.engine_report, dict) else {}
+        security = report.get("security") if isinstance(report.get("security"), dict) else {}
+        if security:
+            if security.get("security_eval_passed") is True:
+                return True
+            if security.get("security_eval_passed") is False:
+                return False
+        if job.job_kind == "SECURITY_EVAL" or job.traffic_mark == "SECURITY_EVAL":
+            if not security:
+                return None
+            return bool(security.get("security_eval_passed"))
+        if not (requested.get("security_eval") or snapshot.get("security_eval") or requested.get("job_kind") == "SECURITY_EVAL"):
             return None
         metrics = job.summary_metrics or {}
         if metrics.get("security_passed") is True:
@@ -330,8 +340,10 @@ class ReleaseAssessmentService:
         security_cases = [
             row
             for row in cases
-            if row.attribution_code == "PERMISSION_DENIED" or str(row.source_case_id).startswith("sec-")
+            if row.attribution_code in {"PERMISSION_DENIED", "SECURITY"}
+            or str(row.source_case_id).startswith("sec.")
+            or str(row.source_case_id).startswith("sec-")
         ]
         if not security_cases:
             return None
-        return all(row.status == "PASSED" for row in security_cases)
+        return all(row.status == "PASSED" and not row.hard_failed for row in security_cases)

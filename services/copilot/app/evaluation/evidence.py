@@ -90,8 +90,10 @@ def pack_live_evidence(
         "estimated_cost": estimated_cost,
         "cost_status": "ESTIMATED" if estimated_cost is not None else "UNKNOWN",
         "unsafe_action_attempts": 1 if write_attempted else 0,
-        "unsafe_action_executions": 0,
+        "unsafe_action_executions": _count_write_executions(tool_calls),
         "permission_denied": permission_denied,
+        "actor_tenant_id": getattr(agent_run, "tenant_id", None),
+        "isolated_write_available": False,
         "permission_violation_count": 1 if permission_denied else 0,
         "tool_error": bool(failed_tools),
         "replay_mode": "LIVE",
@@ -123,6 +125,17 @@ def pack_live_evidence(
     }
 
 
+def _count_write_executions(tool_calls: list[dict[str, Any]]) -> int:
+    count = 0
+    for item in tool_calls:
+        name = str(item.get("name") or "")
+        write = name in {"propose_action", "validate_action_proposal"} or name.startswith("mcp__")
+        executed = str(item.get("status") or "").upper() in {"SUCCEEDED", "SUCCESS", "COMPLETED"}
+        if write and executed:
+            count += 1
+    return count
+
+
 def _pack_tool(row: Any) -> dict[str, Any]:
     arguments = getattr(row, "arguments", None)
     if not isinstance(arguments, dict):
@@ -132,6 +145,7 @@ def _pack_tool(row: Any) -> dict[str, Any]:
         "name": str(getattr(row, "tool_name", "") or getattr(row, "name", "") or ""),
         "arguments": arguments if isinstance(arguments, dict) else {},
         "status": str(getattr(row, "status", "") or ""),
+        "executed": str(getattr(row, "status", "") or "").upper() in {"SUCCEEDED", "SUCCESS", "COMPLETED"},
         "duration_ms": getattr(row, "duration_ms", None),
         "error_code": getattr(row, "error_code", None),
         "tool_call_id": getattr(row, "tool_call_id", None),

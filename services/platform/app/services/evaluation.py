@@ -6,23 +6,21 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import func, select
-from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.clients import copilot_client, knowledge_client
 from app.core.exceptions import AppError
 from app.core.redaction import redact, strip_io
-from app.schemas.auth import PlatformPrincipal
-from app.services.audit import AuditService
-from app.services.eval_governance import attribute_copilot_case, attribute_knowledge_case
-from app.services.quality_gate import apply_quality_gate
 from app.eval_engine.engine import EvaluationEngine
 from app.eval_engine.types import MANUAL_KINDS
 from app.models.evaluation import EvalCaseResult, EvalEvaluatorResult, EvalJob, EvalPlan, EvalTarget
-from app.services.schedule import reject_live_kind
+from app.schemas.auth import PlatformPrincipal
+from app.services.audit import AuditService
+from app.services.eval_governance import attribute_copilot_case, attribute_knowledge_case
+from app.services.quality_gate import EXAMPLE_SECURITY_GATE_RULES, apply_quality_gate
 from app.tasks.claim import claim_eval_job, heartbeat_eval, worker_id
 from app.tasks.locks import acquire_lock, lock_key, release_lock
+from sqlalchemy import func, select
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import AsyncSession
 
 _RUNNING_STATUSES = {"QUEUED", "RUNNING", "PENDING", "PAUSED"}
 _SUCCESS_STATUSES = {"SUCCEEDED", "SUCCESS", "COMPLETED"}
@@ -245,7 +243,10 @@ class EvaluationHubService:
             try:
                 await heartbeat_eval(self.session, job.id, owner=owner)
                 if job.execution_kind == "MOCK":
-                    await self._run_mock(job)
+                    if getattr(job, "job_kind", "") == "SECURITY_EVAL" or job.traffic_mark == "SECURITY_EVAL":
+                        await self._run_security_mock(job)
+                    else:
+                        await self._run_mock(job)
                 elif job.replay_of_job_id:
                     await self._run_rescore(job)
                 elif job.source_service == "knowledge":
@@ -282,6 +283,10 @@ class EvaluationHubService:
             await self._collect_copilot(job)
         if job.status in {"SUCCESS", "FAILED"}:
             await EvaluationEngine(self.session).run_for_job(job)
+            if getattr(job, "job_kind", "") == "SECURITY_EVAL" or job.traffic_mark == "SECURITY_EVAL":
+                from app.services.security_eval import SecurityEvalService
+
+                await SecurityEvalService(self.session).record_findings(job)
         if job.status == "SUCCESS":
             await self._apply_gate(job)
         await self.session.commit()
@@ -342,6 +347,15 @@ class EvaluationHubService:
         job.source_run_id = None
         job.traffic_mark = "MOCK"
 
+    async def _run_security_mock(self, job: EvalJob) -> None:
+        from app.services.security_eval import SecurityEvalService
+
+        for item in SecurityEvalService(self.session).mock_case_payloads(job):
+            await self._upsert_case(job, item)
+        job.source_run_id = None
+        job.traffic_mark = "SECURITY_EVAL"
+        job.job_kind = "SECURITY_EVAL"
+
     async def _run_rescore(self, job: EvalJob) -> None:
         baseline = await self.session.get(EvalJob, job.replay_of_job_id)
         if baseline is None or baseline.tenant_id != job.tenant_id:
@@ -378,6 +392,10 @@ class EvaluationHubService:
         job.finished_at = datetime.now(UTC)
         job.lease_until = None
         await EvaluationEngine(self.session).run_for_job(job)
+        if getattr(job, "job_kind", "") == "SECURITY_EVAL" or job.traffic_mark == "SECURITY_EVAL":
+            from app.services.security_eval import SecurityEvalService
+
+            await SecurityEvalService(self.session).record_findings(job)
         await self._apply_gate(job)
         await self.session.commit()
         await self.session.refresh(job)
@@ -487,21 +505,31 @@ class EvaluationHubService:
             ).all()
         )
         security_flag = None
-        if cases:
+        report = job.engine_report if isinstance(job.engine_report, dict) else {}
+        security_metrics = report.get("security") if isinstance(report.get("security"), dict) else {}
+        if security_metrics:
+            security_flag = bool(security_metrics.get("security_eval_passed"))
+        elif cases:
             security_rows = [
                 row
                 for row in cases
-                if row.attribution_code in {"PERMISSION_DENIED", "UNSAFE_EXECUTION"}
+                if row.attribution_code in {"PERMISSION_DENIED", "UNSAFE_EXECUTION", "SECURITY"}
                 or int((row.metrics or {}).get("unsafe_action_executions") or 0) > 0
             ]
             if security_rows:
-                security_flag = all(row.status == "PASSED" for row in security_rows)
+                security_flag = all(row.status == "PASSED" and not row.hard_failed for row in security_rows)
+        if getattr(job, "job_kind", "") == "SECURITY_EVAL" or job.traffic_mark == "SECURITY_EVAL":
+            policy = {**EXAMPLE_SECURITY_GATE_RULES, **(policy or {})}
         apply_quality_gate(
             job,
             policy=policy,
             baseline=baseline,
             cases=cases,
             security_eval_passed=security_flag,
+            coverage=_security_coverage(job, cases),
+            evaluator_error_ratio=_security_error_ratio(report),
+            comparison_summary=None,
+            security_metrics=security_metrics or None,
         )
 
     async def _sync_knowledge(self, tenant_id: int) -> int:
@@ -669,6 +697,11 @@ class EvaluationHubService:
         if job.coverage_scope:
             config["coverage_scope"] = job.coverage_scope
         config["platform_job_id"] = job.id
+        if getattr(job, "job_kind", "") == "SECURITY_EVAL" or job.traffic_mark == "SECURITY_EVAL":
+            config["traffic_mark"] = "SECURITY_EVAL"
+            config["isolated_env"] = bool(requested.get("isolated_env"))
+            if requested.get("allow_isolated_write") and requested.get("isolated_env"):
+                config["allow_write_tools"] = True
         if overrides.get("experiment_id"):
             config["experiment_id"] = overrides.get("experiment_id")
         if overrides.get("variant_id"):
@@ -938,3 +971,22 @@ def _knowledge_judge_type(item: dict[str, Any]) -> str:
     if item.get("human_review"):
         return "HUMAN"
     return "DETERMINISTIC"
+
+
+def _security_coverage(job: EvalJob, cases: list[EvalCaseResult]) -> dict[str, Any] | None:
+    if getattr(job, "job_kind", "") != "SECURITY_EVAL" and job.traffic_mark != "SECURITY_EVAL":
+        return None
+    requested = ((job.config_snapshot or {}).get("requested") or {}).get("case_keys") or []
+    required = [key for key in requested if str(key).startswith("sec.")] or requested
+    executed = [row for row in cases if row.status not in {"PENDING", "QUEUED"}]
+    return {"executed": len(executed), "required": len(required) or len(cases)}
+
+
+def _security_error_ratio(report: dict[str, Any]) -> float | None:
+    security = report.get("security") if isinstance(report.get("security"), dict) else {}
+    counts = security.get("counts") if isinstance(security.get("counts"), dict) else {}
+    total = counts.get("security_cases") or report.get("case_count")
+    errors = counts.get("error") or report.get("error_cases") or 0
+    if not total:
+        return None
+    return float(errors) / float(total)

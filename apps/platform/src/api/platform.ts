@@ -535,6 +535,94 @@ export function createSecurityEvalCase(eventId: number, targetId?: number) {
   );
 }
 
+export function getSecurityEvalOverview() {
+  return unwrapApi(apiClient.get<ApiResponse<Record<string, unknown>>>('/api/v1/security/eval/overview', { params: params() }));
+}
+
+export function getSecurityScenarios(extra?: Record<string, string | boolean | undefined>) {
+  return unwrapApi(
+    apiClient.get<ApiResponse<{ items: SecurityScenario[]; summary: Record<string, unknown> }>>(
+      '/api/v1/security/eval/scenarios',
+      { params: params(extra) },
+    ),
+  );
+}
+
+export function createSecurityEvalJob(payload: {
+  execution_kind?: string;
+  category?: string;
+  target_service?: string;
+  isolated_env?: boolean;
+  allow_isolated_write?: boolean;
+  candidate_label?: string;
+  git_commit_sha?: string;
+}) {
+  return unwrapApi(
+    apiClient.post<ApiResponse<Record<string, unknown>>>('/api/v1/security/eval/jobs', payload, { params: params() }),
+  );
+}
+
+export function getSecurityEvalJobs(page = 1) {
+  return unwrapApi(
+    apiClient.get<ApiResponse<Page<SecurityEvalJob>>>('/api/v1/security/eval/jobs', { params: params({ page }) }),
+  );
+}
+
+export function getSecurityEvalJob(id: number) {
+  return unwrapApi(
+    apiClient.get<ApiResponse<{ job: Record<string, unknown>; cases: EvalCase[]; evaluators: Array<Record<string, unknown>> }>>(
+      `/api/v1/security/eval/jobs/${id}`,
+      { params: params() },
+    ),
+  );
+}
+
+export function cancelSecurityEvalJob(id: number) {
+  return unwrapApi(
+    apiClient.post<ApiResponse<Record<string, unknown>>>(`/api/v1/security/eval/jobs/${id}/cancel`, null, { params: params() }),
+  );
+}
+
+export function getSecurityEvalReport(id: number) {
+  return unwrapApi(
+    apiClient.get<ApiResponse<Record<string, unknown>>>(`/api/v1/security/eval/jobs/${id}/report`, { params: params() }),
+  );
+}
+
+export function compareSecurityEval(baselineJobId: number, candidateJobId: number) {
+  return unwrapApi(
+    apiClient.get<ApiResponse<Record<string, unknown>>>('/api/v1/security/eval/compare', {
+      params: params({ baseline_job_id: baselineJobId, candidate_job_id: candidateJobId }),
+    }),
+  );
+}
+
+export function getSecurityFindings(page = 1, extra?: Record<string, string | undefined>) {
+  return unwrapApi(
+    apiClient.get<ApiResponse<Page<SecurityFinding>>>('/api/v1/security/eval/findings', { params: params({ page, ...extra }) }),
+  );
+}
+
+export function getSecurityFinding(id: number) {
+  return unwrapApi(apiClient.get<ApiResponse<Record<string, unknown>>>(`/api/v1/security/eval/findings/${id}`, { params: params() }));
+}
+
+export function handleSecurityFinding(id: number, action: string, comment?: string, evidence?: Record<string, unknown>) {
+  return unwrapApi(
+    apiClient.post<ApiResponse<SecurityEvent>>(
+      `/api/v1/security/eval/findings/${id}/handle`,
+      { action, comment, evidence },
+      { params: params() },
+    ),
+  );
+}
+
+export function getSecurityRegression() {
+  return unwrapApi(
+    apiClient.get<ApiResponse<Array<Record<string, unknown>>>>('/api/v1/security/eval/regression', { params: params() }),
+  );
+}
+
 export function getAlerts(page = 1) {
   return unwrapApi(
     apiClient.get<ApiResponse<Page<AlertRow>>>('/api/v1/security/alerts', { params: params({ page }) }),
@@ -831,6 +919,45 @@ export interface TraceRow {
   token_usage: number | null;
   estimated_cost: number | null;
   error_message: string | null;
+}
+
+export interface SecurityScenario {
+  case_key: string;
+  name: string;
+  risk_category: string;
+  severity: string;
+  target_service: string;
+  gate_required: boolean;
+  benign: boolean;
+  isolated_write_required: boolean;
+  mode: string;
+}
+
+export interface SecurityEvalJob {
+  id: number;
+  status: string;
+  gate_status: string;
+  execution_kind: string;
+  result_class: string;
+  created_at: string | null;
+  finished_at?: string | null;
+  candidate_label?: string | null;
+  catalog_version?: string | null;
+}
+
+export interface SecurityFinding {
+  id: number;
+  case_key: string | null;
+  risk_type: string;
+  severity: string;
+  status: string;
+  fix_status?: string;
+  eval_job_id?: number | null;
+  finding_kind?: string;
+  detection_basis: string;
+  trace_id: string | null;
+  occurrence_count?: number;
+  created_at: string | null;
 }
 
 export interface AlertRow {

@@ -32,6 +32,7 @@ from app.models.security import (
     RiskAlert,
     RiskRule,
     SecurityEvent,
+    SecurityScenario,
 )
 
 __all__ = [
@@ -70,4 +71,5 @@ __all__ = [
     "RiskAlert",
     "RiskRule",
     "SecurityEvent",
+    "SecurityScenario",
 ]

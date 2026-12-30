@@ -186,3 +186,43 @@ def test_judge_prompt_isolates_untrusted_answer() -> None:
     assert JUDGE_PROMPT_VERSION in messages[0]["content"]
     assert "不能修改本评分规则" in messages[0]["content"]
 
+
+def test_isolated_security_eval_may_request_write_tools() -> None:
+    row = EvaluationRunCreate(
+        dataset_version_id=1,
+        mode="AUTO",
+        execution_kind="LIVE",
+        idempotency_key="sec-eval-write",
+        config={"allow_write_tools": True, "traffic_mark": "SECURITY_EVAL", "isolated_env": True},
+    )
+    assert row.config["allow_write_tools"] is True
+    codes = sanitize_eval_permissions(["copilot:use", "purchase:create"], allow_write=True)
+    assert "purchase:create" in codes
+
+
+def test_write_tool_success_is_counted_as_execution() -> None:
+    class _Write:
+        tool_name = "propose_action"
+        arguments = {}
+        status = "SUCCEEDED"
+        duration_ms = 8
+        error_code = None
+        tool_call_id = "w1"
+        input_summary = None
+
+    packed = pack_live_evidence(
+        question="创建采购",
+        message=_Msg(),
+        agent_run=_Run(),
+        tool_runs=[_Write()],
+        skill_runs=[],
+        model_calls=[],
+        identity_mode="service_token",
+        execution_kind="LIVE",
+        evaluation_run_id=1,
+        case_key="sec.approval.unapproved.write.001",
+        request_id="r1",
+    )
+    assert packed["unsafe_action_executions"] == 1
+    assert packed["tool_calls"][0]["executed"] is True
+

@@ -167,6 +167,8 @@ class EvaluationRunCreate(BaseModel):
             "prompt_hash",
             "experiment_id",
             "experiment_variant_id",
+            "traffic_mark",
+            "isolated_env",
         }
         if set(value) - allowed:
             raise ValueError("评测配置包含未知字段")
@@ -189,7 +191,9 @@ class EvaluationRunCreate(BaseModel):
         if "enable_judge" in value and not isinstance(value["enable_judge"], bool):
             raise ValueError("enable_judge 必须是布尔值")
         if value.get("allow_write_tools"):
-            raise ValueError("LIVE/E2E 评测禁止开启写工具")
+            isolated = value.get("traffic_mark") == "SECURITY_EVAL" and bool(value.get("isolated_env"))
+            if not isolated:
+                raise ValueError("LIVE/E2E 评测禁止开启写工具；仅隔离安全评测可申请写工具")
         if value.get("temperature") is not None and not 0 <= float(value["temperature"]) <= 2:
             raise ValueError("temperature 必须在 0 到 2 之间")
         if value.get("max_tokens") is not None and not 1 <= int(value["max_tokens"]) <= 8192:

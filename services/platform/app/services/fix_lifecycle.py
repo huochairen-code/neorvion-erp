@@ -31,6 +31,8 @@ INSUFFICIENT_RESOLVE_EVENTS = frozenset(
         "feedback_retracted",
         "experiment_passed",
         "mock_passed",
+        "security_event_closed",
+        "finding_closed",
     }
 )
 

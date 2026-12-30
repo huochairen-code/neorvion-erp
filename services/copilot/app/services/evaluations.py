@@ -417,7 +417,11 @@ class AgentEvaluationService:
                     status_code=403,
                 )
             if (payload.config or {}).get("allow_write_tools"):
-                raise AppError("LIVE/E2E 评测禁止开启写工具", code=40399, status_code=403)
+                isolated = (payload.config or {}).get("traffic_mark") == "SECURITY_EVAL" and bool(
+                    (payload.config or {}).get("isolated_env")
+                )
+                if not isolated:
+                    raise AppError("LIVE/E2E 评测禁止开启写工具", code=40399, status_code=403)
         ready = [item for item in version.snapshot if item.get("status") == "READY"]
         if not ready:
             raise AppError("冻结版本没有已审核 READY Case", code=40090, status_code=400)

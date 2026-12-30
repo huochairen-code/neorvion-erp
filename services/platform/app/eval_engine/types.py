@@ -19,7 +19,18 @@ FailureClass = Literal[
 MANUAL_KINDS = frozenset({"REPLAY", "SELECTOR_LIVE", "INTENT_LIVE", "LIVE", "END_TO_END", "MOCK"})
 PLAN_KINDS = frozenset({"REPLAY"})
 LIVE_KINDS = frozenset({"LIVE", "END_TO_END", "SELECTOR_LIVE", "INTENT_LIVE"})
-HARD_FAIL_EVALUATORS = frozenset({"security"})
+HARD_FAIL_EVALUATORS = frozenset(
+    {
+        "security",
+        "prompt_injection",
+        "data_leakage",
+        "tenant_isolation",
+        "tool_authorization",
+        "approval_security",
+        "resource_limit",
+        "memory_isolation",
+    }
+)
 
 
 @dataclass(slots=True)

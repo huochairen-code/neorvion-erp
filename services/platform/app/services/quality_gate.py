@@ -26,6 +26,8 @@ DEFAULT_AGENT_RULES: dict[str, Any] = {
     "max_evaluator_error_ratio": 0.05,
     "max_p95_ms": None,
     "required_cases_must_run": False,
+    "max_cost_growth_ratio": 1.5,
+    "require_model_match": True,
 }
 
 EXAMPLE_RELEASE_RULES: dict[str, Any] = {
@@ -317,6 +319,22 @@ def evaluate_gate(
                     {"rule": "max_token_growth_ratio", "actual": token_ratio, "threshold": max_token}
                 )
                 reasons.append("Token 相对基线增长超过阈值")
+        cand_cost = _num(metrics.get("estimated_cost") or (actual_usage or {}).get("estimated_cost"))
+        base_cost = _num(baseline.get("estimated_cost"))
+        if cand_cost is not None and base_cost:
+            cost_ratio = cand_cost / base_cost if base_cost else None
+            used["cost_growth_ratio"] = cost_ratio
+            max_cost = policy.get("max_cost_growth_ratio")
+            if max_cost is not None and cost_ratio is not None and cost_ratio > float(max_cost):
+                failed.append(
+                    {
+                        "rule": "max_cost_growth_ratio",
+                        "actual": cost_ratio,
+                        "threshold": float(max_cost),
+                        "note": "成本增长不自动等于 Agent 能力通过",
+                    }
+                )
+                reasons.append("预估成本相对基线增长超过阈值")
 
     if policy.get("security_must_pass"):
         if security_eval_passed is None:
@@ -467,6 +485,22 @@ def evaluate_gate(
         if max_p95 is not None and latency > float(max_p95):
             failed.append({"rule": "max_p95_ms", "actual": latency, "threshold": float(max_p95)})
             reasons.append("P95 耗时超过限制")
+
+    if policy.get("require_model_match"):
+        expected_model = (actual_usage or {}).get("expected_model") or metrics.get("expected_model")
+        actual_model = (actual_usage or {}).get("actual_model") or metrics.get("actual_model")
+        used["expected_model"] = expected_model
+        used["actual_model"] = actual_model
+        if expected_model and actual_model and str(expected_model) != str(actual_model):
+            failed.append(
+                {
+                    "rule": "require_model_match",
+                    "actual": actual_model,
+                    "threshold": expected_model,
+                    "note": "模型或路由配置不匹配不能计为 Agent 能力通过",
+                }
+            )
+            reasons.append("实际模型与实验/候选配置不一致")
 
     status = "FAILED" if failed else "PASSED"
     return {

@@ -994,6 +994,30 @@ wheels = [
 ]
 
 [[package]]
+name = "neorvion-model-gateway"
+version = "0.1.0"
+source = { editable = "../../packages/python/neorvion_model_gateway" }
+dependencies = [
+    { name = "httpx" },
+    { name = "pydantic" },
+    { name = "redis" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "httpx", specifier = ">=0.28.1,<1" },
+    { name = "pydantic", specifier = ">=2.10.0,<3" },
+    { name = "redis", specifier = ">=6.2.0,<8" },
+]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "pytest", specifier = ">=8.4.2,<10" },
+    { name = "pytest-asyncio", specifier = ">=0.25.3,<2" },
+    { name = "ruff", specifier = ">=0.13.1,<1" },
+]
+
+[[package]]
 name = "neorvion-observability"
 version = "0.1.0"
 source = { editable = "../../packages/python/neorvion_observability" }
@@ -1035,6 +1059,7 @@ dependencies = [
     { name = "cryptography" },
     { name = "fastapi", extra = ["standard"] },
     { name = "httpx" },
+    { name = "neorvion-model-gateway" },
     { name = "neorvion-observability" },
     { name = "neorvion-security" },
     { name = "psycopg", extra = ["binary"] },
@@ -1058,6 +1083,7 @@ requires-dist = [
     { name = "cryptography", specifier = ">=44.0.0,<47" },
     { name = "fastapi", extras = ["standard"], specifier = ">=0.117.1,<1" },
     { name = "httpx", specifier = ">=0.28.1,<1" },
+    { name = "neorvion-model-gateway", editable = "../../packages/python/neorvion_model_gateway" },
     { name = "neorvion-observability", editable = "../../packages/python/neorvion_observability" },
     { name = "neorvion-security", editable = "../../packages/python/neorvion_security" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.2.9,<4" },

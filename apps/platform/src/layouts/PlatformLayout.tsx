@@ -23,6 +23,7 @@ import {
   ControlOutlined,
   CommentOutlined,
   ScheduleOutlined,
+  ClusterOutlined,
 } from '@ant-design/icons';
 import { Button, Layout, Menu, Select, Tag, Tooltip, type MenuProps } from 'antd';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -83,6 +84,17 @@ function menuItems(isAdmin: boolean): MenuProps['items'] {
       ],
     },
     { key: '/reports', label: '治理报告' },
+    {
+      key: 'models',
+      label: '模型治理',
+      children: [
+        { key: '/models', label: '模型管理' },
+        { key: '/models/routing', label: '路由策略' },
+        { key: '/models/cost', label: '成本分析' },
+        { key: '/models/budgets', label: '预算管理' },
+        { key: '/models/calls', label: '调用记录' },
+      ],
+    },
   ];
   if (isAdmin) items.push({ key: '/admin', label: '平台管理' });
   return items;
@@ -108,6 +120,13 @@ export function PlatformLayout() {
       label: '安全风控',
       short: '风控',
       icon: <SafetyCertificateOutlined />,
+    },
+    {
+      key: 'models',
+      route: '/models',
+      label: '模型治理',
+      short: '模型',
+      icon: <ClusterOutlined />,
     },
     {
       key: '/reports',
@@ -179,6 +198,10 @@ export function PlatformLayout() {
     '/security/rules': <ControlOutlined />,
     '/security/alerts': <AlertOutlined />,
     '/security/audit': <AuditOutlined />,
+    '/models/routing': <ControlOutlined />,
+    '/models/cost': <LineChartOutlined />,
+    '/models/budgets': <CheckCircleOutlined />,
+    '/models/calls': <HistoryOutlined />,
   };
 
   return (

@@ -1,4 +1,4 @@
-# Neorvion Platform 架构指南（V1～V9）
+# Neorvion Platform 架构指南（V1～V10）
 
 本文说明当前仓库里真实跑起来的 Platform，不是未来规划。
 
@@ -43,6 +43,7 @@ flowchart TD
 | V7 | 模型 / Prompt / RAG 实验编排、配置冻结与方案对比 | 自动发布更好的方案、Chunk/Embedding 请求级切换、完全确定性复现 |
 | V8 | 失败分类、修复生命周期、CI/CD 质量门禁 | 伪造生产门禁已启用、自动检测 Git 变化 |
 | V9 | AI 安全评测、红队场景库、多维安全评估器、安全回归门禁 | 无限制自主攻击 Agent、生产写操作测试、把 MOCK 当生产验证 |
+| V10 | 统一模型网关 SDK、路由、成本账本、多层级硬预算 | 独立模型网关微服务、把 SSE 转到 Platform、编造真实价格 |
 
 ## 4. 职责边界
 
@@ -53,6 +54,8 @@ flowchart TD
 | RAG 检索与评测执行 | Knowledge |
 | Agent Runtime / Skill / MCP | Copilot Harness |
 | 跨服务同步、观测、调度、门禁、报告 | Platform |
+| 模型注册、路由策略、全局预算账本 | Platform 控制面 |
+| 实际 Provider HTTP、流式输出 | Copilot / Knowledge 内的 Model Gateway SDK |
 
 Platform 不可用时，源服务权限检查必须仍有效。本仓库没有把实时鉴权放到 Platform 请求链上。
 
@@ -112,4 +115,17 @@ flowchart TD
 V4 学习文档：[v4-learning-guide.md](v4-learning-guide.md)、[v4-development-summary.md](v4-development-summary.md)。  
 V5 学习文档：[v5-learning-guide.md](v5-learning-guide.md)、[v5-development-summary.md](v5-development-summary.md)。  
 V6 学习文档：[v6-learning-guide.md](v6-learning-guide.md)、[v6-development-summary.md](v6-development-summary.md)。  
-V7 学习文档：[v7-learning-guide.md](v7-learning-guide.md)、[v7-development-summary.md](v7-development-summary.md)。
+V7 学习文档：[v7-learning-guide.md](v7-learning-guide.md)、[v7-development-summary.md](v7-development-summary.md)。  
+V8 学习文档：[v8-learning-guide.md](v8-learning-guide.md)、[v8-development-summary.md](v8-development-summary.md)。  
+V9 学习文档：[v9-learning-guide.md](v9-learning-guide.md)、[v9-development-summary.md](v9-development-summary.md)。
+
+## 8. V10 模型治理
+
+控制面在 Platform：模型注册、路由策略、价格版本、多层级预算账本、成本分析页面。  
+数据面是共享 SDK `packages/python/neorvion_model_gateway`：在 Copilot / Knowledge 进程内做路由、预占、调用现有 Adapter、上报 Attempt、结算。
+
+不新增独立模型网关微服务，不把模型 SSE 转到 Platform。硬预算权威来源是 PostgreSQL 周期行上的原子预占，不是异步同步过来的历史成本。Harness 仍管单次 Agent Run 的步数和时间。
+
+种子模型注册后健康状态是 `REGISTERED`。配置检查、健康检查、真实 Attempt 成功分别对应 `CONFIGURED` / `HEALTHY` / `VERIFIED`。页面就绪检查不能把模型标成 `VERIFIED`。
+
+V10 学习文档：[v10-learning-guide.md](v10-learning-guide.md)、[v10-development-summary.md](v10-development-summary.md)。

@@ -75,6 +75,10 @@ class Settings(BaseSettings):
     copilot_debug_disable_execution_timeout: bool = False
     copilot_debug_disable_lease_recovery: bool = False
 
+    platform_base_url: str = "http://127.0.0.1:8014"
+    model_gateway_enabled: bool = True
+    model_gateway_hard_budget: bool = False
+    model_gateway_timeout_seconds: float = 3.0
     model_provider: str = "openai_compat"
     chat_base_url: str = "https://api.deepseek.com"
     chat_api_key: str = ""

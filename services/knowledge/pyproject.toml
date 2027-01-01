@@ -17,6 +17,7 @@ dependencies = [
     "langchain-text-splitters>=1.0.0",
     "neorvion-db",
     "neorvion-memory",
+    "neorvion-model-gateway",
     "neorvion-observability",
     "neorvion-security",
     "pgvector>=0.3.6",
@@ -34,6 +35,7 @@ dependencies = [
 neorvion-db = { path = "../../packages/python/neorvion_db", editable = true }
 neorvion-memory = { path = "../../packages/python/neorvion_memory", editable = true }
 neorvion-observability = { path = "../../packages/python/neorvion_observability", editable = true }
+neorvion-model-gateway = { path = "../../packages/python/neorvion_model_gateway", editable = true }
 neorvion-security = { path = "../../packages/python/neorvion_security", editable = true }
 
 [dependency-groups]
@@ -60,7 +62,7 @@ select = ["E", "F", "I", "UP", "B"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = [".", "../../packages/python/neorvion_memory"]
+pythonpath = [".", "../../packages/python/neorvion_memory", "../../packages/python/neorvion_model_gateway"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 
@@ -69,5 +71,5 @@ venvPath = "."
 venv = ".venv"
 pythonVersion = "3.12"
 pythonPlatform = "All"
-extraPaths = [".", "../../packages/python/neorvion_security", "../../packages/python/neorvion_db", "../../packages/python/neorvion_memory", "../../packages/python/neorvion_observability", "../../typings"]
+extraPaths = [".", "../../packages/python/neorvion_security", "../../packages/python/neorvion_db", "../../packages/python/neorvion_memory", "../../packages/python/neorvion_observability", "../../packages/python/neorvion_model_gateway", "../../typings"]
 exclude = ["tests", "unit_tests", "alembic", ".venv"]

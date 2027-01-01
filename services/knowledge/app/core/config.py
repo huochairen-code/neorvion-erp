@@ -76,6 +76,10 @@ class Settings(BaseSettings):
     dashscope_api_key: str = ""
     deepseek_api_key: str = ""
     model_timeout_seconds: float = 30.0
+    platform_base_url: str = "http://127.0.0.1:8014"
+    model_gateway_enabled: bool = True
+    model_gateway_hard_budget: bool = False
+    model_gateway_timeout_seconds: float = 3.0
     embedding_max_retries: int = 2
     default_top_k: int = 8
     default_candidate_k: int = 24

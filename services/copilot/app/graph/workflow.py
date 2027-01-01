@@ -234,7 +234,7 @@ class CopilotWorkflow:
                     execution_source=getattr(runtime.context, "execution_source", None),
                 ),
             ) as llm_span:
-                if control is not None:
+                if control is not None and not getattr(self.adapter, "owns_retry", False):
 
                     def _consume_retry() -> int:
                         runtime.context.model_calls += 1

@@ -28,6 +28,13 @@ import { EvalPlansPage } from '@/pages/eval/EvalPlansPage';
 import { EvalRegressionPage } from '@/pages/eval/EvalRegressionPage';
 import { EvalReleasePage } from '@/pages/eval/EvalReleasePage';
 import { OptimizationPage } from '@/pages/eval/OptimizationPage';
+import {
+  ModelBudgetsPage,
+  ModelCallsPage,
+  ModelCostPage,
+  ModelRoutingPage,
+  ModelsPage,
+} from '@/pages/models/ModelsHubPage';
 import { ReportsPage } from '@/pages/reports/ReportsPage';
 import { LoginPage } from '@/pages/LoginPage';
 import { OverviewPage } from '@/pages/OverviewPage';
@@ -133,6 +140,11 @@ export function App() {
               <Route path="/eval/regression" element={<EvalRegressionPage />} />
               <Route path="/eval/gates" element={<EvalGatesPage />} />
               <Route path="/eval/releases" element={<EvalReleasePage />} />
+              <Route path="/models" element={<ModelsPage />} />
+              <Route path="/models/routing" element={<ModelRoutingPage />} />
+              <Route path="/models/cost" element={<ModelCostPage />} />
+              <Route path="/models/budgets" element={<ModelBudgetsPage />} />
+              <Route path="/models/calls" element={<ModelCallsPage />} />
               <Route path="/reports" element={<ReportsPage />} />
               <Route path="/security" element={<SecurityOverviewPage />} />
               <Route path="/security/eval" element={<SecurityEvalJobsPage />} />

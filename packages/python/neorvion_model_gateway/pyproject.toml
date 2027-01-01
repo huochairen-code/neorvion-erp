@@ -1,0 +1,37 @@
+[project]
+name = "neorvion-model-gateway"
+version = "0.1.0"
+description = "Neorvion shared Model Gateway SDK: routing, retry, usage, cost and budget client"
+requires-python = ">=3.12"
+dependencies = [
+    "httpx>=0.28.1,<1",
+    "pydantic>=2.10.0,<3",
+    "redis>=6.2.0,<8",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["neorvion_model_gateway"]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.4.2,<10",
+    "pytest-asyncio>=0.25.3,<2",
+    "ruff>=0.13.1,<1",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"

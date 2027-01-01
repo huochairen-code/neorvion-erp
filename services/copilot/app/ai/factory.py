@@ -7,14 +7,14 @@ from app.core.config import settings
 from app.core.exceptions import AppError
 
 
-def build_chat_adapter(
+def build_inner_chat_adapter(
     *,
     provider: str | None = None,
     model: str | None = None,
     max_output_tokens: int | None = None,
     temperature: float | None = None,
 ) -> ChatAdapter:
-    """按本次调用创建适配器，不改全局 settings，也不复用缓存实例。"""
+    """直接创建供应商适配器，不含网关。"""
     resolved_provider = (provider or settings.model_provider).strip().lower()
     resolved_model = (model or settings.chat_model).strip()
     resolved_tokens = int(max_output_tokens or settings.chat_max_output_tokens)
@@ -32,6 +32,40 @@ def build_chat_adapter(
         max_output_tokens=resolved_tokens,
         temperature=temperature,
         provider=resolved_provider,
+    )
+
+
+def build_chat_adapter(
+    *,
+    provider: str | None = None,
+    model: str | None = None,
+    max_output_tokens: int | None = None,
+    temperature: float | None = None,
+) -> ChatAdapter:
+    """按本次调用创建适配器，不改全局 settings，也不复用缓存实例。"""
+    inner = build_inner_chat_adapter(
+        provider=provider,
+        model=model,
+        max_output_tokens=max_output_tokens,
+        temperature=temperature,
+    )
+    if not settings.model_gateway_enabled:
+        return inner
+    from app.ai.gateway import GatewayChatAdapter
+
+    resolved_provider = (provider or settings.model_provider).strip().lower()
+    resolved_model = (model or settings.chat_model).strip()
+    return GatewayChatAdapter(
+        lambda provider, model: build_inner_chat_adapter(
+            provider=provider,
+            model=model,
+            max_output_tokens=max_output_tokens,
+            temperature=temperature,
+        ),
+        provider=resolved_provider,
+        model=resolved_model,
+        pin_model=model is not None,
+        alias="copilot.agent.default",
     )
 
 

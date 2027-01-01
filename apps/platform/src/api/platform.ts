@@ -971,3 +971,147 @@ export interface AlertRow {
   message: string;
   created_at: string | null;
 }
+
+export interface ModelRow {
+  id: number;
+  provider_key: string;
+  model_key: string;
+  display_name: string;
+  provider_model_id: string;
+  model_type: string;
+  capabilities: string[];
+  enabled: boolean;
+  health_state: string;
+  health_detail: string;
+  pricing_version: string | null;
+  stream: boolean;
+  function_calling: boolean;
+  available: boolean;
+}
+
+export interface RouteRow {
+  id: number;
+  alias: string;
+  version: string;
+  model_type: string;
+  primary_model_key: string | null;
+  fallback_model_keys: string[];
+  source_services: string[];
+  allow_fallback: boolean;
+  priority: number;
+  enabled: boolean;
+}
+
+export interface BudgetRow {
+  id: number;
+  name: string;
+  scope_type: string;
+  scope_id: string;
+  currency: string;
+  amount: string | null;
+  period_kind: string;
+  hard_limit: boolean;
+  enabled: boolean;
+  reserved_amount: string | null;
+  settled_amount: string | null;
+  remaining: string | null;
+  status: string;
+}
+
+export interface ModelCallRow {
+  id: number;
+  call_id: string;
+  attempt_no: number;
+  tenant_id: number | null;
+  source_service: string;
+  requested_model: string | null;
+  selected_model: string | null;
+  actual_model: string | null;
+  status: string;
+  duration_ms: number | null;
+  input_tokens: number | null;
+  output_tokens: number | null;
+  estimated_cost: string | null;
+  currency: string | null;
+  routing_reason: string | null;
+  fallback_reason: string | null;
+  trace_id: string | null;
+  governed: boolean;
+  uncertain: boolean;
+  error_message: string | null;
+  created_at: string | null;
+}
+
+export function getModels() {
+  return unwrapApi(apiClient.get<ApiResponse<ModelRow[]>>('/api/v1/models'));
+}
+
+export function upsertModel(payload: Partial<ModelRow> & { model_key: string }) {
+  return unwrapApi(apiClient.post<ApiResponse<ModelRow>>('/api/v1/models', payload));
+}
+
+export function enableModel(modelKey: string, enabled: boolean) {
+  return unwrapApi(
+    apiClient.post<ApiResponse<ModelRow>>(`/api/v1/models/${encodeURIComponent(modelKey)}/enable`, { enabled }),
+  );
+}
+
+export function testModel(modelKey: string) {
+  return unwrapApi(
+    apiClient.post<ApiResponse<Record<string, unknown>>>(`/api/v1/models/${encodeURIComponent(modelKey)}/test`, {}),
+  );
+}
+
+export function addModelPricing(payload: {
+  model_key: string;
+  pricing_version: string;
+  currency?: string;
+  input_price?: number;
+  output_price?: number;
+  image_price?: number;
+  rerank_price?: number;
+}) {
+  return unwrapApi(apiClient.post<ApiResponse<Record<string, unknown>>>('/api/v1/models/pricing', payload));
+}
+
+export function getModelRoutes() {
+  return unwrapApi(apiClient.get<ApiResponse<RouteRow[]>>('/api/v1/models/routing'));
+}
+
+export function upsertModelRoute(payload: Partial<RouteRow> & { alias: string }) {
+  return unwrapApi(apiClient.post<ApiResponse<Record<string, unknown>>>('/api/v1/models/routing', payload));
+}
+
+export function getModelCost() {
+  return unwrapApi(apiClient.get<ApiResponse<Record<string, unknown>>>('/api/v1/models/cost', { params: params() }));
+}
+
+export function getModelBudgets() {
+  return unwrapApi(apiClient.get<ApiResponse<BudgetRow[]>>('/api/v1/models/budgets'));
+}
+
+export function upsertModelBudget(payload: {
+  name?: string;
+  scope_type: string;
+  scope_id: string;
+  amount: number;
+  currency?: string;
+  period_kind?: string;
+  hard_limit?: boolean;
+}) {
+  return unwrapApi(apiClient.post<ApiResponse<Record<string, unknown>>>('/api/v1/models/budgets', payload));
+}
+
+export function getModelBudgetEvents() {
+  return unwrapApi(
+    apiClient.get<ApiResponse<Array<Record<string, unknown>>>>('/api/v1/models/budgets/events', { params: params() }),
+  );
+}
+
+export function getModelCalls(page = 1, source_service?: string) {
+  return unwrapApi(
+    apiClient.get<ApiResponse<Page<ModelCallRow>>>('/api/v1/models/calls', {
+      params: params({ page, source_service }),
+    }),
+  );
+}

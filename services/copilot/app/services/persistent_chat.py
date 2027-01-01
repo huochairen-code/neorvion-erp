@@ -390,18 +390,40 @@ class PersistentChatService:
         try:
             messages = skill_session.messages(turn.history) if skill_session is not None else turn.history
             async with skill_timeout(skill_session):
-                stream = self.workflow.stream(messages, context=runtime)
-                try:
-                    async for event in stream:
-                        async for output in self._record_event(
-                            event, turn, runtime, agent_run.id, skill_session
-                        ):
-                            if output["event"] == "done":
-                                completed = True
-                                terminal_written = True
-                            yield output
-                finally:
-                    await stream.aclose()
+                from neorvion_model_gateway import ModelRequest, use_request
+
+                alias = (
+                    "copilot.evaluation.judge"
+                    if str(getattr(runtime, "execution_source", "")).startswith("EVAL")
+                    else "copilot.agent.default"
+                )
+                gateway_request = ModelRequest(
+                    source_service="copilot",
+                    model_type="CHAT",
+                    alias=alias,
+                    tenant_id=self.context.tenant_id,
+                    user_id=self.context.user_id,
+                    scene=alias,
+                    request_id=turn.request_id,
+                    run_id=str(getattr(runtime, "agent_run_id", "") or ""),
+                    business_purpose=alias,
+                    allow_fallback=not bool(getattr(self.workflow, "adapter", None) and getattr(self.workflow.adapter, "pin_model", False)),
+                    strict_experiment=bool(getattr(self.workflow.adapter, "pin_model", False)),
+                    hard_budget=settings.model_gateway_hard_budget,
+                )
+                with use_request(gateway_request):
+                    stream = self.workflow.stream(messages, context=runtime)
+                    try:
+                        async for event in stream:
+                            async for output in self._record_event(
+                                event, turn, runtime, agent_run.id, skill_session
+                            ):
+                                if output["event"] == "done":
+                                    completed = True
+                                    terminal_written = True
+                                yield output
+                    finally:
+                        await stream.aclose()
         except Exception as exc:
             if skill_session is not None:
                 await skill_session.fail(exc, runtime, commit=False)

@@ -1436,6 +1436,7 @@ dependencies = [
     { name = "langchain-text-splitters" },
     { name = "neorvion-db" },
     { name = "neorvion-memory" },
+    { name = "neorvion-model-gateway" },
     { name = "neorvion-observability" },
     { name = "neorvion-security" },
     { name = "pgvector" },
@@ -1470,6 +1471,7 @@ requires-dist = [
     { name = "langchain-text-splitters", specifier = ">=1.0.0" },
     { name = "neorvion-db", editable = "../../packages/python/neorvion_db" },
     { name = "neorvion-memory", editable = "../../packages/python/neorvion_memory" },
+    { name = "neorvion-model-gateway", editable = "../../packages/python/neorvion_model_gateway" },
     { name = "neorvion-observability", editable = "../../packages/python/neorvion_observability" },
     { name = "neorvion-security", editable = "../../packages/python/neorvion_security" },
     { name = "pgvector", specifier = ">=0.3.6" },
@@ -1503,6 +1505,30 @@ dependencies = [
 requires-dist = [
     { name = "httpx", specifier = ">=0.28.1,<1" },
     { name = "pydantic", specifier = ">=2.10.0,<3" },
+]
+
+[[package]]
+name = "neorvion-model-gateway"
+version = "0.1.0"
+source = { editable = "../../packages/python/neorvion_model_gateway" }
+dependencies = [
+    { name = "httpx" },
+    { name = "pydantic" },
+    { name = "redis" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "httpx", specifier = ">=0.28.1,<1" },
+    { name = "pydantic", specifier = ">=2.10.0,<3" },
+    { name = "redis", specifier = ">=6.2.0,<8" },
+]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "pytest", specifier = ">=8.4.2,<10" },
+    { name = "pytest-asyncio", specifier = ">=0.25.3,<2" },
+    { name = "ruff", specifier = ">=0.13.1,<1" },
 ]
 
 [[package]]
@@ -2316,11 +2342,11 @@ wheels = [
 
 [[package]]
 name = "redis"
-version = "8.1.0"
+version = "7.4.1"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/a8/99/604f0b666d4c616d891cf77ebb9db6bb21601344c051aebf1b72b9ff915f/redis-8.1.0.tar.gz", hash = "sha256:6e1a19beef9225c83efd689c7e6b7da2d5215b1f42cd13b7fc3714d0a09c7b25", size = 5254356, upload-time = "2026-07-30T08:51:00.269Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/51/93/05e7d4a65285066a74f48697f9b9cde5cfce71398033d69ed83c3d98f5c9/redis-7.4.1.tar.gz", hash = "sha256:1a1df5067062cf7cbe677994e391f8ee0840f499d370f1a71266e0dd3aa9308e", size = 4945742, upload-time = "2026-06-05T09:10:06.703Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/66/9d/c5731f6e3608663d4d3656fd8d3aecee8b509c3082818f5a13eae925baea/redis-8.1.0-py3-none-any.whl", hash = "sha256:a4fe1aac3d3b3cc791d4b3d5931c5a956045dc951ee74d1c913ee3ac4d2ee9fb", size = 560618, upload-time = "2026-07-30T08:50:58.497Z" },
+    { url = "https://files.pythonhosted.org/packages/4a/2e/2677f3f93dae0497e7e33b6637302e7f3744efc553f34231183e32584885/redis-7.4.1-py3-none-any.whl", hash = "sha256:1fa4647af1c5e93a2c685aa248ee44cce092691146d41390518dabe9a99839b0", size = 410171, upload-time = "2026-06-05T09:10:05.128Z" },
 ]
 
 [[package]]

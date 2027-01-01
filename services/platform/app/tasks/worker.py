@@ -151,6 +151,12 @@ async def recover_loop() -> None:
                 except Exception:
                     await session.rollback()
                     clean_ids = []
+                try:
+                    from app.services.model_gateway import recover_model_reservations
+
+                    await recover_model_reservations(session)
+                except Exception:
+                    logger.exception("model budget reservation recover failed")
             for job_id in sync_ids:
                 await schedule_sync(job_id)
             for job_id in eval_ids:

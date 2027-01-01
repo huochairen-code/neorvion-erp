@@ -10,6 +10,17 @@ from app.models.evaluation import (
     EvalTarget,
 )
 from app.models.experiment import Experiment, ExperimentRun, ExperimentVariant, PromptVersion
+from app.models.model_gateway import (
+    ModelBudget,
+    ModelBudgetEvent,
+    ModelBudgetPeriod,
+    ModelBudgetReservation,
+    ModelCallAttempt,
+    ModelPricingVersion,
+    ModelProvider,
+    ModelRegistry,
+    ModelRoutingPolicy,
+)
 from app.models.governance import (
     GovernanceReport,
     QualityGatePolicy,
@@ -72,4 +83,13 @@ __all__ = [
     "RiskRule",
     "SecurityEvent",
     "SecurityScenario",
+    "ModelBudget",
+    "ModelBudgetEvent",
+    "ModelBudgetPeriod",
+    "ModelBudgetReservation",
+    "ModelCallAttempt",
+    "ModelPricingVersion",
+    "ModelProvider",
+    "ModelRegistry",
+    "ModelRoutingPolicy",
 ]

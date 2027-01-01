@@ -13,12 +13,15 @@ ADMIN_PERMISSIONS = (
     "risk:manage",
     "audit:read",
     "grant:manage",
+    "model:read",
+    "model:manage",
 )
 
 VIEWER_PERMISSIONS = (
     "platform:access",
     "data:read",
     "audit:read",
+    "model:read",
 )
 
 SENSITIVE_PERMISSIONS = frozenset({"eval:sensitive:read", "trace:io:read"})

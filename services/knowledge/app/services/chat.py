@@ -219,33 +219,48 @@ class ChatService:
                     request_type="RAG",
                 ),
             ) as gen_span:
+                from neorvion_model_gateway import ModelRequest, use_request
+
                 client = get_chat_client()
-                async for delta in client.stream(prompt):
-                    if await disconnected():
-                        await self._cancel_assistant(assistant.id, "".join(chunks))
-                        yield _sse("error", {"message": "生成已取消", "code": 49901})
-                        return
-                    if delta.text:
-                        chunks.append(delta.text)
-                        if first_token_ms is None:
-                            first_token_ms = int((time.perf_counter() - gen_started) * 1000)
-                            gen_span.set_attribute("neorvion.sse.first_token_ms", first_token_ms)
-                            gen_span.add_event("sse.first_token")
-                            record_duration_ms(
-                                "neorvion.sse.first_token",
-                                first_token_ms,
-                                {
-                                    "service_name": "knowledge",
-                                    "operation": "sse.first_token",
-                                    "execution_source": "RAG",
-                                },
-                            )
-                        yield _sse("token", {"text": delta.text})
-                    if delta.finished:
-                        usage = {
-                            "prompt_tokens": delta.prompt_tokens,
-                            "completion_tokens": delta.completion_tokens,
-                        }
+                with use_request(
+                    ModelRequest(
+                        source_service="knowledge",
+                        model_type="CHAT",
+                        alias="knowledge.rag.answer",
+                        tenant_id=self.context.tenant_id,
+                        user_id=self.context.user_id,
+                        scene="knowledge.rag.answer",
+                        business_purpose="knowledge.rag.answer",
+                        hard_budget=settings.model_gateway_hard_budget,
+                    )
+                ):
+                    stream = client.stream(prompt)
+                    async for delta in stream:
+                        if await disconnected():
+                            await self._cancel_assistant(assistant.id, "".join(chunks))
+                            yield _sse("error", {"message": "生成已取消", "code": 49901})
+                            return
+                        if delta.text:
+                            chunks.append(delta.text)
+                            if first_token_ms is None:
+                                first_token_ms = int((time.perf_counter() - gen_started) * 1000)
+                                gen_span.set_attribute("neorvion.sse.first_token_ms", first_token_ms)
+                                gen_span.add_event("sse.first_token")
+                                record_duration_ms(
+                                    "neorvion.sse.first_token",
+                                    first_token_ms,
+                                    {
+                                        "service_name": "knowledge",
+                                        "operation": "sse.first_token",
+                                        "execution_source": "RAG",
+                                    },
+                                )
+                            yield _sse("token", {"text": delta.text})
+                        if delta.finished:
+                            usage = {
+                                "prompt_tokens": delta.prompt_tokens,
+                                "completion_tokens": delta.completion_tokens,
+                            }
         except AppError as exc:
             await self._fail_assistant(assistant.id, exc.message)
             yield _sse("error", {"message": exc.message, "code": exc.code})

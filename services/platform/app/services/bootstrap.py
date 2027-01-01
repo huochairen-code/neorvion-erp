@@ -59,7 +59,13 @@ async def bootstrap_catalog(session: AsyncSession) -> None:
                     created_by=0,
                 )
             )
+    from sqlalchemy import text
+
     from app.services.security_eval import SecurityEvalService
+    from app.services.model_gateway import ModelGatewayAdminService
 
     await SecurityEvalService(session).sync_catalog()
+    tables_ready = await session.scalar(text("SELECT to_regclass('public.platform_model_providers')"))
+    if tables_ready:
+        await ModelGatewayAdminService(session).bootstrap_defaults()
     await session.commit()

@@ -48,6 +48,7 @@ pnpm-debug.log*
 # Test / cache
 .turbo/
 .cache/
+pytest-cache-files-*/
 coverage/
 .python-version
 !services/erp/.python-version

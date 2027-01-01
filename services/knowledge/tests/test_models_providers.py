@@ -67,13 +67,17 @@ def test_model_error_classification_details() -> None:
     assert "sk-secret" not in _classify_http_error(400, "bad sk-secret-value").message
 
 
+def _inner(client: object) -> object:
+    return getattr(client, "_inner", client)
+
+
 def test_mock_factory_still_used_in_tests() -> None:
     get_embedding_client.cache_clear()
     get_chat_client.cache_clear()
     get_rerank_client.cache_clear()
-    assert isinstance(get_embedding_client(), MockEmbeddingClient)
-    assert isinstance(get_chat_client(), MockChatClient)
-    assert isinstance(get_rerank_client(), MockRerankClient)
+    assert isinstance(_inner(get_embedding_client()), MockEmbeddingClient)
+    assert isinstance(_inner(get_chat_client()), MockChatClient)
+    assert isinstance(_inner(get_rerank_client()), MockRerankClient)
 
 
 def test_models_page_and_connectivity(client: TestClient, identity: FakeIdentityClient) -> None:

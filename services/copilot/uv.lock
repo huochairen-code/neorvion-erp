@@ -1242,6 +1242,7 @@ dependencies = [
     { name = "mcp" },
     { name = "neorvion-db" },
     { name = "neorvion-memory" },
+    { name = "neorvion-model-gateway" },
     { name = "neorvion-observability" },
     { name = "neorvion-security" },
     { name = "pillow" },
@@ -1272,6 +1273,7 @@ requires-dist = [
     { name = "mcp", specifier = ">=2.2.0,<2.3" },
     { name = "neorvion-db", editable = "../../packages/python/neorvion_db" },
     { name = "neorvion-memory", editable = "../../packages/python/neorvion_memory" },
+    { name = "neorvion-model-gateway", editable = "../../packages/python/neorvion_model_gateway" },
     { name = "neorvion-observability", editable = "../../packages/python/neorvion_observability" },
     { name = "neorvion-security", editable = "../../packages/python/neorvion_security" },
     { name = "pillow", specifier = ">=11.0.0,<12" },
@@ -1322,6 +1324,30 @@ dependencies = [
 requires-dist = [
     { name = "httpx", specifier = ">=0.28.1,<1" },
     { name = "pydantic", specifier = ">=2.10.0,<3" },
+]
+
+[[package]]
+name = "neorvion-model-gateway"
+version = "0.1.0"
+source = { editable = "../../packages/python/neorvion_model_gateway" }
+dependencies = [
+    { name = "httpx" },
+    { name = "pydantic" },
+    { name = "redis" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "httpx", specifier = ">=0.28.1,<1" },
+    { name = "pydantic", specifier = ">=2.10.0,<3" },
+    { name = "redis", specifier = ">=6.2.0,<8" },
+]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "pytest", specifier = ">=8.4.2,<10" },
+    { name = "pytest-asyncio", specifier = ">=0.25.3,<2" },
+    { name = "ruff", specifier = ">=0.13.1,<1" },
 ]
 
 [[package]]
